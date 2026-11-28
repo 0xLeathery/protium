@@ -6,6 +6,8 @@
  *     mode=fifo       or immediate: VK_PRESENT_MODE_FIFO_KHR (V-Sync) or VK_PRESENT_MODE_IMMEDIATE_KHR
  *     size=1280x720   the window's client size; size=screen is a borderless window over the screen
  *     show=1          0: the window is never shown; 2: it is shown and then minimized
+ *     bits=8          10: a swap chain of VK_FORMAT_A2B10G10R10_UNORM_PACK32, when the surface has it
+ *                     (what a Direct3D 12 game's 10-bit swap chain becomes)
  *     loads=0,4,8     heavy blits a frame (the GPU's work), a step of the run for each
  *     secs=10         seconds a step
  *     cpu=0           ms of processor work a frame (a game's own)
@@ -78,7 +80,7 @@ static VkImage big[2];
 static VkDeviceMemory big_memory[2];
 static HWND window;
 
-static int opt_images = 2, opt_fifo = 1, opt_show = 1, opt_secs = 10, opt_cpu, opt_serial, opt_recreate, opt_frames = 1, opt_hold;
+static int opt_images = 2, opt_fifo = 1, opt_show = 1, opt_secs = 10, opt_cpu, opt_serial, opt_recreate, opt_frames = 1, opt_hold, opt_bits = 8;
 static int opt_slow_frame, opt_slow_ms;
 static int opt_drop, opt_idle = 1;
 static int opt_width = 1280, opt_height = 720, opt_screen;
@@ -385,6 +387,7 @@ int main( int argc, char **argv )
         if (!strncmp( argv[a], "images=", 7 )) opt_images = atoi( v );
         else if (!strncmp( argv[a], "mode=", 5 )) opt_fifo = strcmp( v, "immediate" ) != 0;
         else if (!strncmp( argv[a], "show=", 5 )) opt_show = atoi( v );
+        else if (!strncmp( argv[a], "bits=", 5 )) opt_bits = atoi( v );
         else if (!strncmp( argv[a], "secs=", 5 )) opt_secs = atoi( v );
         else if (!strncmp( argv[a], "cpu=", 4 )) opt_cpu = atoi( v );
         else if (!strncmp( argv[a], "slow=", 5 )) sscanf( v, "%d:%d", &opt_slow_frame, &opt_slow_ms );
@@ -475,6 +478,12 @@ int main( int argc, char **argv )
     if ((res = vkGetPhysicalDeviceSurfaceFormatsKHR( gpu, surface, &count, formats )) < 0 || !count) fail( "vkGetPhysicalDeviceSurfaceFormatsKHR", res );
     swap_format = formats[0].format;
     for (i = 0; i < count; i++) if (formats[i].format == VK_FORMAT_B8G8R8A8_UNORM) swap_format = formats[i].format;
+    if (opt_bits == 10)
+    {
+        for (i = 0; i < count; i++) if (formats[i].format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) swap_format = formats[i].format;
+        printf( "vk pacing test: swap chain format %d (%s)\n", (int)swap_format,
+                swap_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ? "A2B10G10R10" : "not the 10-bit one asked for" );
+    }
     printf( "vk pacing test: \"%s\", %s, %d images asked, %s, window %dx%d %s, cpu %d ms, %d s a step\n", props.deviceName,
             opt_fifo ? "FIFO" : "IMMEDIATE", opt_images, opt_serial ? "serial" : "free", opt_width, opt_height,
             opt_show == 2 ? "minimized" : opt_show ? "shown" : "never shown", opt_cpu, opt_secs );

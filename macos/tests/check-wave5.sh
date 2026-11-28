@@ -122,7 +122,11 @@
 #      one line of the log; a program outside the folder WINE_STEAM_OVERLAY_DIR names does not
 #      load it, nor do Wine's own programs when no folder is named, nor anything without the
 #      variable; a library that is not there costs one line and the program runs; and
-#      steamplay-run.sh picks the library out of the list Steam passes. No Steam is needed
+#      steamplay-run.sh picks the library out of the list Steam passes. Then the colours: Valve's
+#      library draws wrongly into a 10-bit drawable of RGB10A2Unorm, so with a library named DXMT
+#      (patch 0016) and the Vulkan driver (Mesa patch 0005) give a 10-bit swap chain a layer of
+#      BGR10A2Unorm instead; the stand-in reads the middle pixel of shown frames, which has to
+#      be in that format and of the same colour as with an 8-bit swap chain. No Steam is needed
 # The build comes first ("build", which takes long and can be left out with CHECK_ITEMS); the test
 # programs are compiled on every run.
 #
@@ -747,8 +751,8 @@ if want 28; then
     fake="$EVIDENCE_DIR/item28 steam/gameoverlayrenderer.dylib"    # a path with a space in it, as Steam's is
     MESA_SRC=${MESA_SRC:-$BUILD_ROOT/mesa-src}
     mkdir -p "$game" "$other" "$(dirname "$fake")"
-    rm -f "$log".?.txt
-    if ! clang -dynamiclib -O1 -Wall -fno-objc-arc -o "$fake" "$SCRIPT_DIR/fake_overlay.m" -framework AppKit -framework QuartzCore >"$log.build" 2>&1 \
+    rm -f "$log".?.txt "$log".??.txt "$log".???.txt
+    if ! clang -dynamiclib -O1 -Wall -fno-objc-arc -o "$fake" "$SCRIPT_DIR/fake_overlay.m" -framework AppKit -framework Metal -framework QuartzCore >"$log.build" 2>&1 \
         || ! "$MINGW_BIN/x86_64-w64-mingw32-clang" -O2 -Wall -I"$MESA_SRC/include" -o "$game/vk_pacing_test.exe" \
             "$SCRIPT_DIR/vk_pacing_test.c" -luser32 >>"$log.build" 2>&1; then
         fail 28 "the stand-in library or vk_pacing_test.c did not build: $(head -1 "$log.build" | cut -c1-120) ($log.build)"
@@ -791,8 +795,23 @@ if want 28; then
         STEAM_DYLD_INSERT_LIBRARIES="" overlay_library >/dev/null && bad="$bad choice:empty"
         STEAM_DYLD_INSERT_LIBRARIES="/a b/steamloader.dylib" overlay_library >/dev/null && bad="$bad choice:loader-only"
         STEAM_DYLD_INSERT_LIBRARIES="/a b/steamloader.dylib:/a b/gameoverlayrenderer.dylib" overlay_library >/dev/null && bad="$bad choice:missing-file"
+        # the colours of a 10-bit swap chain, whose layer gets another format with a library named:
+        # pixel28 NAME: "<format> <red> <green> <blue>" of the third frame the stand-in read
+        pixel28() { sed -n 's/^pixel pid=[0-9]* frame=3 format=\([0-9]*\) r=\([0-9.]*\) g=\([0-9.]*\) b=\([0-9.]*\)$/\1 \2 \3 \4/p' "$log.$1.txt" 2>/dev/null | head -1; }
+        near28() { perl -e '@a = split " ", $ARGV[0]; @b = split " ", $ARGV[1]; exit(!(@a == 4 && @b == 4 && $a[0] == $ARGV[2] && $b[0] == $ARGV[3]
+                                && abs($a[1] - $b[1]) <= 0.02 && abs($a[2] - $b[2]) <= 0.02 && abs($a[3] - $b[3]) <= 0.02))' "$1" "$2" "$3" "$4"; }
+        cp "$T/frame_cause_test.exe" "$game/frame_cause_test.exe"
+        for bits in 8 10; do
+            WINEPREFIX=$PREFIX "$SERVER" -k >/dev/null 2>&1
+            WINE_STEAM_OVERLAY=$fake FAKE_OVERLAY_PIXEL=3 FAKE_OVERLAY_LOG="$log.d$bits.txt" \
+                winrun "$log.d$bits" "$game/frame_cause_test.exe" show=0 frames=120 every=1000000 bits=$bits salt=1234abcd || bad="$bad d3d11-$bits:exit"
+            WINE_STEAM_OVERLAY=$fake FAKE_OVERLAY_PIXEL=3 FAKE_OVERLAY_LOG="$log.v$bits.txt" \
+                winrun "$log.v$bits" "$game/vk_pacing_test.exe" mode=fifo show=0 secs=1 bits=$bits || bad="$bad vulkan-$bits:exit"
+        done
+        near28 "$(pixel28 d8)" "$(pixel28 d10)" 80 94 || bad="$bad d3d11-colours:'$(pixel28 d8)'/'$(pixel28 d10)'"
+        near28 "$(pixel28 v8)" "$(pixel28 v10)" 80 94 || bad="$bad vulkan-colours:'$(pixel28 v8)'/'$(pixel28 v10)'"
         line=$(grep -a '^Overlay: ' "$log.a.err" | head -1)
-        [ -z "$bad" ] && pass 28 "overlay library: loaded once in the game's program, on the main thread, before the application object; '$line'; not outside the game's folder, not in Wine's own programs, not unasked ($log.*)" \
+        [ -z "$bad" ] && pass 28 "overlay library: loaded once in the game's program, on the main thread, before the application object; '$line'; not outside the game's folder, not in Wine's own programs, not unasked; a 10-bit swap chain's colours as an 8-bit one's (Direct3D 11 '$(pixel28 d10)', Vulkan '$(pixel28 v10)') ($log.*)" \
             || fail 28 "overlay library:$bad ($log.*)"
     fi
 fi

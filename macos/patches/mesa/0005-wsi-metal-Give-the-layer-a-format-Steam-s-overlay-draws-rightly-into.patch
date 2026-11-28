@@ -1,0 +1,96 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] wsi/metal: Give the layer a format Steam's overlay draws rightly into
+
+Steam's overlay library for the Mac (Valve's gameoverlayrenderer.dylib),
+which Protium's Wine loads into a game's process, has pipelines for
+drawables of BGRA8Unorm, BGR10A2Unorm and RGBA16Float. Into a drawable of
+RGB10A2Unorm it draws wrongly: with the overlay open, the overlay and the
+game's picture under it are scrambled (seen in Call of Duty: WWII with
+Direct3D 11 on DXMT, and with Protium's macos/tests/overlay_probe.m for
+each format). A swap chain of VK_FORMAT_A2B10G10R10_UNORM_PACK32 gets that
+layer format here, and it is what a Direct3D 12 game's swap chain of
+R10G10B10A2 becomes.
+
+With the library in the process, such a swap chain now gets a layer of
+BGR10A2Unorm and its drawable-bound image is A2R10G10B10: the same ten bits
+a channel in the order the library knows. The application's own images keep
+the format it asked for, and the blit into the drawable, which is a
+rendering, converts. A swap chain of mutable format is left as it is, since
+its images list the formats they may be seen as.
+
+Without the library nothing changes.
+
+Generated-by: LLM
+---
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index b7c281493b1..199f5b72091 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -1597,6 +1597,10 @@ wsi_metal_create_image(const struct wsi_metal_swapchain *metal_chain,
+    /* We perform blit through rendering */
+    VkImageCreateInfo blit_create = chain->image_info.create;
+    blit_create.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
++   /* The drawable's format, which is the swap chain's but for one case. */
++   blit_create.format = wsi_metal_layer_format(
++      blit_create.format,
++      blit_create.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT);
+ 
+    result = wsi->CreateImage(chain->device, &blit_create,
+                              &chain->alloc, &image->blit.image);
+@@ -1684,7 +1688,11 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+ 
+    VkResult result = wsi_metal_layer_configure(metal_surface->pLayer,
+       pCreateInfo->imageExtent.width, pCreateInfo->imageExtent.height,
+-      num_images, pCreateInfo->imageFormat, pCreateInfo->imageColorSpace,
++      num_images,
++      wsi_metal_layer_format(pCreateInfo->imageFormat,
++                             pCreateInfo->flags &
++                                VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR),
++      pCreateInfo->imageColorSpace,
+       layer_opaque, framebuffer_only);
+    if (result != VK_SUCCESS)
+       return result;
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.h b/src/vulkan/wsi/wsi_common_metal_layer.h
+index 8ba3c00bb98..8f19590d9f2 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.h
++++ b/src/vulkan/wsi/wsi_common_metal_layer.h
+@@ -147,4 +147,16 @@ wsi_metal_layer_overlay_loaded(void);
+ void
+ wsi_metal_layer_frame_committed(void *mtl4_queue, void *drawable);
+ 
++/* The format of the layer, and of the image bound to its drawable, for a
++ * swap chain's format: the same, but for one case. Steam's overlay library
++ * draws wrongly into a drawable of RGB10A2Unorm (it has pipelines for
++ * BGRA8Unorm, BGR10A2Unorm and RGBA16Float), which is what a swap chain of
++ * A2B10G10R10 gets. With the library in the process such a swap chain gets
++ * a layer of the same ten bits a channel in the other order, A2R10G10B10;
++ * the blit into the drawable is a rendering and converts. Not for a swap
++ * chain of mutable format, whose images list the formats they may be seen
++ * as. */
++VkFormat
++wsi_metal_layer_format(VkFormat swapchain_format, bool mutable_format);
++
+ #endif // WSI_COMMON_METAL_LAYER_H
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index f15481d6898..4325b84deb8 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -565,6 +565,15 @@ - (void)dealloc
+    return state;
+ }
+ 
++VkFormat
++wsi_metal_layer_format(VkFormat swapchain_format, bool mutable_format)
++{
++   if (swapchain_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 &&
++       !mutable_format && wsi_metal_layer_overlay_loaded())
++      return VK_FORMAT_A2R10G10B10_UNORM_PACK32;
++   return swapchain_format;
++}
++
+ void
+ wsi_metal_layer_frame_committed(void *mtl4_queue, void *drawable_ptr)
+ {
