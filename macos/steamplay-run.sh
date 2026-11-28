@@ -387,6 +387,11 @@ cd "$(dirname "$exe")"
 # as running after it was quit.
 if [ -n "$overlay_lib" ]; then
     export WINE_STEAM_OVERLAY=$overlay_lib
-    [ "$PROTIUM_OVERLAY" = all ] || export WINE_STEAM_OVERLAY_DIR="Z:${game_dir//\//\\}\\"
+    if [ "$PROTIUM_OVERLAY" = all ]; then
+        log "Steam's overlay library goes into every program of the session that shows windows (PROTIUM_OVERLAY=all)"
+    else
+        export WINE_STEAM_OVERLAY_DIR="Z:${game_dir//\//\\}\\"
+        log "Steam's overlay library goes into the programs in $WINE_STEAM_OVERLAY_DIR (PROTIUM_OVERLAY=1)"
+    fi
 fi
 exec "$WINE_INSTALL/bin/wine" 'c:\windows\system32\steam.exe' "Z:${exe//\//\\}" "$@" >&3 2>&3 3>&- </dev/null
