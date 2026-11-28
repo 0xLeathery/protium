@@ -115,6 +115,14 @@
 #      that is played with DirectShow or the Windows Media SDK goes this way; before, the
 #      reader never returned from opening the file (Rise of Nations: Extended Edition waited
 #      with a black window)
+#  28  Steam's overlay library: with a stand-in for Valve's library (fake_overlay.m) named in
+#      WINE_STEAM_OVERLAY, vk_pacing_test.exe (a window that is never shown) loads it once, on
+#      the main thread, before there is an application object, finds the three functions it
+#      replaces, calls its CFRunLoopRunInMode once before its first Metal view, and says so in
+#      one line of the log; a program outside the folder WINE_STEAM_OVERLAY_DIR names does not
+#      load it, nor do Wine's own programs when no folder is named, nor anything without the
+#      variable; a library that is not there costs one line and the program runs; and
+#      steamplay-run.sh picks the library out of the list Steam passes. No Steam is needed
 # The build comes first ("build", which takes long and can be left out with CHECK_ITEMS); the test
 # programs are compiled on every run.
 #
@@ -172,7 +180,7 @@ mkdir -p "$EVIDENCE_DIR"
 RESULTS=()
 FAILED=0
 TODO=0
-CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27"}
+CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28"}
 want() { case " $CHECK_ITEMS " in *" $1 "*) return 0 ;; esac; return 1; }
 pass() { RESULTS+=("PASS  item $1: $2"); echo "PASS  item $1: $2"; }
 fail() { RESULTS+=("FAIL  item $1: $2"); echo "FAIL  item $1: $2"; FAILED=1; }
@@ -727,6 +735,66 @@ if want 27; then
         lines="$lines $a: '${line:-no line, exit $s}'"
     done
     [ $ok = yes ] && pass 27 "Windows Media video:$lines ($EVIDENCE_DIR/item27-*)" || fail 27 "Windows Media video:$lines ($EVIDENCE_DIR/item27-*)"
+fi
+
+########################################################################
+# 28. Steam's overlay library: which programs load it, when, and what they then call of it
+########################################################################
+if want 28; then
+    log=$EVIDENCE_DIR/item28
+    game=$EVIDENCE_DIR/item28-game       # a game's folder
+    other=$EVIDENCE_DIR/item28-other     # a folder that is not the game's
+    fake="$EVIDENCE_DIR/item28 steam/gameoverlayrenderer.dylib"    # a path with a space in it, as Steam's is
+    MESA_SRC=${MESA_SRC:-$BUILD_ROOT/mesa-src}
+    mkdir -p "$game" "$other" "$(dirname "$fake")"
+    rm -f "$log".?.txt
+    if ! clang -dynamiclib -O1 -Wall -fno-objc-arc -o "$fake" "$SCRIPT_DIR/fake_overlay.m" -framework AppKit >"$log.build" 2>&1 \
+        || ! "$MINGW_BIN/x86_64-w64-mingw32-clang" -O2 -Wall -I"$MESA_SRC/include" -o "$game/vk_pacing_test.exe" \
+            "$SCRIPT_DIR/vk_pacing_test.c" -luser32 >>"$log.build" 2>&1; then
+        fail 28 "the stand-in library or vk_pacing_test.c did not build: $(head -1 "$log.build" | cut -c1-120) ($log.build)"
+    else
+        cp "$game/vk_pacing_test.exe" "$other/vk_pacing_test.exe"
+        # run28 NAME FOLDER: the program from that folder, with Wine's own programs started anew so
+        # that they get the same settings; the stand-in's lines go to $log.NAME.txt
+        run28() {
+            WINEPREFIX=$PREFIX "$SERVER" -k >/dev/null 2>&1
+            FAKE_OVERLAY_LOG="$log.$1.txt" winrun "$log.$1" "$2/vk_pacing_test.exe" mode=fifo show=0 secs=1
+        }
+        # how many of the stand-in's lines, and of the driver's in the log, match (no file: none)
+        count28() { local n; n=$(grep -a -c "$2" "$log.$1.txt" 2>/dev/null) || true; echo "${n:-0}"; }
+        said28() { local n; n=$(grep -a -c "^Overlay: (vk_pacing_test.exe, pid [0-9]*): $2" "$log.$1.err" 2>/dev/null) || true; echo "${n:-0}"; }
+        bad=""
+        # a: in the game's folder
+        WINE_STEAM_OVERLAY=$fake WINE_STEAM_OVERLAY_DIR="$(winpath "$game")\\" run28 a "$game" || bad="$bad a:exit"
+        [ "$(count28 a '^loaded ')" = 1 ] && [ "$(count28 a '^loaded pid=[0-9]* main=1 app=0$')" = 1 ] || bad="$bad a:load"
+        [ "$(count28 a '^run_in_mode pid=[0-9]* main=1 mode=WineSteamOverlayStart$')" = 1 ] || bad="$bad a:start-up"
+        [ "$(said28 a "Valve's library loaded in [0-9]* ms, 3 of 3 hooks\$")" = 1 ] || bad="$bad a:line"
+        # b: outside it
+        WINE_STEAM_OVERLAY=$fake WINE_STEAM_OVERLAY_DIR="$(winpath "$game")\\" run28 b "$other" || bad="$bad b:exit"
+        [ "$(count28 b '^loaded ')" = 0 ] && [ "$(said28 b '')" = 0 ] || bad="$bad b:loaded-outside-the-folder"
+        # c: no folder named: the program, and none of Wine's own
+        WINE_STEAM_OVERLAY=$fake run28 c "$other" || bad="$bad c:exit"
+        [ "$(count28 c '^loaded ')" = 1 ] || bad="$bad c:$(count28 c '^loaded ')-loads"
+        # d: not asked for
+        run28 d "$game" || bad="$bad d:exit"
+        [ "$(count28 d '^loaded ')" = 0 ] && [ "$(said28 d '')" = 0 ] || bad="$bad d:loaded-unasked"
+        # e: a library that is not there
+        WINE_STEAM_OVERLAY="$EVIDENCE_DIR/item28 steam/no-such.dylib" run28 e "$game" || bad="$bad e:exit"
+        [ "$(said28 e "Valve's library not loaded: ")" = 1 ] || bad="$bad e:line"
+        # f: without the start-up call
+        WINE_STEAM_OVERLAY=$fake WINE_STEAM_OVERLAY_ANNOUNCE=0 run28 f "$game" || bad="$bad f:exit"
+        [ "$(count28 f '^loaded ')" = 1 ] && [ "$(count28 f '^run_in_mode ')" = 0 ] || bad="$bad f:start-up"
+        # and what steamplay-run.sh takes from Steam's list
+        eval "$(sed -n '/^overlay_library() {/,/^}/p' "$SCRIPT_DIR/../steamplay-run.sh")"
+        [ "$(STEAM_DYLD_INSERT_LIBRARIES="/a b/steamloader.dylib:$fake" overlay_library)" = "$fake" ] || bad="$bad choice:both"
+        [ "$(STEAM_DYLD_INSERT_LIBRARIES="$fake" overlay_library)" = "$fake" ] || bad="$bad choice:alone"
+        STEAM_DYLD_INSERT_LIBRARIES="" overlay_library >/dev/null && bad="$bad choice:empty"
+        STEAM_DYLD_INSERT_LIBRARIES="/a b/steamloader.dylib" overlay_library >/dev/null && bad="$bad choice:loader-only"
+        STEAM_DYLD_INSERT_LIBRARIES="/a b/steamloader.dylib:/a b/gameoverlayrenderer.dylib" overlay_library >/dev/null && bad="$bad choice:missing-file"
+        line=$(grep -a '^Overlay: ' "$log.a.err" | head -1)
+        [ -z "$bad" ] && pass 28 "overlay library: loaded once in the game's program, on the main thread, before the application object; '$line'; not outside the game's folder, not in Wine's own programs, not unasked ($log.*)" \
+            || fail 28 "overlay library:$bad ($log.*)"
+    fi
 fi
 
 if want 11; then

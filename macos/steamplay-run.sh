@@ -12,7 +12,8 @@
 # <library>/steamapps/compatdata/<app id>/pfx as Proton does, does what the game's install
 # scripts ask for, puts Valve's Windows client DLLs where steam_api looks for them, and starts
 # the game through Proton's steam.exe, so that lsteamclient connects it to the running Mac
-# Steam (login, ownership, stats and playtime; not the overlay, which does not draw yet).
+# Steam (login, ownership, stats and playtime). Steam's overlay is a trial, off unless
+# PROTIUM_OVERLAY turns it on for a game (below).
 #
 # Environment overrides:
 #   WINE_INSTALL    the bundle (default: Protium.app's Contents/SharedSupport/runtime when this
@@ -57,6 +58,12 @@
 #   MTL_HUD_ENABLED 1 to have macOS draw its Metal performance HUD over the game: frames per
 #                   second and frame times, with lines DXMT adds. "macos/steamplay hud on" sets
 #                   it for every game.
+#   PROTIUM_OVERLAY 1 to have the game carry Steam's overlay (Shift+Tab), a trial: Wine's Mac
+#                   driver then loads Valve's overlay library, which Steam passes to this tool,
+#                   into the programs in the game's folder. "all" loads it into every program
+#                   of the session that shows windows (for a game whose programs are elsewhere).
+#                   It draws in Direct3D 9, 10 and 11 games, not yet in Vulkan and Direct3D 12
+#                   ones. Anything else, or not set: off.
 #
 # For one game, these go in ~/Library/Application Support/SteamPlay/env.<app id> (under
 # STEAMPLAY_HOME when that is set), one VAR=value a line, e.g.
@@ -203,6 +210,29 @@ if [ -f "$game_env" ]; then
     . "$game_env"
     set +a
 fi
+# Steam's overlay. Steam injects its overlay library into a native game as the game starts, and
+# passes the same list to a compatibility tool in STEAM_DYLD_INSERT_LIBRARIES. Nothing can be
+# injected into Wine's signed loader, so Wine's Mac driver loads the library itself (see
+# wine/dlls/winemac.drv/cocoa_main.m), into the programs in the game's folder: a launcher, an
+# installer or Wine's own programs would only carry it to no end. Told to on the line that starts
+# the game, so that nothing this script runs before it has the library.
+overlay_library() {    # the overlay library in the list Steam passed, when the file is there
+    local list=${STEAM_DYLD_INSERT_LIBRARIES:-} entry
+    while [ -n "$list" ]; do
+        entry=${list%%:*}    # the paths have spaces: only ":" divides them
+        if [ "$entry" = "$list" ]; then list=; else list=${list#*:}; fi
+        if [ "${entry##*/}" = gameoverlayrenderer.dylib ] && [ -f "$entry" ]; then
+            printf '%s\n' "$entry"
+            return 0
+        fi
+    done
+    return 1
+}
+unset WINE_STEAM_OVERLAY WINE_STEAM_OVERLAY_DIR
+overlay_lib=
+case ${PROTIUM_OVERLAY:-} in
+    1|all) overlay_lib=$(overlay_library) || echo "steamplay-run: PROTIUM_OVERLAY is set, but Steam passed no overlay library" >&2 ;;
+esac
 # fsync: the wineserver decides as it starts and the game's processes follow it, so this is set
 # before anything of Wine's runs here. A server that an earlier run left in the prefix keeps
 # what it started with.
@@ -355,4 +385,8 @@ cd "$(dirname "$exe")"
 # it and wait for it, and steam.exe, which ends when no other program is left, waits for
 # start.exe in turn. Nothing of the session then ever ends, and Steam goes on showing the game
 # as running after it was quit.
+if [ -n "$overlay_lib" ]; then
+    export WINE_STEAM_OVERLAY=$overlay_lib
+    [ "$PROTIUM_OVERLAY" = all ] || export WINE_STEAM_OVERLAY_DIR="Z:${game_dir//\//\\}\\"
+fi
 exec "$WINE_INSTALL/bin/wine" 'c:\windows\system32\steam.exe' "Z:${exe//\//\\}" "$@" >&3 2>&3 3>&- </dev/null

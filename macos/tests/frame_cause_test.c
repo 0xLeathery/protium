@@ -3,9 +3,9 @@
  * about a frame (DXMT's "DXGI:" lines in the log) can be held against what was done to it:
  *
  *   frame_cause_test.exe [frames=N] [every=N] [causes=sleep,shaders,map,query,heavy] [sync=0|1]
- *                        [loop=N] [size=WxH] [salt=HEX] [lines=N] [binds=N] [flushes=N]
+ *                        [loop=N] [size=WxH] [salt=HEX] [lines=N] [binds=N] [flushes=N] [show=0|1]
  *
- * A window of its own with a swap chain. Every frame clears, draws one triangle over the whole
+ * A window of its own with a swap chain (show=0: the window is never shown, and takes no focus). Every frame clears, draws one triangle over the whole
  * window with a pixel shader that goes round a loop `loop` times for each pixel (the GPU's work
  * for a frame; default 64), and presents with the sync interval `sync` (default 1). Every `every`
  * frames (default 600) the next of the causes is made, and a line on stdout says what was done:
@@ -193,7 +193,7 @@ int main( int argc, char **argv )
     static const char *all_causes[] = { "sleep", "shaders", "map", "query", "heavy" };
     int frames = 7200, every = 600, sync = 1, lines = 400, binds = 0, flushes = 0, width = 1280, height = 720;
     unsigned int loop = 64, salt = 0, heavy_loop, small_loop = 1;
-    int causes[16], cause_count = 0, next_cause = 0, heavy_left = 0, not_presented = 0, new_shaders = 0, i, frame;
+    int causes[16], cause_count = 0, next_cause = 0, heavy_left = 0, not_presented = 0, new_shaders = 0, i, frame, show = 1;
     D3D11_TEXTURE2D_DESC desc = { TEXTURE_SIZE, TEXTURE_SIZE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
                                   D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE };
     D3D11_BUFFER_DESC buffer_desc = { 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER };
@@ -225,6 +225,7 @@ int main( int argc, char **argv )
         else if (!strncmp( argv[i], "flushes=", 8 )) flushes = atoi( argv[i] + 8 );
         else if (!strncmp( argv[i], "salt=", 5 )) salt = strtoul( argv[i] + 5, NULL, 16 );
         else if (!strncmp( argv[i], "size=", 5 )) sscanf( argv[i] + 5, "%dx%d", &width, &height );
+        else if (!strncmp( argv[i], "show=", 5 )) show = atoi( argv[i] + 5 );
         else if (!strncmp( argv[i], "causes=", 7 ))
         {
             char *list = argv[i] + 7, *name;
@@ -258,7 +259,7 @@ int main( int argc, char **argv )
     cls.hCursor = LoadCursorA( 0, (const char *)IDC_ARROW );
     cls.lpszClassName = "frame_cause_test";
     RegisterClassA( &cls );
-    hwnd = CreateWindowExA( 0, "frame_cause_test", "frame_cause_test", WS_POPUP | WS_VISIBLE, 160, 160, width, height,
+    hwnd = CreateWindowExA( 0, "frame_cause_test", "frame_cause_test", WS_POPUP | (show ? WS_VISIBLE : 0), 160, 160, width, height,
                             0, 0, cls.hInstance, NULL );
     if (!hwnd)
     {
