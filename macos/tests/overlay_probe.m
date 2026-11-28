@@ -6,7 +6,8 @@
  * replaces for it. Valve can change the library with any Steam client update: run this again
  * after one.
  *
- *   overlay_probe [late] [noannounce] [game=<app id>] [steam=<app id>] [<library>]
+ *   overlay_probe [late] [noannounce] [game=<app id>] [steam=<app id>] [picture=<prefix>] [open]
+ *                 [<library>]
  *
  *     late            make the application object before the library is loaded: the order that
  *                     must not happen, to show what it costs
@@ -15,6 +16,15 @@
  *                     and the like); without it the library is loaded with no game named
  *     steam=<app id>  the same, and look for ten seconds whether the running Steam starts its
  *                     overlay program (gameoverlayui) for this process
+ *     picture=<prefix> with steam=: frames of 1280x720 on a grey ground, and what the library drew
+ *                     over them saved as <prefix>-notice.png (four seconds after Steam's program
+ *                     came), and with "open" also <prefix>-open.png and <prefix>-closed.png. The
+ *                     overlay shows the account's own pages: the pictures are not for passing on
+ *     open            with steam=: open the overlay as a player does, with Shift+Tab, here as key
+ *                     events put into this program's own queue; say how many of three W key
+ *                     presses reach the program before, while it is open, and after it is closed
+ *                     again. The library shows the pointer while its overlay is open, which
+ *                     would show it over a running game, so this is left out while one runs
  *     <library>       default: ~/Library/Application Support/Steam/Steam.AppBundle/Steam/
  *                     Contents/MacOS/gameoverlayrenderer.dylib
  *
@@ -26,13 +36,14 @@
  *
  * Built natively:
  *   clang -O1 -Wall -fno-objc-arc -o overlay_probe overlay_probe.m \
- *       -framework AppKit -framework Metal -framework QuartzCore
+ *       -framework AppKit -framework Metal -framework QuartzCore -framework ImageIO
  *
  * Copyright (C) 2026 Ethan Hurst. GPL-3.0-or-later, see LICENSE.protium.
  */
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
+#import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <dlfcn.h>
@@ -150,18 +161,19 @@ static int overlay_ui_for( pid_t pid )
 
 /* a frame as a Direct3D layer on Metal shows one: a pass into the drawable, the present on the
  * command buffer, the commit */
-static int frame( id<MTLCommandQueue> queue, CAMetalLayer *layer, int paced )
+static int frame_shown( id<MTLCommandQueue> queue, CAMetalLayer *layer, int paced, id<CAMetalDrawable> *shown )
 {
     id<CAMetalDrawable> drawable = [layer nextDrawable];
     MTLRenderPassDescriptor *pass;
     id<MTLCommandBuffer> buffer;
 
+    if (shown) *shown = drawable;
     if (!drawable) return 0;
     pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = drawable.texture;
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-    pass.colorAttachments[0].clearColor = MTLClearColorMake( 0, 0, 0, 1 );
+    pass.colorAttachments[0].clearColor = MTLClearColorMake( 0.25, 0.25, 0.25, 1 );
     buffer = [queue commandBuffer];
     [[buffer renderCommandEncoderWithDescriptor:pass] endEncoding];
     if (paced) [buffer presentDrawable:drawable afterMinimumDuration:1.0 / 120];
@@ -177,14 +189,140 @@ static int frame( id<MTLCommandQueue> queue, CAMetalLayer *layer, int paced )
     return 1;
 }
 
+static int frame( id<MTLCommandQueue> queue, CAMetalLayer *layer, int paced )
+{
+    return frame_shown( queue, layer, paced, NULL );
+}
+
+/* what is in a texture now, as a PNG file */
+static int save_picture( id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLTexture> texture, const char *path )
+{
+    NSUInteger width = texture.width, height = texture.height, pitch = width * 4;
+    id<MTLBuffer> bytes = [[device newBufferWithLength:pitch * height options:MTLResourceStorageModeShared] autorelease];
+    id<MTLCommandBuffer> buffer = [queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
+    CGColorSpaceRef space;
+    CGContextRef context;
+    CGImageRef image;
+    CGImageDestinationRef file;
+    CFURLRef url;
+    int ok = 0;
+
+    [blit copyFromTexture:texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake( 0, 0, 0 )
+               sourceSize:MTLSizeMake( width, height, 1 ) toBuffer:bytes destinationOffset:0
+               destinationBytesPerRow:pitch destinationBytesPerImage:pitch * height];
+    [blit endEncoding];
+    [buffer commit];
+    [buffer waitUntilCompleted];
+    if (buffer.status != MTLCommandBufferStatusCompleted) return 0;
+
+    /* the texture is blue, green, red, unused: one 32-bit word with red in its high colour byte */
+    space = CGColorSpaceCreateDeviceRGB();
+    context = CGBitmapContextCreate( [bytes contents], width, height, 8, pitch, space, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little );
+    image = context ? CGBitmapContextCreateImage( context ) : NULL;
+    url = CFURLCreateFromFileSystemRepresentation( NULL, (const UInt8 *)path, strlen( path ), false );
+    file = url ? CGImageDestinationCreateWithURL( url, CFSTR("public.png"), 1, NULL ) : NULL;
+    if (image && file)
+    {
+        CGImageDestinationAddImage( file, image, NULL );
+        ok = CGImageDestinationFinalize( file );
+    }
+    if (file) CFRelease( file );
+    if (url) CFRelease( url );
+    if (image) CGImageRelease( image );
+    if (context) CGContextRelease( context );
+    CGColorSpaceRelease( space );
+    return ok;
+}
+
+/* a key event in this program's own queue, where the library takes a game's events */
+static void post_key( unsigned short code, NSString *characters, NSString *plain, NSEventModifierFlags flags, int down )
+{
+    [NSApp postEvent:[NSEvent keyEventWithType:down ? NSEventTypeKeyDown : NSEventTypeKeyUp location:NSZeroPoint
+                                 modifierFlags:flags timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                  windowNumber:0 context:nil characters:characters
+                   charactersIgnoringModifiers:plain isARepeat:NO keyCode:code]
+             atStart:NO];
+}
+
+/* Shift+Tab, which opens and closes the overlay unless the player chose other keys */
+static void post_shift_tab(void)
+{
+    [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:NSEventModifierFlagShift
+                                     timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:0 context:nil
+                                    characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:56]
+             atStart:NO];
+    post_key( 48, @"\031", @"\t", NSEventModifierFlagShift, 1 );
+    post_key( 48, @"\031", @"\t", NSEventModifierFlagShift, 0 );
+    [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:0
+                                     timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:0 context:nil
+                                    characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:56]
+             atStart:NO];
+}
+
+/* Takes what waits for the application the way -[NSApplication run] does, with the call the
+ * library hooks, and counts the presses of W that come through: the library keeps a game's keys
+ * to itself while its overlay is open. */
+static int take_events(void)
+{
+    NSEvent *event;
+    int through = 0;
+
+    while ((event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES]))
+        if (event.type == NSEventTypeKeyDown && event.keyCode == 13) through++;
+    return through;
+}
+
+/* frames for a while, as a game goes on showing them, and its events taken; the last drawable in *shown */
+static int frames_for( double seconds, id<MTLCommandQueue> queue, CAMetalLayer *layer, id<CAMetalDrawable> *shown )
+{
+    double end = now_ms() + seconds * 1000;
+    int through = 0;
+
+    while (now_ms() < end)
+    {
+        @autoreleasepool
+        {
+            id<CAMetalDrawable> drawable = nil;
+            frame_shown( queue, layer, 1, &drawable );
+            if (shown && drawable)
+            {
+                [*shown release];
+                *shown = [drawable retain];
+            }
+            through += take_events();
+            CFRunLoopRunInMode( kCFRunLoopDefaultMode, 0.03, false );
+        }
+    }
+    return through;
+}
+
+/* three presses of W, and how many of them the program then gets */
+static int three_keys( id<MTLCommandQueue> queue, CAMetalLayer *layer )
+{
+    int i;
+
+    for (i = 0; i < 3; i++)
+    {
+        post_key( 13, @"w", @"w", 0, 1 );
+        post_key( 13, @"w", @"w", 0, 0 );
+    }
+    return frames_for( 0.5, queue, layer, NULL );
+}
+
+static int game_running(void)
+{
+    return system( "/usr/bin/pgrep -f 'steamplay-run|steam\\.exe' >/dev/null 2>&1" ) == 0;
+}
+
 int main( int argc, char **argv )
 {
     static const char *exports[] = { "IsOverlayEnabled", "BOverlayNeedsPresent", "SetNotificationPosition", "ValveHookScreenshots" };
     const void *associate = NULL, *warp = NULL, *run_in_mode = NULL, *valve_base = NULL;
     const struct replaced *table;
     char path[1024], valve_log[64], line[1024];
-    const char *steam = NULL, *game = NULL;
-    int late = 0, announce = 1, i, frames = 0, one_time = 0, saw_frame = 0;
+    const char *steam = NULL, *game = NULL, *picture = NULL;
+    int late = 0, announce = 1, open_it = 0, i, frames = 0, one_time = 0, saw_frame = 0;
     unsigned long size = 0, count;
     struct stat st;
     Dl_info info;
@@ -200,6 +338,8 @@ int main( int argc, char **argv )
         else if (!strcmp( argv[i], "noannounce" )) announce = 0;
         else if (!strncmp( argv[i], "steam=", 6 )) game = steam = argv[i] + 6;
         else if (!strncmp( argv[i], "game=", 5 )) game = argv[i] + 5;
+        else if (!strncmp( argv[i], "picture=", 8 )) picture = argv[i] + 8;
+        else if (!strcmp( argv[i], "open" )) open_it = 1;
         else snprintf( path, sizeof(path), "%s", argv[i] );
     }
     if (stat( path, &st ))
@@ -238,8 +378,8 @@ int main( int argc, char **argv )
 
         layer.device = device;
         layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-        layer.framebufferOnly = YES;
-        layer.drawableSize = CGSizeMake( 256, 256 );
+        layer.framebufferOnly = picture ? NO : YES;     /* a picture is read back out of the drawable */
+        layer.drawableSize = picture ? CGSizeMake( 1280, 720 ) : CGSizeMake( 256, 256 );
         drawable = [layer nextDrawable];
         if (!drawable) note( "a layer in no window gave no drawable: the frames below show nothing" );
 
@@ -357,15 +497,44 @@ int main( int argc, char **argv )
                   started ? "was started" : "was NOT started", (int)getpid(), steam, i * 0.5 );
             if (started)
             {
-                /* let it show what it then does */
-                for (i = 0; i < 6; i++)
-                {
-                    frame( queue, layer, 1 );
-                    CFRunLoopRunInMode( kCFRunLoopDefaultMode, 0.5, false );
-                }
-                note( "steam: three seconds later IsOverlayEnabled says %d, BOverlayNeedsPresent says %d",
+                id<CAMetalDrawable> shown = nil;
+                char file[1100];
+                int before, during, after;
+
+                /* let it show what it then does: its notice comes up in these seconds */
+                frames_for( picture ? 4 : 3, queue, layer, &shown );
+                note( "steam: some seconds later IsOverlayEnabled says %d, BOverlayNeedsPresent says %d",
                       (int)((bool (*)(void))dlsym( handle, "IsOverlayEnabled" ))(),
                       (int)((bool (*)(void))dlsym( handle, "BOverlayNeedsPresent" ))() );
+                if (picture && shown)
+                {
+                    snprintf( file, sizeof(file), "%s-notice.png", picture );
+                    note( "steam: picture of a frame with the library's drawing %s: %s", save_picture( device, queue, shown.texture, file ) ? "saved" : "NOT saved", file );
+                }
+                if (open_it && game_running()) note( "steam: a game is running, so the overlay is not opened (the pointer would show over the game)" );
+                else if (open_it)
+                {
+                    before = three_keys( queue, layer );
+                    post_shift_tab();
+                    frames_for( 3, queue, layer, &shown );
+                    if (picture && shown)
+                    {
+                        snprintf( file, sizeof(file), "%s-open.png", picture );
+                        note( "steam: picture after Shift+Tab %s: %s", save_picture( device, queue, shown.texture, file ) ? "saved" : "NOT saved", file );
+                    }
+                    during = three_keys( queue, layer );
+                    post_shift_tab();
+                    frames_for( 2, queue, layer, &shown );
+                    after = three_keys( queue, layer );
+                    if (picture && shown)
+                    {
+                        snprintf( file, sizeof(file), "%s-closed.png", picture );
+                        note( "steam: picture after Shift+Tab again %s: %s", save_picture( device, queue, shown.texture, file ) ? "saved" : "NOT saved", file );
+                    }
+                    note( "steam: of three presses of W the program got %d before Shift+Tab, %d after it (overlay open), %d after Shift+Tab again",
+                          before, during, after );
+                }
+                [shown release];
             }
         }
     }
