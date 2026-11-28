@@ -7,7 +7,7 @@
  * after one.
  *
  *   overlay_probe [late] [noannounce] [game=<app id>] [steam=<app id>] [picture=<prefix>] [open]
- *                 [<library>]
+ *                 [metal4=<way>] [<library>]
  *
  *     late            make the application object before the library is loaded: the order that
  *                     must not happen, to show what it costs
@@ -25,6 +25,21 @@
  *                     presses reach the program before, while it is open, and after it is closed
  *                     again. The library shows the pointer while its overlay is open, which
  *                     would show it over a running game, so this is left out while one runs
+ *     metal4=<way>    with steam= and open: while the overlay is open, 60 frames whose picture is
+ *                     made the way our Vulkan driver makes one, with a Metal 4 queue, each in
+ *                     another colour, and shown in one of these ways:
+ *                       direct          the drawable's own present, as the driver does today
+ *                                       (which the library does not hook)
+ *                       buffer          a Metal 3 command buffer's presentDrawable: and commit,
+ *                                       which the library hooks, committed after the Metal 4 work
+ *                       event           the same, and the Metal 3 buffer first waits for an
+ *                                       event that the Metal 4 queue signals after the work
+ *                       buffer-inverted, event-inverted
+ *                                       the same two with the Metal 3 buffer committed BEFORE
+ *                                       the Metal 4 work: without the event the overlay should
+ *                                       then be painted over, with it not
+ *                     Every frame is read back and counted as: the overlay over this frame's
+ *                     picture; the overlay over an older picture; or no overlay
  *     <library>       default: ~/Library/Application Support/Steam/Steam.AppBundle/Steam/
  *                     Contents/MacOS/gameoverlayrenderer.dylib
  *
@@ -310,6 +325,101 @@ static int three_keys( id<MTLCommandQueue> queue, CAMetalLayer *layer )
     return frames_for( 0.5, queue, layer, NULL );
 }
 
+enum { DIRECT, BUFFER, EVENT, BUFFER_INVERTED, EVENT_INVERTED };
+
+/* three colours a frame's picture can have: the channel that leads tells which frame's it is */
+static const double colours[3][3] = { { 0.6, 0.1, 0.1 }, { 0.1, 0.6, 0.1 }, { 0.1, 0.1, 0.6 } };
+
+/* A frame whose picture a Metal 4 queue makes, as our Vulkan driver does (one pass that fills the
+ * drawable with the frame's colour), shown in one of the ways above. Then, once the Metal 4 work
+ * is done, the drawable is read: 0 when the overlay is over this frame's picture, 1 when it is
+ * over another frame's, 2 when there is no overlay in it, 3 when the frame could not be made. */
+static int frame4( id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTL4CommandQueue> queue4, id<MTLSharedEvent> event,
+                   uint64_t number, CAMetalLayer *layer, int way )
+{
+    const double *colour = colours[number % 3];
+    id<CAMetalDrawable> drawable = [layer nextDrawable];
+    id<MTL4CommandAllocator> allocator = [[device newCommandAllocator] autorelease];
+    id<MTL4CommandBuffer> buffer4 = [[device newCommandBuffer] autorelease];
+    MTL4RenderPassDescriptor *pass = [[MTL4RenderPassDescriptor new] autorelease];
+    id<MTLCommandBuffer> buffer = nil, reader;
+    id<MTLBlitCommandEncoder> blit;
+    id<MTLBuffer> bytes;
+    NSUInteger width, height, pitch, x, y, plain = 0, count = 0;
+    double sum[3] = { 0, 0, 0 };
+    const uint8_t *pixel;
+    int lead;
+
+    if (!drawable || !allocator || !buffer4) return 3;
+    width = drawable.texture.width;
+    height = drawable.texture.height;
+    pitch = width * 4;
+    pass.colorAttachments[0].texture = drawable.texture;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake( colour[0], colour[1], colour[2], 1 );
+    [buffer4 beginCommandBufferWithAllocator:allocator];
+    [[buffer4 renderCommandEncoderWithDescriptor:pass] endEncoding];
+    [buffer4 useResidencySet:layer.residencySet];
+    [buffer4 endCommandBuffer];
+
+    if (way != DIRECT)
+    {
+        buffer = [queue commandBuffer];
+        if (way == EVENT || way == EVENT_INVERTED) [buffer encodeWaitForEvent:event value:number];
+        [buffer presentDrawable:drawable];
+        if (way == BUFFER_INVERTED || way == EVENT_INVERTED) [buffer commit];    /* the wrong way round, on purpose */
+    }
+    [queue4 waitForDrawable:drawable];
+    [queue4 commit:&buffer4 count:1];
+    [queue4 signalEvent:event value:number];
+    if (way == DIRECT || way == BUFFER || way == EVENT) [queue4 signalDrawable:drawable];
+    if (way == DIRECT) [drawable present];
+    if (way == BUFFER || way == EVENT) [buffer commit];
+    if (buffer) [buffer waitUntilCompleted];
+
+    /* read it once both have done their work */
+    bytes = [[device newBufferWithLength:pitch * height options:MTLResourceStorageModeShared] autorelease];
+    reader = [queue commandBuffer];
+    [reader encodeWaitForEvent:event value:number];
+    blit = [reader blitCommandEncoder];
+    [blit copyFromTexture:drawable.texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake( 0, 0, 0 )
+               sourceSize:MTLSizeMake( width, height, 1 ) toBuffer:bytes destinationOffset:0
+               destinationBytesPerRow:pitch destinationBytesPerImage:pitch * height];
+    [blit endEncoding];
+    [reader commit];
+    [reader waitUntilCompleted];
+    if (reader.status != MTLCommandBufferStatusCompleted || (buffer && buffer.status != MTLCommandBufferStatusCompleted)) return 3;
+
+    /* every eighth pixel each way: how many are the frame's plain colour */
+    for (y = 0; y < height; y += 8)
+    {
+        for (x = 0; x < width; x += 8)
+        {
+            pixel = (const uint8_t *)[bytes contents] + y * pitch + x * 4;      /* blue, green, red */
+            count++;
+            if (abs( pixel[2] - (int)(colour[0] * 255 + 0.5) ) <= 2 && abs( pixel[1] - (int)(colour[1] * 255 + 0.5) ) <= 2 &&
+                abs( pixel[0] - (int)(colour[2] * 255 + 0.5) ) <= 2) plain++;
+        }
+    }
+    if (plain * 100 >= count * 98) return 2;
+    /* Which frame's picture is under the overlay: a patch right of the middle, where the open
+     * overlay has no panel and only darkens the game's picture, so the leading channel is still
+     * that of the picture's colour. */
+    for (y = height / 2 - 8; y < height / 2 + 8; y++)
+    {
+        for (x = width * 25 / 32 - 8; x < width * 25 / 32 + 8; x++)
+        {
+            pixel = (const uint8_t *)[bytes contents] + y * pitch + x * 4;
+            sum[0] += pixel[2];
+            sum[1] += pixel[1];
+            sum[2] += pixel[0];
+        }
+    }
+    lead = sum[0] > sum[1] && sum[0] > sum[2] ? 0 : sum[1] > sum[0] && sum[1] > sum[2] ? 1 : sum[2] > sum[0] && sum[2] > sum[1] ? 2 : -1;
+    return lead == (int)(number % 3) ? 0 : 1;
+}
+
 static int game_running(void)
 {
     return system( "/usr/bin/pgrep -f 'steamplay-run|steam\\.exe' >/dev/null 2>&1" ) == 0;
@@ -321,8 +431,9 @@ int main( int argc, char **argv )
     const void *associate = NULL, *warp = NULL, *run_in_mode = NULL, *valve_base = NULL;
     const struct replaced *table;
     char path[1024], valve_log[64], line[1024];
+    static const char *ways[] = { "direct", "buffer", "event", "buffer-inverted", "event-inverted" };
     const char *steam = NULL, *game = NULL, *picture = NULL;
-    int late = 0, announce = 1, open_it = 0, i, frames = 0, one_time = 0, saw_frame = 0;
+    int late = 0, announce = 1, open_it = 0, way = -1, i, frames = 0, one_time = 0, saw_frame = 0;
     unsigned long size = 0, count;
     struct stat st;
     Dl_info info;
@@ -340,6 +451,15 @@ int main( int argc, char **argv )
         else if (!strncmp( argv[i], "game=", 5 )) game = argv[i] + 5;
         else if (!strncmp( argv[i], "picture=", 8 )) picture = argv[i] + 8;
         else if (!strcmp( argv[i], "open" )) open_it = 1;
+        else if (!strncmp( argv[i], "metal4=", 7 ))
+        {
+            for (way = 4; way >= 0 && strcmp( argv[i] + 7, ways[way] ); way--) ;
+            if (way < 0)
+            {
+                printf( "overlay probe: metal4= takes direct, buffer, event, buffer-inverted or event-inverted\n" );
+                return 2;
+            }
+        }
         else snprintf( path, sizeof(path), "%s", argv[i] );
     }
     if (stat( path, &st ))
@@ -523,6 +643,26 @@ int main( int argc, char **argv )
                         note( "steam: picture after Shift+Tab %s: %s", save_picture( device, queue, shown.texture, file ) ? "saved" : "NOT saved", file );
                     }
                     during = three_keys( queue, layer );
+                    if (way >= 0)
+                    {
+                        id<MTL4CommandQueue> queue4 = [[device newMTL4CommandQueue] autorelease];
+                        id<MTLSharedEvent> event = [[device newSharedEvent] autorelease];
+                        int result[4] = { 0, 0, 0, 0 };
+                        uint64_t number;
+
+                        for (number = 1; number <= 60; number++)
+                        {
+                            @autoreleasepool
+                            {
+                                result[frame4( device, queue, queue4, event, number, layer, way )]++;
+                                take_events();
+                            }
+                        }
+                        note( "metal4 %s: of 60 frames made with a Metal 4 queue, %d have the overlay over their own picture, "
+                              "%d over an older picture, %d have no overlay, %d could not be made",
+                              ways[way], result[0], result[1], result[2], result[3] );
+                        frames_for( 0.5, queue, layer, &shown );
+                    }
                     post_shift_tab();
                     frames_for( 2, queue, layer, &shown );
                     after = three_keys( queue, layer );
