@@ -1,0 +1,201 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] wsi/metal, kk: Show frames through a command buffer for Steam's overlay
+
+Steam's overlay library for the Mac (Valve's gameoverlayrenderer.dylib),
+which Protium's Wine loads into a game's process, draws its overlay from
+hooks on a Metal 3 command buffer's presentDrawable: and commit. This code
+shows a frame with the drawable's own present after a Metal 4 commit, and
+the library hooks neither, so a Vulkan or Direct3D 12 game got no overlay.
+
+With the library in the process (its export BOverlayNeedsPresent is there),
+a frame is now shown with a Metal 3 command buffer: presentDrawable:, with
+the minimum duration when the present is paced, and commit. That alone is
+not enough. The library draws when the command buffer is committed, and the
+frame's own Metal 4 work can still land after it and cover the overlay. So
+the driver's queue signals an event after the frame's last work on the
+drawable, and the command buffer first waits for it.
+
+Protium's macos/tests/overlay_probe.m makes 60 frames this way with the
+overlay open and reads each back (2026-11-29, library of 13 Nov, M4 Pro):
+
+  way of showing the frame                overlay over the    no overlay
+                                          frame's picture
+  the drawable's present (before)                 0               60
+  command buffer, no wait                         0               60
+  command buffer that waits for the event        60                0
+  the same, committed before the Metal 4 work    60                0
+
+(Without the wait, an earlier run kept the overlay in 22 of 60 frames: a
+race.) The probe's layer is in no window, so this says where the overlay
+ends up in the picture, not what a screen shows of it.
+
+Without the library nothing changes but one check, made once. KK_OVERLAY=0
+keeps the frames on the usual path with it.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+index b5d3906cfa4..581505872ce 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -564,6 +564,10 @@ kk_queue_submit_locked(struct kk_queue *queue, struct vk_queue_submit *submit)
+       cmd_buffer->submitted = true;
+ 
+       if (cmd_buffer->drawable) {
++         /* For Steam's overlay library: the present of the drawable waits
++          * for the work committed so far. */
++         wsi_metal_layer_frame_committed(queue->mtl_handle,
++                                         cmd_buffer->drawable);
+          mtl_command_queue_signal_drawable(queue->mtl_handle,
+                                            cmd_buffer->drawable);
+          mtl_release(cmd_buffer->drawable);
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.h b/src/vulkan/wsi/wsi_common_metal_layer.h
+index 1db429d0fbc..8ba3c00bb98 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.h
++++ b/src/vulkan/wsi/wsi_common_metal_layer.h
+@@ -130,4 +130,21 @@ wsi_metal_stats_note_presented(void *drawable, double queued_time,
+ void
+ wsi_metal_stats_note_gpu(void *drawable, double gpu_start, double gpu_end);
+ 
++/* Steam's overlay library (Valve's gameoverlayrenderer.dylib), when a process
++ * carries it, draws its overlay from hooks on a Metal 3 command buffer's
++ * presentDrawable: and commit. A drawable's own present, which is how
++ * wsi_metal_layer_present() shows a frame, is not hooked. So with the library
++ * in the process a frame is shown through a command buffer, and that command
++ * buffer first waits for an event which the driver's queue signals after the
++ * frame's last work on the drawable. Without the wait the overlay is drawn
++ * first and the frame's picture then covers it. KK_OVERLAY=0 keeps the
++ * frames on the usual path. */
++bool
++wsi_metal_layer_overlay_loaded(void);
++
++/* The driver has committed the last work on `drawable` to `mtl4_queue`, an
++ * MTL4CommandQueue: has that queue signal the event the present waits for. */
++void
++wsi_metal_layer_frame_committed(void *mtl4_queue, void *drawable);
++
+ #endif // WSI_COMMON_METAL_LAYER_H
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index 42cf21d5bc1..f15481d6898 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -12,6 +12,9 @@
+ #import <QuartzCore/CAMetalLayer.h>
+ #import <Metal/Metal.h>
+ #include <objc/runtime.h>
++#include <dlfcn.h>
++#include <stdatomic.h>
++#include <stdlib.h>
+ 
+ #include "util/macros.h"
+ 
+@@ -540,17 +543,104 @@ - (void)dealloc
+    }
+ }
+ 
++/* What hangs on other objects for Steam's overlay library: the event of a
++ * driver queue, the Metal 3 queue of a device, and on a drawable the event and
++ * value its present waits for. */
++static const char overlay_event_key, overlay_queue_key, overlay_frame_key;
++
++bool
++wsi_metal_layer_overlay_loaded(void)
++{
++   static atomic_int loaded = -1;
++   int state = atomic_load(&loaded);
++
++   if (state < 0) {
++      /* The library is in the process before its first window, so one look
++       * is enough. */
++      const char *env = getenv("KK_OVERLAY");
++      state = (!env || atoi(env)) &&
++              dlsym(RTLD_DEFAULT, "BOverlayNeedsPresent") != NULL;
++      atomic_store(&loaded, state);
++   }
++   return state;
++}
++
++void
++wsi_metal_layer_frame_committed(void *mtl4_queue, void *drawable_ptr)
++{
++   static atomic_uint_fast64_t frames;
++
++   if (!mtl4_queue || !drawable_ptr || !wsi_metal_layer_overlay_loaded())
++      return;
++
++   @autoreleasepool {
++      id<MTL4CommandQueue> queue = (id<MTL4CommandQueue>)mtl4_queue;
++      id<MTLSharedEvent> event;
++      /* Values only go up, on every queue. */
++      uint64_t value = atomic_fetch_add(&frames, 1) + 1;
++
++      @synchronized (queue) {
++         event = objc_getAssociatedObject(queue, &overlay_event_key);
++         if (!event) {
++            event = [[queue.device newSharedEvent] autorelease];
++            objc_setAssociatedObject(queue, &overlay_event_key, event,
++                                     OBJC_ASSOCIATION_RETAIN);
++         }
++      }
++      if (!event)
++         return;
++      [queue signalEvent:event value:value];
++      objc_setAssociatedObject((id)drawable_ptr, &overlay_frame_key,
++                               @[event, @(value)], OBJC_ASSOCIATION_RETAIN);
++   }
++}
++
+ void
+ wsi_metal_layer_present(CAMetalDrawable **drawable_ptr, double min_duration)
+ {
+    @autoreleasepool {
+       id<CAMetalDrawable> drawable = [(id<CAMetalDrawable>)*drawable_ptr autorelease];
++      NSArray *frame = wsi_metal_layer_overlay_loaded() ?
++         objc_getAssociatedObject(drawable, &overlay_frame_key) : nil;
++      id<MTLCommandBuffer> buffer = nil;
++
++      if (frame) {
++         /* Through a command buffer, whose present and commit the overlay
++          * library hooks, once the frame's own work is done. */
++         id<MTLDevice> device = drawable.layer.device;
++         id<MTLCommandQueue> queue = nil;
++
++         if (device) {
++            @synchronized (device) {
++               queue = objc_getAssociatedObject(device, &overlay_queue_key);
++               if (!queue) {
++                  queue = [[device newCommandQueue] autorelease];
++                  objc_setAssociatedObject(device, &overlay_queue_key, queue,
++                                           OBJC_ASSOCIATION_RETAIN);
++               }
++            }
++         }
++         buffer = [queue commandBuffer];
++      }
++
+       /* The duration counts from when the previous drawable of the layer was
+        * shown. */
+-      if (min_duration > 0.0)
++      if (buffer) {
++         [buffer encodeWaitForEvent:frame[0]
++                              value:[frame[1] unsignedLongLongValue]];
++         if (min_duration > 0.0)
++            [buffer presentDrawable:drawable afterMinimumDuration:min_duration];
++         else
++            [buffer presentDrawable:drawable];
++         [buffer commit];
++      } else if (min_duration > 0.0) {
+          [drawable presentAfterMinimumDuration:min_duration];
+-      else
++      } else {
+          [drawable present];
++      }
++      if (frame)
++         objc_setAssociatedObject(drawable, &overlay_frame_key, nil,
++                                  OBJC_ASSOCIATION_RETAIN);
+ 
+       *drawable_ptr = nil;
+    }
