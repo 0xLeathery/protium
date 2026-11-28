@@ -1,0 +1,397 @@
+/*
+ * Checks, on this Mac's copy of Valve's overlay library for Mac Steam (gameoverlayrenderer.dylib),
+ * what Protium's loading of it rests on. Steam injects that library into a native game as the
+ * game starts. Protium's Wine loads it itself (wine/dlls/winemac.drv/cocoa_main.m), which is later
+ * than an injection, so the library then lacks what only an injection gets: the C functions dyld
+ * replaces for it. Valve can change the library with any Steam client update: run this again
+ * after one.
+ *
+ *   overlay_probe [late] [noannounce] [game=<app id>] [steam=<app id>] [<library>]
+ *
+ *     late            make the application object before the library is loaded: the order that
+ *                     must not happen, to show what it costs
+ *     noannounce      leave out the call of the library's CFRunLoopRunInMode replacement
+ *     game=<app id>   say which game this is, as Steam does for a game it starts (SteamGameId
+ *                     and the like); without it the library is loaded with no game named
+ *     steam=<app id>  the same, and look for ten seconds whether the running Steam starts its
+ *                     overlay program (gameoverlayui) for this process
+ *     <library>       default: ~/Library/Application Support/Steam/Steam.AppBundle/Steam/
+ *                     Contents/MacOS/gameoverlayrenderer.dylib
+ *
+ * It needs no Wine and no game, and it shows no window. One line per fact, as
+ *   overlay probe: PASS NSApplication's init is hooked when the library loads
+ * with FAIL for a fact that does not hold, and "note" for what is only reported. The library's own
+ * log of the run follows (overlay probe: valve: ...). Exit status 1 when a fact failed; 0
+ * otherwise, also when the library is not there (overlay probe: SKIP ...).
+ *
+ * Built natively:
+ *   clang -O1 -Wall -fno-objc-arc -o overlay_probe overlay_probe.m \
+ *       -framework AppKit -framework Metal -framework QuartzCore
+ *
+ * Copyright (C) 2026 Ethan Hurst. GPL-3.0-or-later, see LICENSE.protium.
+ */
+#import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#include <dlfcn.h>
+#include <mach-o/getsect.h>
+#include <mach-o/loader.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+/* one entry of a library's __interpose section: dyld has every call of the second go to the first */
+struct replaced { const void *replacement, *replacee; };
+
+/* a method the library may hook, and the code it ran before the library was loaded. Valve puts
+ * some hooks in its own code and some in small blocks outside any library, so "the code is no
+ * longer what it was" is the only test that fits both. */
+struct watched
+{
+    Class cls;
+    SEL sel;
+    int class_method;
+    IMP before;
+};
+enum
+{
+    APP_INIT, APP_NEXT_EVENT, CURSOR_HIDE, CURSOR_UNHIDE, CURSOR_POP, CURSOR_SET, CURSOR_PUSH, EVENT_LOCATION, EVENT_BUTTONS,
+    LAYER_NEXT, BUFFER_PRESENT, BUFFER_PRESENT_AFTER, BUFFER_PRESENT_AT, BUFFER_COMMIT, BUFFER_SCHEDULED,
+    DRAWABLE_PRESENT, DRAWABLE_PRESENT_AFTER, QUEUE4_COMMIT, WATCHED
+};
+static struct watched watched[WATCHED];
+static const char *watched_name[WATCHED] =
+{
+    "NSApplication's init", "NSApplication's fetch of the next event", "NSCursor's hide", "NSCursor's unhide", "NSCursor's pop",
+    "a cursor's set", "a cursor's push", "NSEvent's mouseLocation", "NSEvent's pressedMouseButtons",
+    "a layer's nextDrawable", "a command buffer's presentDrawable:", "a command buffer's presentDrawable:afterMinimumDuration:",
+    "a command buffer's presentDrawable:atTime:", "a command buffer's commit", "a command buffer's addScheduledHandler:",
+    "a drawable's present", "a drawable's presentAfterMinimumDuration:", "a Metal 4 queue's commit:count:options:"
+};
+
+static int failures;
+
+static void say( int ok, const char *fmt, ... )
+{
+    va_list args;
+
+    if (!ok) failures++;
+    printf( "overlay probe: %s ", ok ? "PASS" : "FAIL" );
+    va_start( args, fmt );
+    vprintf( fmt, args );
+    va_end( args );
+    printf( "\n" );
+    fflush( stdout );
+}
+
+static void note( const char *fmt, ... )
+{
+    va_list args;
+
+    printf( "overlay probe: note " );
+    va_start( args, fmt );
+    vprintf( fmt, args );
+    va_end( args );
+    printf( "\n" );
+    fflush( stdout );
+}
+
+static double now_ms(void)
+{
+    return clock_gettime_nsec_np( CLOCK_UPTIME_RAW ) / 1e6;
+}
+
+static IMP code_of( const struct watched *w )
+{
+    Method method = !w->cls ? NULL : w->class_method ? class_getClassMethod( w->cls, w->sel ) : class_getInstanceMethod( w->cls, w->sel );
+    return method ? method_getImplementation( method ) : NULL;
+}
+
+static void watch( int which, Class cls, const char *selector, int class_method )
+{
+    watched[which].cls = cls;
+    watched[which].sel = sel_registerName( selector );
+    watched[which].class_method = class_method;
+    watched[which].before = code_of( &watched[which] );
+}
+
+/* does the method run other code than before the library was loaded? */
+static int hooked( int which )
+{
+    return watched[which].before && code_of( &watched[which] ) != watched[which].before;
+}
+
+static int hooked_from( int first, int last )
+{
+    int i, count = 0;
+    for (i = first; i <= last; i++) count += hooked( i );
+    return count;
+}
+
+/* whether gameoverlayui runs for this process, as "pgrep -fl" shows it */
+static int overlay_ui_for( pid_t pid )
+{
+    char line[1024], want[64];
+    FILE *list = popen( "/usr/bin/pgrep -fl gameoverlayui", "r" );
+    int found = 0;
+
+    if (!list) return 0;
+    snprintf( want, sizeof(want), "-pid %d ", (int)pid );
+    while (fgets( line, sizeof(line), list )) if (strstr( line, want )) found = 1;
+    pclose( list );
+    return found;
+}
+
+/* a frame as a Direct3D layer on Metal shows one: a pass into the drawable, the present on the
+ * command buffer, the commit */
+static int frame( id<MTLCommandQueue> queue, CAMetalLayer *layer, int paced )
+{
+    id<CAMetalDrawable> drawable = [layer nextDrawable];
+    MTLRenderPassDescriptor *pass;
+    id<MTLCommandBuffer> buffer;
+
+    if (!drawable) return 0;
+    pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = drawable.texture;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake( 0, 0, 0, 1 );
+    buffer = [queue commandBuffer];
+    [[buffer renderCommandEncoderWithDescriptor:pass] endEncoding];
+    if (paced) [buffer presentDrawable:drawable afterMinimumDuration:1.0 / 120];
+    else [buffer presentDrawable:drawable];
+    [buffer commit];
+    [buffer waitUntilCompleted];
+    if (buffer.status != MTLCommandBufferStatusCompleted)
+    {
+        note( "a frame's command buffer ended with status %d (%s)", (int)buffer.status,
+              buffer.error ? [[buffer.error localizedDescription] UTF8String] : "no error text" );
+        return 0;
+    }
+    return 1;
+}
+
+int main( int argc, char **argv )
+{
+    static const char *exports[] = { "IsOverlayEnabled", "BOverlayNeedsPresent", "SetNotificationPosition", "ValveHookScreenshots" };
+    const void *associate = NULL, *warp = NULL, *run_in_mode = NULL, *valve_base = NULL;
+    const struct replaced *table;
+    char path[1024], valve_log[64], line[1024];
+    const char *steam = NULL, *game = NULL;
+    int late = 0, announce = 1, i, frames = 0, one_time = 0, saw_frame = 0;
+    unsigned long size = 0, count;
+    struct stat st;
+    Dl_info info;
+    void *handle;
+    double start, took;
+    FILE *file;
+
+    snprintf( path, sizeof(path), "%s/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/gameoverlayrenderer.dylib",
+              getenv( "HOME" ) ? getenv( "HOME" ) : "" );
+    for (i = 1; i < argc; i++)
+    {
+        if (!strcmp( argv[i], "late" )) late = 1;
+        else if (!strcmp( argv[i], "noannounce" )) announce = 0;
+        else if (!strncmp( argv[i], "steam=", 6 )) game = steam = argv[i] + 6;
+        else if (!strncmp( argv[i], "game=", 5 )) game = argv[i] + 5;
+        else snprintf( path, sizeof(path), "%s", argv[i] );
+    }
+    if (stat( path, &st ))
+    {
+        printf( "overlay probe: SKIP no library at %s\n", path );
+        return 0;
+    }
+    strftime( line, sizeof(line), "%Y-%m-%d", localtime( &st.st_mtime ) );
+    note( "the library: %lld bytes, of %s; game %s%s%s", (long long)st.st_size, line, game ? game : "not named",
+          late ? "; order: application object first" : "", announce ? "" : "; no announce call" );
+
+    /* a game Steam starts has these; without them the library has no game to belong to */
+    if (game)
+    {
+        setenv( "SteamGameId", game, 1 );
+        setenv( "SteamOverlayGameId", game, 1 );
+        setenv( "SteamAppId", game, 1 );
+    }
+    else
+    {
+        unsetenv( "SteamGameId" );
+        unsetenv( "SteamOverlayGameId" );
+        unsetenv( "SteamAppId" );
+    }
+    setenv( "STEAM_OVERLAY_LOGGING", "1", 1 );
+    setenv( "STEAM_OVERLAY_LOGGING_FLUSH", "1", 1 );
+
+    @autoreleasepool
+    {
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        id<MTLCommandQueue> queue = [device newCommandQueue];
+        id<MTLCommandBuffer> buffer = [queue commandBuffer];
+        CAMetalLayer *layer = [CAMetalLayer layer];
+        id<CAMetalDrawable> drawable;
+        SEL metal4 = NSSelectorFromString( @"newMTL4CommandQueue" );
+
+        layer.device = device;
+        layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        layer.framebufferOnly = YES;
+        layer.drawableSize = CGSizeMake( 256, 256 );
+        drawable = [layer nextDrawable];
+        if (!drawable) note( "a layer in no window gave no drawable: the frames below show nothing" );
+
+        /* the code of every method of interest, before the library is there */
+        watch( APP_INIT, [NSApplication class], "init", 0 );
+        watch( APP_NEXT_EVENT, [NSApplication class], "nextEventMatchingMask:untilDate:inMode:dequeue:", 0 );
+        watch( CURSOR_HIDE, [NSCursor class], "hide", 1 );
+        watch( CURSOR_UNHIDE, [NSCursor class], "unhide", 1 );
+        watch( CURSOR_POP, [NSCursor class], "pop", 1 );
+        watch( CURSOR_SET, [NSCursor class], "set", 0 );
+        watch( CURSOR_PUSH, [NSCursor class], "push", 0 );
+        watch( EVENT_LOCATION, [NSEvent class], "mouseLocation", 1 );
+        watch( EVENT_BUTTONS, [NSEvent class], "pressedMouseButtons", 1 );
+        watch( LAYER_NEXT, [CAMetalLayer class], "nextDrawable", 0 );
+        watch( BUFFER_PRESENT, object_getClass( buffer ), "presentDrawable:", 0 );
+        watch( BUFFER_PRESENT_AFTER, object_getClass( buffer ), "presentDrawable:afterMinimumDuration:", 0 );
+        watch( BUFFER_PRESENT_AT, object_getClass( buffer ), "presentDrawable:atTime:", 0 );
+        watch( BUFFER_COMMIT, object_getClass( buffer ), "commit", 0 );
+        watch( BUFFER_SCHEDULED, object_getClass( buffer ), "addScheduledHandler:", 0 );
+        if (drawable)
+        {
+            watch( DRAWABLE_PRESENT, object_getClass( drawable ), "present", 0 );
+            watch( DRAWABLE_PRESENT_AFTER, object_getClass( drawable ), "presentAfterMinimumDuration:", 0 );
+            [drawable present];
+        }
+        if ([device respondsToSelector:metal4])
+            watch( QUEUE4_COMMIT, object_getClass( ((id (*)( id, SEL ))objc_msgSend)( device, metal4 ) ), "commit:count:options:", 0 );
+        else note( "no Metal 4 on this device" );
+        [buffer commit];
+
+        if (late) [NSApplication sharedApplication];
+
+        start = now_ms();
+        handle = dlopen( path, RTLD_NOW | RTLD_GLOBAL );
+        took = now_ms() - start;
+        say( handle != NULL, "the library loads (%.0f ms)%s%s", took, handle ? "" : ": ", handle ? "" : dlerror() );
+        if (!handle) return 1;
+        for (i = 0; i < 4; i++)
+        {
+            void *symbol = dlsym( handle, exports[i] );
+            say( symbol != NULL, "it exports %s", exports[i] );
+            if (symbol && !valve_base && dladdr( symbol, &info )) valve_base = info.dli_fbase;
+        }
+        if (!valve_base) return 1;
+
+        /* the table of what an injection would have replaced, and the three entries Wine's Mac
+         * driver has to call itself */
+        table = (const struct replaced *)getsectiondata( valve_base, "__DATA", "__interpose", &size );
+        if (!table) table = (const struct replaced *)getsectiondata( valve_base, "__DATA_CONST", "__interpose", &size );
+        count = table ? size / sizeof(*table) : 0;
+        say( count > 0, "its table of replaced C functions is found (%lu entries)", count );
+        for (i = 0; i < count; i++)
+        {
+            if (table[i].replacee == (const void *)CGAssociateMouseAndMouseCursorPosition) associate = table[i].replacement;
+            else if (table[i].replacee == (const void *)CGWarpMouseCursorPosition) warp = table[i].replacement;
+            else if (table[i].replacee == (const void *)CFRunLoopRunInMode) run_in_mode = table[i].replacement;
+        }
+        say( associate != NULL, "the table replaces CGAssociateMouseAndMouseCursorPosition" );
+        say( warp != NULL, "the table replaces CGWarpMouseCursorPosition" );
+        say( run_in_mode != NULL, "the table replaces CFRunLoopRunInMode" );
+
+        /* what the load itself hooks */
+        for (i = APP_INIT; i <= EVENT_BUTTONS; i++) say( hooked( i ), "%s is hooked when the library loads", watched_name[i] );
+
+        /* the Metal hooks come with the application object, and only then */
+        if (!late)
+        {
+            say( !hooked_from( LAYER_NEXT, BUFFER_SCHEDULED ), "no Metal call is hooked before the application object is made" );
+            start = now_ms();
+            [NSApplication sharedApplication];
+            note( "making the application object with the library loaded took %.0f ms", now_ms() - start );
+            for (i = LAYER_NEXT; i <= BUFFER_SCHEDULED; i++)
+                say( hooked( i ), "%s is hooked once the application object is made", watched_name[i] );
+        }
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+
+        /* what our Vulkan driver shows a frame with */
+        if (watched[DRAWABLE_PRESENT].before)
+            say( !hooked( DRAWABLE_PRESENT ) && !hooked( DRAWABLE_PRESENT_AFTER ),
+                 "a drawable's own present is not hooked (how our Vulkan driver shows a frame)" );
+        if (watched[QUEUE4_COMMIT].before)
+            say( !hooked( QUEUE4_COMMIT ), "a Metal 4 queue's commit is not hooked (what our Vulkan driver commits with)" );
+
+        /* the library's start-up, which a native game sets off the first time it runs a run loop */
+        if (run_in_mode && announce)
+        {
+            SInt32 result;
+
+            start = now_ms();
+            result = ((SInt32 (*)( CFStringRef, CFTimeInterval, Boolean ))run_in_mode)( CFSTR("ProtiumOverlayProbe"), 0, false );
+            took = now_ms() - start;
+            say( took < 500, "its CFRunLoopRunInMode replacement returns at once from a mode with nothing in it (%.1f ms, result %d)", took, (int)result );
+        }
+
+        /* frames as a Direct3D layer shows them */
+        for (i = 0; i < 2; i++) frames += frame( queue, layer, i );
+        note( "%d of 2 frames were committed; IsOverlayEnabled says %d, BOverlayNeedsPresent says %d", frames,
+              (int)((bool (*)(void))dlsym( handle, "IsOverlayEnabled" ))(),
+              (int)((bool (*)(void))dlsym( handle, "BOverlayNeedsPresent" ))() );
+        if (late)
+            say( !hooked_from( LAYER_NEXT, BUFFER_SCHEDULED ),
+                 "with the application object made first, no Metal call is ever hooked (so nothing would be drawn)" );
+
+        if (steam)
+        {
+            int started = 0;
+
+            for (i = 0; i < 20 && !started; i++)
+            {
+                frame( queue, layer, 1 );
+                CFRunLoopRunInMode( kCFRunLoopDefaultMode, 0.5, false );
+                started = overlay_ui_for( getpid() );
+            }
+            note( "steam: gameoverlayui %s for this process (pid %d, game %s) within %.1f s",
+                  started ? "was started" : "was NOT started", (int)getpid(), steam, i * 0.5 );
+            if (started)
+            {
+                /* let it show what it then does */
+                for (i = 0; i < 6; i++)
+                {
+                    frame( queue, layer, 1 );
+                    CFRunLoopRunInMode( kCFRunLoopDefaultMode, 0.5, false );
+                }
+                note( "steam: three seconds later IsOverlayEnabled says %d, BOverlayNeedsPresent says %d",
+                      (int)((bool (*)(void))dlsym( handle, "IsOverlayEnabled" ))(),
+                      (int)((bool (*)(void))dlsym( handle, "BOverlayNeedsPresent" ))() );
+            }
+        }
+    }
+
+    /* what the library wrote about the run, and the two things in it that only it can say */
+    snprintf( valve_log, sizeof(valve_log), "/tmp/gameoverlayrenderer.%d.log", (int)getpid() );
+    if ((file = fopen( valve_log, "r" )))
+    {
+        for (i = 0; fgets( line, sizeof(line), file ); )
+        {
+            const char *text = strstr( line, " - " );
+
+            /* not its list of the modules in the process, one tabbed path a line */
+            if (text && text[3] == '\t') continue;
+            line[strcspn( line, "\r\n" )] = 0;
+            if (strstr( line, "One-time initialization" )) one_time = 1;
+            if (strstr( line, "ValveGetScreenSize" )) saw_frame = 1;
+            if (i++ < 60) printf( "overlay probe: valve: %s\n", text ? text + 3 : line );
+        }
+        fclose( file );
+        unlink( valve_log );
+        if (announce) say( one_time, "the run-loop call set off the library's one-time start-up (its log says so)" );
+        else say( !one_time, "without the run-loop call the library's one-time start-up does not happen" );
+        if (!late && frames) say( saw_frame, "the library's present hook saw the frames (its log has their size)" );
+    }
+    else say( 0, "the library wrote its log (%s)", valve_log );
+    printf( "overlay probe: %s\n", failures ? "FAILED" : "all facts hold" );
+    return failures ? 1 : 0;
+}
