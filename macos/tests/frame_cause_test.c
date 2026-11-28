@@ -4,8 +4,10 @@
  *
  *   frame_cause_test.exe [frames=N] [every=N] [causes=sleep,shaders,map,query,heavy] [sync=0|1]
  *                        [loop=N] [size=WxH] [salt=HEX] [lines=N] [binds=N] [flushes=N] [show=0|1]
+ *                        [bits=8|10]
  *
- * A window of its own with a swap chain (show=0: the window is never shown, and takes no focus). Every frame clears, draws one triangle over the whole
+ * A window of its own with a swap chain (show=0: the window is never shown, and takes no focus;
+ * bits=10: the swap chain is DXGI_FORMAT_R10G10B10A2_UNORM, as Call of Duty: WWII's is). Every frame clears, draws one triangle over the whole
  * window with a pixel shader that goes round a loop `loop` times for each pixel (the GPU's work
  * for a frame; default 64), and presents with the sync interval `sync` (default 1). Every `every`
  * frames (default 600) the next of the causes is made, and a line on stdout says what was done:
@@ -193,7 +195,7 @@ int main( int argc, char **argv )
     static const char *all_causes[] = { "sleep", "shaders", "map", "query", "heavy" };
     int frames = 7200, every = 600, sync = 1, lines = 400, binds = 0, flushes = 0, width = 1280, height = 720;
     unsigned int loop = 64, salt = 0, heavy_loop, small_loop = 1;
-    int causes[16], cause_count = 0, next_cause = 0, heavy_left = 0, not_presented = 0, new_shaders = 0, i, frame, show = 1;
+    int causes[16], cause_count = 0, next_cause = 0, heavy_left = 0, not_presented = 0, new_shaders = 0, i, frame, show = 1, bits = 8;
     D3D11_TEXTURE2D_DESC desc = { TEXTURE_SIZE, TEXTURE_SIZE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
                                   D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE };
     D3D11_BUFFER_DESC buffer_desc = { 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER };
@@ -226,6 +228,7 @@ int main( int argc, char **argv )
         else if (!strncmp( argv[i], "salt=", 5 )) salt = strtoul( argv[i] + 5, NULL, 16 );
         else if (!strncmp( argv[i], "size=", 5 )) sscanf( argv[i] + 5, "%dx%d", &width, &height );
         else if (!strncmp( argv[i], "show=", 5 )) show = atoi( argv[i] + 5 );
+        else if (!strncmp( argv[i], "bits=", 5 )) bits = atoi( argv[i] + 5 );
         else if (!strncmp( argv[i], "causes=", 7 ))
         {
             char *list = argv[i] + 7, *name;
@@ -271,7 +274,7 @@ int main( int argc, char **argv )
     sd.BufferCount = 2;
     sd.BufferDesc.Width = width;
     sd.BufferDesc.Height = height;
-    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.BufferDesc.Format = bits == 10 ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.BufferDesc.RefreshRate.Numerator = 60;
     sd.BufferDesc.RefreshRate.Denominator = 1;
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;

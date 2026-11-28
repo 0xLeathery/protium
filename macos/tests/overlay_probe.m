@@ -7,7 +7,7 @@
  * after one.
  *
  *   overlay_probe [late] [noannounce] [game=<app id>] [steam=<app id>] [picture=<prefix>] [open]
- *                 [metal4=<way>] [<library>]
+ *                 [metal4=<way>] [format=<name>] [<library>]
  *
  *     late            make the application object before the library is loaded: the order that
  *                     must not happen, to show what it costs
@@ -25,6 +25,10 @@
  *                     presses reach the program before, while it is open, and after it is closed
  *                     again. The library shows the pointer while its overlay is open, which
  *                     would show it over a running game, so this is left out while one runs
+ *     format=<name>   the pixel format of the layer the frames go to: bgra8 (the default),
+ *                     bgra8srgb, rgb10a2 (what a Direct3D game's 10-bit swap chain gets from
+ *                     DXMT; Call of Duty: WWII has one), bgr10a2 or rgba16f. The pictures show
+ *                     whether the library draws rightly into it
  *     metal4=<way>    with steam= and open: while the overlay is open, 60 frames whose picture is
  *                     made the way our Vulkan driver makes one, with a Metal 4 queue, each in
  *                     another colour, and shown in one of these ways:
@@ -62,6 +66,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
 #include <stdarg.h>
@@ -209,10 +214,28 @@ static int frame( id<MTLCommandQueue> queue, CAMetalLayer *layer, int paced )
     return frame_shown( queue, layer, paced, NULL );
 }
 
-/* what is in a texture now, as a PNG file */
+static float half_to_float( uint16_t half )
+{
+    int exponent = (half >> 10) & 0x1f, mantissa = half & 0x3ff;
+    float value;
+
+    if (!exponent) value = ldexpf( mantissa, -24 );
+    else if (exponent == 31) value = mantissa ? 0 : 65504;
+    else value = ldexpf( mantissa | 0x400, exponent - 25 );
+    return (half & 0x8000) ? -value : value;
+}
+
+static uint8_t to_byte( float value )
+{
+    return value <= 0 ? 0 : value >= 1 ? 255 : (uint8_t)(value * 255 + 0.5f);
+}
+
+/* what is in a texture now, as a PNG file: its red, green and blue brought to 8 bits each */
 static int save_picture( id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLTexture> texture, const char *path )
 {
-    NSUInteger width = texture.width, height = texture.height, pitch = width * 4;
+    MTLPixelFormat format = texture.pixelFormat;
+    NSUInteger width = texture.width, height = texture.height, size = format == MTLPixelFormatRGBA16Float ? 8 : 4;
+    NSUInteger pitch = width * size, x, y;
     id<MTLBuffer> bytes = [[device newBufferWithLength:pitch * height options:MTLResourceStorageModeShared] autorelease];
     id<MTLCommandBuffer> buffer = [queue commandBuffer];
     id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
@@ -221,6 +244,7 @@ static int save_picture( id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTL
     CGImageRef image;
     CGImageDestinationRef file;
     CFURLRef url;
+    uint8_t *rgbx;
     int ok = 0;
 
     [blit copyFromTexture:texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake( 0, 0, 0 )
@@ -231,9 +255,47 @@ static int save_picture( id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTL
     [buffer waitUntilCompleted];
     if (buffer.status != MTLCommandBufferStatusCompleted) return 0;
 
-    /* the texture is blue, green, red, unused: one 32-bit word with red in its high colour byte */
+    if (!(rgbx = malloc( width * height * 4 ))) return 0;
+    for (y = 0; y < height; y++)
+    {
+        for (x = 0; x < width; x++)
+        {
+            const uint8_t *in = (const uint8_t *)[bytes contents] + y * pitch + x * size;
+            uint8_t *out = rgbx + (y * width + x) * 4;
+            uint32_t word;
+
+            memcpy( &word, in, 4 );
+            if (format == MTLPixelFormatRGBA16Float)
+            {
+                uint16_t half[3];
+                memcpy( half, in, 6 );
+                out[0] = to_byte( half_to_float( half[0] ) );
+                out[1] = to_byte( half_to_float( half[1] ) );
+                out[2] = to_byte( half_to_float( half[2] ) );
+            }
+            else if (format == MTLPixelFormatRGB10A2Unorm)
+            {
+                out[0] = (word & 0x3ff) >> 2;
+                out[1] = ((word >> 10) & 0x3ff) >> 2;
+                out[2] = ((word >> 20) & 0x3ff) >> 2;
+            }
+            else if (format == MTLPixelFormatBGR10A2Unorm)
+            {
+                out[2] = (word & 0x3ff) >> 2;
+                out[1] = ((word >> 10) & 0x3ff) >> 2;
+                out[0] = ((word >> 20) & 0x3ff) >> 2;
+            }
+            else    /* blue, green, red, unused */
+            {
+                out[0] = in[2];
+                out[1] = in[1];
+                out[2] = in[0];
+            }
+            out[3] = 255;
+        }
+    }
     space = CGColorSpaceCreateDeviceRGB();
-    context = CGBitmapContextCreate( [bytes contents], width, height, 8, pitch, space, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little );
+    context = CGBitmapContextCreate( rgbx, width, height, 8, width * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault );
     image = context ? CGBitmapContextCreateImage( context ) : NULL;
     url = CFURLCreateFromFileSystemRepresentation( NULL, (const UInt8 *)path, strlen( path ), false );
     file = url ? CGImageDestinationCreateWithURL( url, CFSTR("public.png"), 1, NULL ) : NULL;
@@ -247,6 +309,7 @@ static int save_picture( id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTL
     if (image) CGImageRelease( image );
     if (context) CGContextRelease( context );
     CGColorSpaceRelease( space );
+    free( rgbx );
     return ok;
 }
 
@@ -434,6 +497,12 @@ int main( int argc, char **argv )
     const struct replaced *table;
     char path[1024], valve_log[64], line[1024];
     static const char *ways[] = { "direct", "buffer", "event", "buffer-inverted", "event-inverted" };
+    static const struct { const char *name; MTLPixelFormat format; } formats[] =
+    {
+        { "bgra8", MTLPixelFormatBGRA8Unorm }, { "bgra8srgb", MTLPixelFormatBGRA8Unorm_sRGB }, { "rgb10a2", MTLPixelFormatRGB10A2Unorm },
+        { "bgr10a2", MTLPixelFormatBGR10A2Unorm }, { "rgba16f", MTLPixelFormatRGBA16Float }
+    };
+    MTLPixelFormat layer_format = MTLPixelFormatBGRA8Unorm;
     const char *steam = NULL, *game = NULL, *picture = NULL;
     int late = 0, announce = 1, open_it = 0, way = -1, i, frames = 0, one_time = 0, saw_frame = 0;
     unsigned long size = 0, count;
@@ -453,6 +522,17 @@ int main( int argc, char **argv )
         else if (!strncmp( argv[i], "game=", 5 )) game = argv[i] + 5;
         else if (!strncmp( argv[i], "picture=", 8 )) picture = argv[i] + 8;
         else if (!strcmp( argv[i], "open" )) open_it = 1;
+        else if (!strncmp( argv[i], "format=", 7 ))
+        {
+            int f;
+            for (f = 4; f >= 0 && strcmp( argv[i] + 7, formats[f].name ); f--) ;
+            if (f < 0)
+            {
+                printf( "overlay probe: format= takes bgra8, bgra8srgb, rgb10a2, bgr10a2 or rgba16f\n" );
+                return 2;
+            }
+            layer_format = formats[f].format;
+        }
         else if (!strncmp( argv[i], "metal4=", 7 ))
         {
             for (way = 4; way >= 0 && strcmp( argv[i] + 7, ways[way] ); way--) ;
@@ -499,7 +579,7 @@ int main( int argc, char **argv )
         SEL metal4 = NSSelectorFromString( @"newMTL4CommandQueue" );
 
         layer.device = device;
-        layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        layer.pixelFormat = layer_format;
         layer.framebufferOnly = picture ? NO : YES;     /* a picture is read back out of the drawable */
         layer.drawableSize = picture ? CGSizeMake( 1280, 720 ) : CGSizeMake( 256, 256 );
         drawable = [layer nextDrawable];

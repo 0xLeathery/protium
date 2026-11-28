@@ -1,0 +1,68 @@
+dxmt: Give the layer a format Steam's overlay draws rightly into.
+
+Steam's overlay library for the Mac (Valve's gameoverlayrenderer.dylib), which Protium's Wine
+loads into a game's process when a game is to carry the overlay, draws into the drawable from
+hooks on the present. Into a drawable of RGB10A2Unorm it draws wrongly: with the overlay open
+the whole picture is scrambled, the overlay's own panels and the game under them, because the
+library blends over the game's picture as if the ten-bit pixels were another format. A swap
+chain of DXGI_FORMAT_R10G10B10A2_UNORM gets that layer format, and Call of Duty: WWII has
+such a swap chain.
+
+Protium's macos/tests/overlay_probe.m opens the overlay over frames on a layer of each format
+and saves the picture (2026-11-29, library of 13 Nov):
+
+  BGRA8Unorm, BGRA8Unorm_sRGB    right
+  BGR10A2Unorm                   right
+  RGBA16Float                    right
+  RGB10A2Unorm                   scrambled, as in the game
+
+The present pass writes colours, not bits, so the layer's format need not be the swap
+chain's. With the library named in the environment (WINE_STEAM_OVERLAY, which Protium's
+launch script sets for a game that carries the overlay), a layer that would be RGB10A2Unorm
+is BGR10A2Unorm: the same ten bits a channel in the order the library knows. Without the
+variable nothing changes.
+---
+diff --git a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
+index ba583b9..9b0be7c 100644
+--- a/src/dxmt/dxmt_presenter.cpp
++++ b/src/dxmt/dxmt_presenter.cpp
+@@ -3,11 +3,30 @@
+ #include "Metal.hpp"
+ #include "dxmt_format.hpp"
+ #include "dxmt_presenter.hpp"
++#include "util_env.hpp"
+ #include "util_likely.hpp"
+ 
+ 
+ namespace dxmt {
+ 
++// The format of the layer for a swap chain's format.
++//
++// Steam's overlay library for the Mac, which Protium's Wine loads into a game's process
++// (WINE_STEAM_OVERLAY names it), draws its overlay into the drawable from hooks on the
++// present. It draws rightly into BGRA8Unorm, BGR10A2Unorm and RGBA16Float, and wrongly into
++// RGB10A2Unorm, which is what a swap chain of DXGI_FORMAT_R10G10B10A2_UNORM gets here: under
++// the open overlay the whole picture is scrambled (Call of Duty: WWII). The present pass
++// writes colours, not bits, so with the library the layer takes the same ten bits a channel
++// in the order the library knows.
++static WMTPixelFormat
++LayerFormat(WMTPixelFormat format) {
++  static const bool overlay = !env::getEnvVar("WINE_STEAM_OVERLAY").empty();
++  format = Forget_sRGB(format);
++  if (overlay && format == WMTPixelFormatRGB10A2Unorm)
++    return WMTPixelFormatBGR10A2Unorm;
++  return format;
++}
++
+ Presenter::Presenter(WMT::Device device, WMT::MetalLayer layer, InternalCommandLibrary &lib, float scale_factor, uint8_t sample_count) :
+     device_(device),
+     layer_(layer),
+@@ -43,7 +62,7 @@ Presenter::changeLayerProperties(
+   source_format_ = format;
+   should_invalidated |= sample_count_ != sample_count;
+   sample_count_ = sample_count;
+-  layer_props_.pixel_format = Forget_sRGB(format);
++  layer_props_.pixel_format = LayerFormat(format);
+   layer_props_.drawable_height = height;
+   layer_props_.drawable_width = width;
+   colorspace_ = colorspace;

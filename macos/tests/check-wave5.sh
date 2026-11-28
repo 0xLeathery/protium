@@ -748,7 +748,7 @@ if want 28; then
     MESA_SRC=${MESA_SRC:-$BUILD_ROOT/mesa-src}
     mkdir -p "$game" "$other" "$(dirname "$fake")"
     rm -f "$log".?.txt
-    if ! clang -dynamiclib -O1 -Wall -fno-objc-arc -o "$fake" "$SCRIPT_DIR/fake_overlay.m" -framework AppKit >"$log.build" 2>&1 \
+    if ! clang -dynamiclib -O1 -Wall -fno-objc-arc -o "$fake" "$SCRIPT_DIR/fake_overlay.m" -framework AppKit -framework QuartzCore >"$log.build" 2>&1 \
         || ! "$MINGW_BIN/x86_64-w64-mingw32-clang" -O2 -Wall -I"$MESA_SRC/include" -o "$game/vk_pacing_test.exe" \
             "$SCRIPT_DIR/vk_pacing_test.c" -luser32 >>"$log.build" 2>&1; then
         fail 28 "the stand-in library or vk_pacing_test.c did not build: $(head -1 "$log.build" | cut -c1-120) ($log.build)"
