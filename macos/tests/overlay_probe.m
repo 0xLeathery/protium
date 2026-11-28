@@ -420,9 +420,11 @@ static int frame4( id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTL4Comma
     return lead == (int)(number % 3) ? 0 : 1;
 }
 
+/* Is a game of Steam's running through Protium? The launch script with an app id: the pattern is
+ * written so that it does not match a command line that merely holds this text. */
 static int game_running(void)
 {
-    return system( "/usr/bin/pgrep -f 'steamplay-run|steam\\.exe' >/dev/null 2>&1" ) == 0;
+    return system( "/usr/bin/pgrep -f 'steamplay-ru[n]\\.sh [0-9]' >/dev/null 2>&1" ) == 0;
 }
 
 int main( int argc, char **argv )
