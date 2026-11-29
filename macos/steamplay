@@ -52,6 +52,13 @@
                                       write a game's compatibility tool directly (Steam quit)
     macos/steamplay hud [on|off]      show macOS's Metal performance HUD (frames per second,
                                       frame times) over every Windows game, from its next start
+    macos/steamplay game <app id> [set <name> <value> | reset | --json | --env]
+                                      one game's own settings, which the app's Games page
+                                      writes: overlay, hud, controller, fsync, fexcache, tso,
+                                      debuglog, and extra (NAME=value lines); "default" as the
+                                      value takes one out. --env is what steamplay-run.sh reads
+    macos/steamplay app-state         what the app's window and menu show, as JSON: the games,
+                                      which of them runs, the setup and a newer version
     macos/steamplay hires [auto|off|on]
                                       whether games get a HiDPI (Retina) screen's real pixels:
                                       auto (the default) when the main screen is HiDPI, off
@@ -2044,6 +2051,256 @@ def cmd_hires(state):
     return 0
 
 
+# ---------------------------------------------------------------- one game's own settings
+#
+# What the player chose for one game, in game-settings.json: {"<app id>": {name: value}}. The
+# app's Games page and its menu write it with "game <app id> set"; steamplay-run.sh asks
+# "game <app id> --env" for the lines to export, before anything of Wine's starts. A name that is
+# not there means Protium's own setting. A hand-written env.<app id> is still read after these,
+# and wins.
+
+GAME_SETTINGS = os.path.join(HOME_DIR, "game-settings.json")
+# what "detailed log" adds to steamplay-run.sh's own +loaddll,+msgbox: the exceptions a game
+# raises and the programs it starts, which is what a start that fails is looked into with
+DETAILED_LOG = "+loaddll,+msgbox,+seh,+process"
+# name: {value: the variables it sets}. "default" for any of them takes the name out.
+GAME_CHOICES = {
+    "overlay": {"on": [("PROTIUM_OVERLAY", "1")], "all": [("PROTIUM_OVERLAY", "all")]},
+    "hud": {"on": [("MTL_HUD_ENABLED", "1")], "off": [("MTL_HUD_ENABLED", "0")]},
+    "controller": {"playstation": [("PROTON_DISABLE_HIDRAW", "0")], "plain": [("PROTON_NO_SDL", "1")]},
+    "fsync": {"off": [("PROTON_NO_FSYNC", "1")]},
+    "fexcache": {"off": [("FEX_DISKCACHE", "0")]},
+    "tso": {v: [("FEX_HARDWARE_TSO_OFF", v)] for v in ("syscall", "unix", "none")},
+    "debuglog": {"once": [("WINEDEBUG", DETAILED_LOG)]},
+}
+GAME_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)")
+
+
+def game_settings():
+    """{app id: {name: value}}, without what this version does not know."""
+    kept = json_file(GAME_SETTINGS, {})
+    out = {}
+    for key, values in (kept.items() if isinstance(kept, dict) else []):
+        if not key.isdigit() or not isinstance(values, dict):
+            continue
+        good = {n: v for n, v in values.items() if isinstance(v, str) and v in GAME_CHOICES.get(n, {})}
+        extra = values.get("extra")
+        extra = [l for l in extra if isinstance(l, str) and GAME_LINE.fullmatch(l)] if isinstance(extra, list) else []
+        if extra:
+            good["extra"] = extra
+        if good:
+            out[int(key)] = good
+    return out
+
+
+def write_game_settings(settings):
+    os.makedirs(HOME_DIR, exist_ok=True)
+    write_file(GAME_SETTINGS, json.dumps({str(k): v for k, v in sorted(settings.items()) if v}, indent=1, sort_keys=True) + "\n")
+
+
+def extra_lines(text):
+    """The NAME=value lines of what a player typed into "Extra settings". Empty lines and
+    comments are left out, a leading "export" and quotes around a value are taken off, as a
+    shell would. ValueError, with the line, for one that is not a setting."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        if not line or line.startswith("#"):
+            continue
+        m = GAME_LINE.fullmatch(line)
+        if not m:
+            raise ValueError(line)
+        value = m.group(2).strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        out.append("%s=%s" % (m.group(1), value))
+    return out
+
+
+def game_exports(appid, settings=None):
+    """[(variable, value)] that one game's settings come to, in the order they are exported: the
+    extra lines last, so that one of them can say otherwise than a switch."""
+    mine = (game_settings() if settings is None else settings).get(appid, {})
+    out = []
+    for name, values in GAME_CHOICES.items():
+        out += values.get(mine.get(name), [])
+    return out + [tuple(line.split("=", 1)) for line in mine.get("extra", [])]
+
+
+def cmd_game(appid, args):
+    """One game's settings: shows them, sets one, takes them all out (reset), or prints them for
+    steamplay-run.sh (--env, which also uses up a "detailed log for the next start") and for the
+    app (--json). Full resolution is not among them: it is one setting for every game (see
+    cmd_hires), and --env only passes it on."""
+    settings = game_settings()
+    mine = settings.get(appid, {})
+    if args == ["--env"]:
+        for name, value in game_exports(appid, settings):
+            print("export %s=%s" % (name, shlex.quote(value)))
+        print('export WINE_MAC_RETINA="${WINE_MAC_RETINA:-%s}"' % HIRES_STATES[hires_setting()])
+        if "debuglog" in mine:
+            del mine["debuglog"]
+            settings[appid] = mine
+            write_game_settings(settings)
+        return 0
+    if args == ["--json"]:
+        print(json.dumps({"app": appid, "settings": mine}, indent=1, sort_keys=True))
+        return 0
+    if args == ["reset"]:
+        if settings.pop(appid, None) is not None:
+            write_game_settings(settings)
+        print("App %d uses Protium's own settings again, from its next start." % appid)
+        return 0
+    if len(args) == 3 and args[0] == "set":
+        name, value = args[1], args[2]
+        if name == "extra":
+            try:
+                value = extra_lines(value)
+            except ValueError as e:
+                stop("This line isn't a setting: %s\nA setting is a name, an equals sign and a value, like WINEDEBUG=+seh" % e)
+        elif name not in GAME_CHOICES or (value != "default" and value not in GAME_CHOICES[name]):
+            die("\"game %d set\" takes extra <lines> or one of: %s"
+                % (appid, "; ".join("%s default|%s" % (n, "|".join(v)) for n, v in GAME_CHOICES.items())))
+        if value in ("default", []):
+            mine.pop(name, None)
+        else:
+            mine[name] = value
+        settings[appid] = mine
+        write_game_settings(settings)
+        print("App %d: %s is %s, from the game's next start." % (appid, name, "Protium's own" if name not in mine else
+                                                                  value if isinstance(value, str) else "; ".join(value)))
+        return 0
+    print("App %d, where it differs from Protium's own settings:" % appid)
+    for name in list(GAME_CHOICES) + ["extra"]:
+        if name in mine:
+            print("  %-10s %s" % (name, mine[name] if isinstance(mine[name], str) else "; ".join(mine[name])))
+    if not mine:
+        print("  (nothing)")
+    return 0
+
+
+# ---- what the app shows: the games, which of them runs, and what needs the player's eye
+#
+# A game is "running" from the moment steamplay-run.sh hands over to Wine until that process
+# ends: "record --after", which waits for exactly that, leaves a file in running/ meanwhile. The
+# app watches the folder, so it need not ask anything while a game plays.
+
+RUNNING_DIR = os.path.join(HOME_DIR, "running")
+GAME_TYPES = ("game", "demo", "application", "beta")
+
+
+def process_started(pid):
+    """When process pid started, as ps words it, and "" when there is none. With the number it
+    tells a process from a later one that was given the same number."""
+    r = subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(pid)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                       universal_newlines=True)
+    return r.stdout.strip()
+
+
+def mark_running(appid, pid, start, logfile):
+    try:
+        os.makedirs(RUNNING_DIR, exist_ok=True)
+        write_file(os.path.join(RUNNING_DIR, "%d.json" % appid),
+                   json.dumps({"app": appid, "pid": pid, "start": start, "log": logfile, "began": process_started(pid)}))
+    except OSError:
+        pass
+
+
+def unmark_running(appid, pid):
+    """Takes the game's file away, unless a later start of the same game has written its own."""
+    path = os.path.join(RUNNING_DIR, "%d.json" % appid)
+    if json_file(path, {}).get("pid") == pid:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def running_games():
+    """The files in running/ whose process is still there; one whose process has gone without
+    its waiter (a restart of the Mac) is taken away."""
+    out = []
+    try:
+        names = sorted(os.listdir(RUNNING_DIR))
+    except OSError:
+        return out
+    for name in names:
+        path = os.path.join(RUNNING_DIR, name)
+        mark = json_file(path, None)
+        if not name.endswith(".json") or not isinstance(mark, dict) or not isinstance(mark.get("pid"), int) \
+                or not isinstance(mark.get("app"), int):
+            continue
+        began = process_started(mark["pid"])
+        if began and began == mark.get("began"):
+            out.append(mark)
+        else:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    return out
+
+
+def cached_newer_release():
+    """The newest release after this version that the last check found, or None. Asks nobody."""
+    current = protium_version()
+    kept = json_file(UPDATE_CHECK, {})
+    releases = kept.get("releases") if isinstance(kept, dict) else None
+    if not current or not update_check_wanted() or not isinstance(releases, list):
+        return None
+    newer = [r for r in releases if isinstance(r, dict) and version_key(str(r.get("version", ""))) > version_key(current)]
+    return newer[0] if newer else None
+
+
+def window_state():
+    """What Protium's window and menu show, as one object: every installed game that goes
+    through one of Protium's tools, the games that run now, and the state of the setup."""
+    newer = cached_newer_release()
+    state = {"version": protium_version(), "steam_running": steam_running(), "games": [], "running": [],
+             "set_up": tools_installed() and switch_state() == ["linux", "linux"],
+             "update": {"version": newer["version"], "page": newer.get("page", ""), "download": bool(newer.get("download"))} if newer else None}
+    names = {}
+    if steam_ready() is None:
+        try:
+            cache, mapping = app_cache(), current_mapping()
+        except (OSError, ValueError, SystemExit) as e:
+            cache, mapping = {}, {}
+            state["error"] = str(e)
+        choices, store, runs = read_choices(), game_settings(), results()
+        for appid, name, lib, _ in installed_apps():
+            app = cache.get(appid, {})
+            tool = mapping.get(appid, mapping.get(0))
+            if tool not in (PROTON, NATIVE) or app.get("type", "game") not in GAME_TYPES:
+                continue
+            # a manifest Steam has not finished writing names the game "appid_<number>"
+            if app.get("name", "?") != "?":
+                name = app["name"]
+            names[appid] = name
+            log = os.path.join(lib, "steamapps", "compatdata", str(appid), "steamplay-run.log")
+            mine = runs.get(appid, [])
+            good, text = outcome(mine)
+            state["games"].append({
+                "app": appid, "name": name, "runs_as": "mac" if tool == NATIVE else "windows",
+                "choice": choices.get(appid, "auto"),
+                "mac_build": "macos" in app.get("oslist", []) and bool({"macosapplesilicon", "macos64"} & set(app.get("osextended", []))),
+                "windows_build": "windows" in app.get("oslist", ["windows"]),
+                "settings": store.get(appid, {}), "log": log if os.path.isfile(log) else "",
+                "env_file": os.path.isfile(os.path.join(HOME_DIR, "env.%d" % appid)),
+                "good": good, "outcome": text, "last": mine[-1].get("time", "") if mine else ""})
+        state["games"].sort(key=lambda g: g["name"].casefold())
+    for mark in running_games():
+        state["running"].append({"app": mark["app"], "name": names.get(mark["app"], "App %d" % mark["app"]),
+                                 "log": mark.get("log", ""), "start": mark.get("start", 0)})
+    return state
+
+
+def cmd_app_state():
+    print(json.dumps(window_state(), indent=1, sort_keys=True))
+    return 0
+
+
 # ---------------------------------------------------------------- which games are likely to work
 #
 # "discover" judges every game without starting it, from four kinds of evidence, and says which
@@ -2830,7 +3087,9 @@ def cmd_record_after(pid, appid, start, logfile):
         return 0
     try:
         os.setsid()
+        mark_running(appid, pid, start, logfile)
         wait_for_exit(pid)
+        unmark_running(appid, pid)
         run(["record", str(appid), str(start), logfile])
     except SystemExit:
         pass
@@ -3596,6 +3855,11 @@ def main(argv):
         sys.exit(cmd_steamclient("--again" in argv))
     elif argv == ["hires"] or (len(argv) == 2 and argv[0] == "hires" and (argv[1] in HIRES_STATES or argv[1] == "--value")):
         sys.exit(cmd_hires(argv[1] if len(argv) > 1 else None))
+    elif len(argv) >= 2 and argv[0] == "game" and argv[1].isdigit() \
+            and (argv[2:] in ([], ["--env"], ["--json"], ["reset"]) or (len(argv) == 5 and argv[2] == "set")):
+        sys.exit(cmd_game(int(argv[1]), argv[2:]))
+    elif argv == ["app-state"]:
+        sys.exit(cmd_app_state())
     elif argv in (["hud"], ["hud", "on"], ["hud", "off"]):
         cmd_hud(argv[1] if len(argv) > 1 else None)
     elif len(argv) >= 1 and argv[0] == "links" and all(a.isdigit() for a in argv[1:]):

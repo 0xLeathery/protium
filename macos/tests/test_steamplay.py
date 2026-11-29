@@ -803,11 +803,12 @@ class RunScriptLog(unittest.TestCase):
         self.compat = os.path.join(d, "lib/steamapps/compatdata/123")
         self.log = os.path.join(self.compat, "steamplay-run.log")
 
-    def start(self, wine="wine"):
+    def start(self, wine="wine", **more):
         import subprocess
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=self.compat, WINE_INSTALL=os.path.join(self.dir, wine),
                    STEAM_ROOT=os.path.join(self.dir, "steam"), STEAMPLAY_HOME=os.path.join(self.dir, "home"),
-                   WIN_STEAM_DLLS=os.path.join(self.dir, "dlls"), PATH=os.path.join(self.dir, "bin") + ":/usr/bin:/bin:/usr/sbin")
+                   WIN_STEAM_DLLS=os.path.join(self.dir, "dlls"), PATH=os.path.join(self.dir, "bin") + ":/usr/bin:/bin:/usr/sbin",
+                   **more)
         r = subprocess.run(["/bin/bash", self.SCRIPT, "123"], env=env, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not os.path.exists(self.log):
@@ -847,6 +848,33 @@ class RunScriptLog(unittest.TestCase):
         status, log = self.start()
         self.assertEqual(status, 1)
         self.assertRegex(log, r'the game was not started: a step failed \(status 1, line \d+: mkdir -p "\$prefix"\)')
+
+    def test_the_games_own_settings_reach_the_game_and_its_record(self):
+        import time
+        for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
+            open(os.path.join(self.dir, "dlls", dll), "w").close()
+        home = os.path.join(self.dir, "home")
+        with open(os.path.join(home, "game-settings.json"), "w") as f:
+            json.dump({"123": {"hud": "off", "fsync": "off", "extra": ["MY_EXTRA=a b's"]}, "124": {"overlay": "on"}}, f)
+        open(os.path.join(home, "hud"), "w").close()        # on for every game; off for this one
+        with open(os.path.join(home, "env.123"), "w") as f:  # the file written by hand still counts
+            f.write("BY_HAND=1\n")
+        with open(os.path.join(self.dir, "wine/bin/wine"), "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = wineboot ] && exit 0\n'
+                    'echo "GAME hud=${MTL_HUD_ENABLED:-unset} fsync=$WINEFSYNC extra=$MY_EXTRA hand=$BY_HAND '
+                    'overlay=${PROTIUM_OVERLAY:-unset} retina=$WINE_MAC_RETINA"\n')
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1")
+        self.assertEqual(status, 0)
+        self.assertIn("GAME hud=unset fsync=0 extra=a b's hand=1 overlay=unset retina=auto\n", log)
+        results = os.path.join(home, "results.jsonl")
+        for _ in range(100):
+            if os.path.exists(results) and os.path.getsize(results):
+                break
+            time.sleep(0.1)
+        with open(results) as f:
+            entry = json.loads(f.read().splitlines()[-1])
+        self.assertEqual(entry["settings"]["env"], ["MTL_HUD_ENABLED=0", "PROTON_NO_FSYNC=1", "MY_EXTRA='a b'\"'\"'s'", "BY_HAND=1"])
+        self.assertEqual(os.listdir(os.path.join(home, "running")), [])     # its "running" file is gone again
 
 
 class DiagnoseGames(unittest.TestCase):
@@ -1127,6 +1155,180 @@ class Evidence(unittest.TestCase):
         self.assertEqual(sp.evidence(parity(), [], TODAY), [])
         self.assertEqual(sp.parity_tables(parity(runs="1 game ran well")).split("\n")[-1],
                          "| A feature | as Linux does it | **works**: a game Runs: 1 game ran well. | — |")
+
+
+def said(command, *args):
+    """What a command prints, and what it returns."""
+    import contextlib
+    import io
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        status = command(*args)
+    return out.getvalue(), status
+
+
+class GameSettings(unittest.TestCase):
+    """"game <app id>": one game's own settings, as the app's Games page sets them and as
+    steamplay-run.sh reads them."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(dir=TEMP)
+        for name in ("GAME_SETTINGS", "HIRES"):
+            patch = mock.patch.object(sp, name, os.path.join(self.dir, name))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def env(self, appid, **before):
+        """What a shell has after --env's lines, given what it had before."""
+        import subprocess
+        lines, _ = said(sp.cmd_game, appid, ["--env"])
+        names = "PROTIUM_OVERLAY MTL_HUD_ENABLED PROTON_DISABLE_HIDRAW PROTON_NO_SDL PROTON_NO_FSYNC FEX_DISKCACHE " \
+                "FEX_HARDWARE_TSO_OFF WINEDEBUG WINE_MAC_RETINA MINE"
+        show = 'eval "$1"; for n in %s; do [ -n "${!n+x}" ] && printf "%%s=%%s\\n" "$n" "${!n}"; done; true' % names
+        r = subprocess.run(["/bin/bash", "-c", show, "bash", lines], env=before, stdout=subprocess.PIPE, universal_newlines=True)
+        return dict(line.split("=", 1) for line in r.stdout.splitlines())
+
+    def test_a_setting_is_kept_and_default_takes_it_out(self):
+        said(sp.cmd_game, 10, ["set", "overlay", "on"])
+        said(sp.cmd_game, 10, ["set", "controller", "playstation"])
+        said(sp.cmd_game, 20, ["set", "tso", "none"])
+        self.assertEqual(sp.game_settings(), {10: {"overlay": "on", "controller": "playstation"}, 20: {"tso": "none"}})
+        self.assertEqual(self.env(10), {"PROTIUM_OVERLAY": "1", "PROTON_DISABLE_HIDRAW": "0", "WINE_MAC_RETINA": "auto"})
+        said(sp.cmd_game, 10, ["set", "overlay", "default"])
+        said(sp.cmd_game, 20, ["reset"])
+        self.assertEqual(sp.game_settings(), {10: {"controller": "playstation"}})
+        self.assertEqual(self.env(30), {"WINE_MAC_RETINA": "auto"})     # a game nobody set anything for
+
+    def test_what_is_not_a_setting_is_refused_and_nothing_is_written(self):
+        said(sp.cmd_game, 10, ["set", "hud", "on"])
+        for args in (["set", "overlay", "maybe"], ["set", "colour", "on"]):
+            with self.assertRaises(SystemExit):
+                said(sp.cmd_game, 10, args)
+        with self.assertRaises(SystemExit) as stopped:
+            said(sp.cmd_game, 10, ["set", "extra", "A=1\nrm -rf ~\nB=2"])
+        self.assertIn("This line isn't a setting: rm -rf ~", str(stopped.exception))
+        self.assertEqual(sp.game_settings(), {10: {"hud": "on"}})
+
+    def test_a_file_from_elsewhere_gives_only_what_is_known(self):
+        with open(sp.GAME_SETTINGS, "w") as f:
+            json.dump({"10": {"overlay": "on", "tso": "sideways", "new": "x", "extra": ["A=1", "; rm -rf ~", 7]},
+                       "x": {"overlay": "on"}, "20": "on", "30": {"hud": ["on"]}}, f)
+        self.assertEqual(sp.game_settings(), {10: {"overlay": "on", "extra": ["A=1"]}})
+
+    def test_a_value_reaches_the_shell_as_it_was_typed(self):
+        typed = "MINE=two words, a \"quote\", an 'apostrophe', $HOME `id` ; and \\ a backslash"
+        said(sp.cmd_game, 10, ["set", "extra", typed])
+        self.assertEqual(self.env(10)["MINE"], typed.split("=", 1)[1])
+
+    def test_extra_lines_as_a_player_types_them(self):
+        self.assertEqual(sp.extra_lines("# a note\n\n  export A=1 \nB=\"two words\"\nC='x'\nD=\n"), ["A=1", "B=two words", "C=x", "D="])
+        said(sp.cmd_game, 10, ["set", "extra", "A=1"])
+        said(sp.cmd_game, 10, ["set", "extra", " \n# nothing left\n"])
+        self.assertEqual(sp.game_settings(), {})
+
+    def test_an_extra_line_says_otherwise_than_a_switch(self):
+        said(sp.cmd_game, 10, ["set", "overlay", "on"])
+        said(sp.cmd_game, 10, ["set", "extra", "PROTIUM_OVERLAY=all"])
+        self.assertEqual(self.env(10)["PROTIUM_OVERLAY"], "all")
+
+    def test_a_detailed_log_is_for_one_start(self):
+        said(sp.cmd_game, 10, ["set", "debuglog", "once"])
+        self.assertEqual(json.loads(said(sp.cmd_game, 10, ["--json"])[0])["settings"], {"debuglog": "once"})    # looking uses nothing up
+        self.assertEqual(self.env(10).get("WINEDEBUG"), sp.DETAILED_LOG)
+        self.assertNotIn("WINEDEBUG", self.env(10))
+
+    def test_full_resolution_is_every_games_and_a_start_that_has_it_keeps_it(self):
+        said(sp.cmd_hires, "off")
+        self.assertEqual(self.env(10)["WINE_MAC_RETINA"], "0")
+        self.assertEqual(self.env(10, WINE_MAC_RETINA="1")["WINE_MAC_RETINA"], "1")
+
+
+class RunningGames(unittest.TestCase):
+    """The files "record --after" leaves in running/ while a game's process is there."""
+
+    def setUp(self):
+        patch = mock.patch.object(sp, "RUNNING_DIR", os.path.join(tempfile.mkdtemp(dir=TEMP), "running"))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_game_runs_while_its_process_is_the_one_that_was_marked(self):
+        import subprocess
+        gone = subprocess.Popen(["/usr/bin/true"])
+        gone.wait()
+        sp.mark_running(10, os.getpid(), 100, "/a.log")
+        sp.mark_running(20, gone.pid, 200, "/b.log")
+        sp.mark_running(30, os.getpid(), 300, "/c.log")
+        path = os.path.join(sp.RUNNING_DIR, "30.json")      # a later process that got the number
+        with open(path) as f:
+            mark = json.load(f)
+        with open(path, "w") as f:
+            json.dump(dict(mark, began="Mon Jan  1 00:00:00 2001"), f)
+        self.assertEqual([(m["app"], m["log"]) for m in sp.running_games()], [(10, "/a.log")])
+        self.assertEqual(os.listdir(sp.RUNNING_DIR), ["10.json"])
+
+    def test_a_later_start_of_the_game_keeps_its_own_file(self):
+        sp.mark_running(10, os.getpid(), 100, "/a.log")
+        sp.unmark_running(10, os.getpid() + 1)
+        self.assertEqual(len(sp.running_games()), 1)
+        sp.unmark_running(10, os.getpid())
+        self.assertEqual(sp.running_games(), [])
+
+    def test_no_folder_is_no_game(self):
+        self.assertEqual(sp.running_games(), [])
+
+
+class AppState(unittest.TestCase):
+    """"app-state": what the app's window and menu show."""
+
+    def test_the_games_that_go_through_protium_and_what_is_known_of_each(self):
+        d = tempfile.mkdtemp(dir=TEMP)
+        lib = os.path.join(d, "lib")
+        os.makedirs(os.path.join(lib, "steamapps", "compatdata", "10"))
+        open(os.path.join(lib, "steamapps", "compatdata", "10", "steamplay-run.log"), "w").close()
+        cache = {10: {"name": "Zeta", "type": "game", "oslist": ["windows"], "osextended": []},
+                 20: {"name": "alpha", "type": "game", "oslist": ["windows", "macos"], "osextended": ["macos64"]},
+                 30: {"name": "Redistributables", "type": "config", "oslist": [], "osextended": []},
+                 40: {"name": "Mac only, 32-bit", "type": "game", "oslist": ["macos"], "osextended": []}}
+        installed = [(10, "Zeta", lib, []), (20, "alpha", lib, []), (30, "Redistributables", lib, []),
+                     (50, "Not Protium's", lib, []), (60, "New, not in the cache", lib, [])]
+        runs = {10: [{"app": 10, "by": "run", "end": "ended", "seconds": 1200, "time": "2026-11-29T10:00:00"}]}
+        fakes = {"steam_ready": None, "steam_running": False, "tools_installed": True, "switch_state": ["linux", "linux"],
+                 "app_cache": cache, "current_mapping": {0: sp.PROTON, 20: sp.NATIVE, 50: "something-else"},
+                 "installed_apps": installed, "read_choices": {20: "native"}, "results": runs,
+                 "game_settings": {10: {"overlay": "on"}}, "protium_version": "0.6.0",
+                 "cached_newer_release": {"version": "0.7.0", "page": "https://github.com/x", "download": "https://github.com/x.dmg"}}
+        for name, value in fakes.items():
+            patch = mock.patch.object(sp, name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch.object(sp, "RUNNING_DIR", os.path.join(d, "running"))
+        patch.start()
+        self.addCleanup(patch.stop)
+        sp.mark_running(10, os.getpid(), 100, "/a.log")
+        sp.mark_running(70, os.getpid(), 100, "/b.log")
+        state = sp.window_state()
+        self.assertEqual([(g["app"], g["runs_as"], g["choice"], g["mac_build"]) for g in state["games"]],
+                         [(20, "mac", "native", True), (60, "windows", "auto", False), (10, "windows", "auto", False)])
+        zeta = state["games"][2]
+        self.assertEqual((zeta["settings"], zeta["good"], zeta["outcome"], zeta["last"]),
+                         ({"overlay": "on"}, True, "it ran for 20 minutes", "2026-11-29T10:00:00"))
+        self.assertTrue(zeta["log"].endswith("compatdata/10/steamplay-run.log"))
+        self.assertEqual(state["games"][0]["log"], "")
+        self.assertEqual([(r["app"], r["name"]) for r in state["running"]], [(10, "Zeta"), (70, "App 70")])
+        self.assertEqual((state["set_up"], state["update"]), (True, {"version": "0.7.0", "page": "https://github.com/x", "download": True}))
+
+    def test_what_the_last_check_found_and_nothing_when_told_not_to_ask(self):
+        d = tempfile.mkdtemp(dir=TEMP)
+        check = os.path.join(d, "update-check.json")
+        with open(check, "w") as f:
+            json.dump({"releases": [{"version": "0.7.0", "page": "p", "download": ""}, {"version": "0.6.0"}, "junk"]}, f)
+        with mock.patch.object(sp, "UPDATE_CHECK", check), mock.patch.object(sp, "protium_version", return_value="0.6.0"):
+            with mock.patch.object(sp, "update_check_wanted", return_value=True):
+                self.assertEqual(sp.cached_newer_release()["version"], "0.7.0")
+            with mock.patch.object(sp, "update_check_wanted", return_value=False):
+                self.assertIsNone(sp.cached_newer_release())
+        with mock.patch.object(sp, "UPDATE_CHECK", check), mock.patch.object(sp, "protium_version", return_value="0.7.0"):
+            self.assertIsNone(sp.cached_newer_release())
 
 
 if __name__ == "__main__":

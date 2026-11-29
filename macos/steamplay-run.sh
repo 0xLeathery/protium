@@ -65,8 +65,10 @@
 #                   Played in a Direct3D 11 game; Direct3D 9, Vulkan and Direct3D 12 games have
 #                   had test programs at most. Anything else, or not set: off.
 #
-# For one game, these go in ~/Library/Application Support/SteamPlay/env.<app id> (under
-# STEAMPLAY_HOME when that is set), one VAR=value a line, e.g.
+# For one game, Protium's window sets these on the game's page ("macos/steamplay game <app id>
+# set ...", kept in game-settings.json; its "Extra settings" take any VAR=value line). A file
+# written by hand still counts, and is read after those: ~/Library/Application
+# Support/SteamPlay/env.<app id> (under STEAMPLAY_HOME when that is set), one VAR=value a line, e.g.
 #   WINEDEBUG=+loaddll,+msgbox,+system,+display
 # It is read as shell and exported before anything of Wine's starts. Mac Steam does not take
 # "VAR=value %command%" in a game's launch options for this tool: it fails to start the game
@@ -185,16 +187,22 @@ export STEAM_COMPAT_INSTALL_PATH="$game_dir"
 export STEAM_COMPAT_LIBRARY_PATHS="$library/steamapps"
 export SteamAppId=$appid SteamGameId=$appid SteamOverlayGameId=$appid
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
+# What the player chose for this game in Protium's window ("macos/steamplay game"), as lines of
+# "export NAME=value", and with them whether a game is told a HiDPI screen's pixels or its points
+# ("macos/steamplay hires"). Wine's Mac driver reads that in every process, and all that run in a
+# prefix have to get the same answer: so it is one setting for every game, set here before
+# anything of Wine's starts.
+game_set_text=
+if game_exports=$("$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" game "$appid" --env 2>/dev/null); then
+    eval "$game_exports"
+    # for the record of the run: the game's own settings, without the one every game has
+    game_set_text=$(printf '%s\n' "$game_exports" | sed -e '/^export WINE_MAC_RETINA=/d' -e 's/^export //')
+fi
+export WINE_MAC_RETINA="${WINE_MAC_RETINA:-auto}"
 # macOS's Metal performance HUD, for every game while "macos/steamplay hud on" has left its file
+# (a game that was told otherwise has MTL_HUD_ENABLED=0 by now, which is taken out below)
 if [ -z "${MTL_HUD_ENABLED:-}" ] && [ -e "${STEAMPLAY_HOME:-$HOME/Library/Application Support/SteamPlay}/hud" ]; then
     export MTL_HUD_ENABLED=1
-fi
-# Whether a game is told a HiDPI screen's pixels or its points ("macos/steamplay hires"). Wine's
-# Mac driver reads this in every process, and all that run in a prefix have to get the same
-# answer: so it is one setting for every game, set here before anything of Wine's starts
-if [ -z "${WINE_MAC_RETINA:-}" ]; then
-    WINE_MAC_RETINA=$("$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" hires --value 2>/dev/null) || WINE_MAC_RETINA=auto
-    export WINE_MAC_RETINA
 fi
 # GLib in lib/external would load GIO modules from Homebrew's folder, which on a player's Mac
 # holds modules for whatever GLib Homebrew has; it gets a folder of the bundle's own instead
@@ -203,12 +211,17 @@ export GIO_MODULE_DIR=${GIO_MODULE_DIR:-$WINE_INSTALL/lib/external/gio/modules}
 game_env="${STEAMPLAY_HOME:-$HOME/Library/Application Support/SteamPlay}/env.$appid"
 # its text goes with the record of the run (not exported, so the game never sees it): telling
 # whether a change made a game run better needs to know what the run started with
-game_env_text=
+game_env_text=$game_set_text
 if [ -f "$game_env" ]; then
-    game_env_text=$(cat "$game_env")
+    game_env_text="${game_set_text:+$game_set_text
+}$(cat "$game_env")"
     set -a
     . "$game_env"
     set +a
+fi
+# "off" for one game while the HUD is on for every game: the variable is not passed on at all
+if [ "${MTL_HUD_ENABLED:-}" = 0 ]; then
+    unset MTL_HUD_ENABLED
 fi
 # Steam's overlay. Steam injects its overlay library into a native game as the game starts, and
 # passes the same list to a compatibility tool in STEAM_DYLD_INSERT_LIBRARIES. Nothing can be
