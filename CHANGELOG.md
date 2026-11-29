@@ -10,6 +10,35 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+The Steam overlay (Shift+Tab) can be turned on for a game. It is a first trial, so it is off
+until you turn it on.
+
+### Added
+
+- The Steam overlay: friends and chat, guides, the web browser and the game's Steam pages,
+  over the game with Shift+Tab, as on Windows. To turn it on for a game, add the line
+  `PROTIUM_OVERLAY=1` to the game's settings file,
+  `~/Library/Application Support/SteamPlay/env.<app id>` (make the file if it is not there;
+  the app id is the number in the game's Steam store address). To turn it off again, take
+  the line out. It has been played in one game so far, Call of Duty: WWII, where it opens,
+  takes the mouse and keys, and closes as it should. Tell us how it does in yours.
+
+### Known problems
+
+- The overlay is new and little tried. Direct3D 9 games have not been tried with it at all.
+  In Vulkan and Direct3D 12 games it has only been tried with test programs, and what it
+  costs in frame rate there has not been measured: if a game runs worse with the overlay
+  on, take the line out again and tell us.
+- Once, the overlay did not know where the game's window was until the game was started
+  again. If clicks in the overlay land beside the pointer, restart the game.
+- A Vulkan game that changes its resolution many times keeps some memory each time. Restart
+  the game if it has grown slow.
+- The controller support (from 0.4.2) has still not been tried with a controller. If a
+  controller worked before and does not now, add the line `PROTON_NO_SDL=1` to the game's
+  settings file, `~/Library/Application Support/SteamPlay/env.<app id>`, and tell us.
+
 ## [0.5.3] - 2026-11-28
 
 Games' intro and cutscene videos in Windows Media format play.
@@ -328,7 +357,8 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
 - `steamplay discover` ranks the games in your library by how likely they are to work, and says
   why.
 
-[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.5.3...macos-port
+[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.6.0...macos-port
+[0.6.0]: https://github.com/0xLeathery/protium/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/0xLeathery/protium/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/0xLeathery/protium/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/0xLeathery/protium/compare/v0.5.0...v0.5.1
