@@ -127,6 +127,13 @@
 #      (patch 0016) and the Vulkan driver (Mesa patch 0005) give a 10-bit swap chain a layer of
 #      BGR10A2Unorm instead; the stand-in reads the middle pixel of shown frames, which has to
 #      be in that format and of the same colour as with an 8-bit swap chain. No Steam is needed
+#  29  the wineserver under load: server_latency_test.exe, x86_64, has 24 threads above the
+#      default priority count as fast as they can and times 20000 requests to the server (a
+#      waitable timer set). The server runs above its clients (a fixed priority, and the
+#      realtime band while its bursts are short), so 99 in 100 requests take under a
+#      millisecond and all of them under two seconds; with WINESERVER_PRIORITY=0, the default
+#      priority it had before, the same run is shown beside it (7.5 and 36 s when this was
+#      written). The Last of Us Part II building its shaders was the case
 # The build comes first ("build", which takes long and can be left out with CHECK_ITEMS); the test
 # programs are compiled on every run.
 #
@@ -184,7 +191,7 @@ mkdir -p "$EVIDENCE_DIR"
 RESULTS=()
 FAILED=0
 TODO=0
-CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28"}
+CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29"}
 want() { case " $CHECK_ITEMS " in *" $1 "*) return 0 ;; esac; return 1; }
 pass() { RESULTS+=("PASS  item $1: $2"); echo "PASS  item $1: $2"; }
 fail() { RESULTS+=("FAIL  item $1: $2"); echo "FAIL  item $1: $2"; FAILED=1; }
@@ -278,6 +285,7 @@ if true; then
     cc x86_64 audio_underrun_test.exe audio_underrun_test.c -lole32 -luuid -lksuser
     cc x86_64 server_end_test.exe server_end_test.c
     cc x86_64 frame_cause_test.exe frame_cause_test.c -ld3d11 -ld3dcompiler -ldxguid -luuid -luser32
+    cc x86_64 server_latency_test.exe server_latency_test.c
     # one second of a single colour with a tone, as H.264/AAC and VP9/Opus
     "$FFMPEG_CLI" -loglevel error -y -f lavfi -i color=c=0x3366cc:s=320x240:r=30:d=1 -f lavfi -i sine=f=440:d=1 \
         -c:v libx264 -profile:v baseline -pix_fmt yuv420p -c:a aac -shortest "$T/h264_aac.mp4" >>"$T/build.log" 2>&1
@@ -288,8 +296,8 @@ if true; then
         -c:v wmv2 -c:a wmav2 -shortest "$T/wmv2_wma2.wmv" >>"$T/build.log" 2>&1
     # vk_pacing_test.exe is item 26's own, built there
     n=$(ls "$T"/*.exe 2>/dev/null | grep -v -c '/vk_pacing_test\.exe$')
-    [ "$n" -eq 39 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
-        && pass programs "39 test programs and 3 video files ($T)" || fail programs "$n of 39 test programs ($T/build.log)"
+    [ "$n" -eq 40 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
+        && pass programs "40 test programs and 3 video files ($T)" || fail programs "$n of 40 test programs ($T/build.log)"
 fi
 
 if [ ! -x "$WINE" ]; then
@@ -814,6 +822,24 @@ if want 28; then
         [ -z "$bad" ] && pass 28 "overlay library: loaded once in the game's program, on the main thread, before the application object; '$line'; not outside the game's folder, not in Wine's own programs, not unasked; a 10-bit swap chain's colours as an 8-bit one's (Direct3D 11 '$(pixel28 d10)', Vulkan '$(pixel28 v10)') ($log.*)" \
             || fail 28 "overlay library:$bad ($log.*)"
     fi
+fi
+
+########################################################################
+# 29. The wineserver's answers while the processor is busy with threads above the default priority
+########################################################################
+if want 29; then
+    log=$EVIDENCE_DIR/item29
+    # a server of each kind: it takes its priority as it starts
+    WINEPREFIX=$PREFIX "$SERVER" -k >/dev/null 2>&1
+    winrun "$log.raised" "$T/server_latency_test.exe"; s=$?
+    WINEPREFIX=$PREFIX "$SERVER" -k >/dev/null 2>&1
+    WINESERVER_PRIORITY=0 winrun "$log.default" "$T/server_latency_test.exe"
+    WINEPREFIX=$PREFIX "$SERVER" -k >/dev/null 2>&1
+    line=$(head -1 "$log.raised.out" | tr -d '\r')
+    before=$(head -1 "$log.default.out" | tr -d '\r' | sed 's/^.*them: //')
+    verdict=$(echo "$line" | perl -ne 'print(($1 < 1000 && $2 < 2) ? "ok" : "bad") if /99% ([\d.]+) us, worst [\d.]+ ms, ([\d.]+) s in all/')
+    [ $s -eq 0 ] && [ "$verdict" = ok ] && pass 29 "'$line'; at the default priority: $before ($log.*)" \
+        || fail 29 "'${line:-no line, exit $s}'; at the default priority: $before ($log.*)"
 fi
 
 if want 11; then

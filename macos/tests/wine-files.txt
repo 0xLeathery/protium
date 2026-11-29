@@ -8,6 +8,7 @@ dlls/kernel32/sync.c
 dlls/kernelbase/process.c
 dlls/kernelbase/sync.c
 dlls/mfreadwrite/reader.c
+dlls/mmdevapi/spatialaudio.c
 dlls/ntdll/loader.c
 dlls/ntdll/signal_arm64ec.c
 dlls/ntdll/thread.c
@@ -58,3 +59,4 @@ loader/main.c
 programs/tabtip/tabtip.c
 server/fsync.c
 server/inproc_sync.c
+server/thread.c
