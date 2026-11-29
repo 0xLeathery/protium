@@ -62,8 +62,8 @@
 #                   driver then loads Valve's overlay library, which Steam passes to this tool,
 #                   into the programs in the game's folder. "all" loads it into every program
 #                   of the session that shows windows (for a game whose programs are elsewhere).
-#                   It draws in Direct3D 9, 10 and 11 games, not yet in Vulkan and Direct3D 12
-#                   ones. Anything else, or not set: off.
+#                   Played in a Direct3D 11 game; Direct3D 9, Vulkan and Direct3D 12 games have
+#                   had test programs at most. Anything else, or not set: off.
 #
 # For one game, these go in ~/Library/Application Support/SteamPlay/env.<app id> (under
 # STEAMPLAY_HOME when that is set), one VAR=value a line, e.g.

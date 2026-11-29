@@ -55,7 +55,7 @@ Steam Play itself works on Mac Steam:
 
 Missing so far:
 <!-- missing: written by "macos/steamplay docs" from macos/compat/parity.json -->
-- the Steam overlay;
+- the Steam overlay, unless it is turned on for a game (since 0.6.0, see the changelog);
 - OpenGL above 2.1;
 - .NET programs (wine-mono);
 - embedded web views in launchers (wine-gecko).
