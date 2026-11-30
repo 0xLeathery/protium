@@ -12,6 +12,11 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Added
 
+- A Games page in Protium's window: your installed games, and for each one its own settings.
+  Whether Steam runs its Windows version or its Mac version, Steam's overlay, the frame rate
+  display, how controllers are shown to it, a button for its log, and "Extra settings" for a
+  line somebody asks you to try. Nothing has to be written into a file any more; a settings
+  file you already made still counts.
 - Protium in the menu bar: a small icon at the top of the screen that says which game is
   running, opens a game's log in the Finder, turns the frame rate display and full resolution
   on and off, saves a diagnostics file and opens Protium. Protium stays open for it without a

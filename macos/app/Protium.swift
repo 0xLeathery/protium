@@ -147,7 +147,7 @@ final class ActBox: NSObject {
     init(_ act: Act) { self.act = act }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSTableViewDataSource, NSTableViewDelegate {
     var window: NSWindow!
     /// started for the icon alone ("--menu"): no window until somebody asks for it
     var menuOnly = false
@@ -165,6 +165,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var queued: [() -> Void]? = nil
     var runningWatch: DispatchSourceFileSystemObject?
     var menuCheckbox: NSButton!
+    // the Games page: the list, and the chosen game's settings beside it
+    var tabs: NSTabView!
+    var gamesTable: NSTableView!
+    var gameDetail: NSStackView!
+    var gameEmpty: NSTextField!
+    var gameTitle: NSTextField!
+    var gameSays: NSTextField!
+    var gameGrid: NSGridView!
+    var versionPopup: NSPopUpButton!
+    var overlayCheckbox: NSButton!
+    var hudPopup: NSPopUpButton!
+    var controllerPopup: NSPopUpButton!
+    /// what only a game that runs through Protium has (a Mac version runs without it)
+    var protonOnly: [NSView] = []
+    var nativeNote: NSTextField!
+    var extraText: NSTextView!
+    var envFileNote: NSStackView!
+    var logButton: NSButton!
+    var resetButton: NSButton!
+    var selectedApp: Int?
+    /// the extra settings as last put into their box, so that what is being typed stays
+    var extraShown: (app: Int, text: String)?
+    var selectedGame: Game? { shown.games.first { $0.app == selectedApp } }
     let output = NSTextView()
     var buttons: [NSButton] = []
     var busy = false
@@ -204,12 +227,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func showWindow() {
         windowOpen = true
         NSApp.setActivationPolicy(.regular)
-        if window != nil {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
+        let first = window == nil
+        if first { makeWindow() }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        guard first else { return }
+        afterUpdate()
+        // the status first, then the newer version: what it changes is then the last thing in
+        // the output, not scrolled away by the status
+        setBusy(true)
+        runSteamplay(["status"]) { code in
+            self.setBusy(false)
+            // all is well: the games are what a player came for
+            if code == 0 && self.shown.setUp { self.tabs.selectTabViewItem(at: 0) }
+            self.checkForUpdate()
         }
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
+    }
+
+    /// Two pages: Games, the list of games with each one's settings, and Protium, the setup and
+    /// what it says. A newer version is offered above both.
+    func makeWindow() {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 560),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "Protium"
@@ -272,31 +310,312 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         more.addArrangedSubview(menuCheckbox)
         showSettings()
 
-        let stack = NSStackView(views: [title, updateRow, scroll, row, options, more])
+        let stack = NSStackView(views: [title, scroll, row, options, more])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
         stack.translatesAutoresizingMaskIntoConstraints = false
+        let setupPage = NSView()
+        setupPage.addSubview(stack)
+
+        tabs = NSTabView()
+        for (name, page) in [("Games", makeGamesPage()), ("Protium", setupPage)] {
+            let item = NSTabViewItem(identifier: name)
+            item.label = name
+            item.view = page
+            tabs.addTabViewItem(item)
+        }
+        // the setup's page until it is known that all is well (see showWindow)
+        tabs.selectTabViewItem(at: shown.loaded && shown.setUp ? 0 : 1)
+        tabs.setContentHuggingPriority(.defaultLow, for: .vertical)
+
+        let all = NSStackView(views: [updateRow, tabs])
+        all.orientation = .vertical
+        all.alignment = .leading
+        all.spacing = 8
+        all.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+        all.translatesAutoresizingMaskIntoConstraints = false
         window.contentView = NSView()
-        window.contentView!.addSubview(stack)
+        window.contentView!.addSubview(all)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: window.contentView!.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: window.contentView!.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: window.contentView!.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: window.contentView!.bottomAnchor),
+            all.leadingAnchor.constraint(equalTo: window.contentView!.leadingAnchor),
+            all.trailingAnchor.constraint(equalTo: window.contentView!.trailingAnchor),
+            all.topAnchor.constraint(equalTo: window.contentView!.topAnchor),
+            all.bottomAnchor.constraint(equalTo: window.contentView!.bottomAnchor),
+            tabs.widthAnchor.constraint(equalTo: all.widthAnchor, constant: -20),
+            stack.leadingAnchor.constraint(equalTo: setupPage.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: setupPage.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: setupPage.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: setupPage.bottomAnchor),
             scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28),
         ])
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        window.contentMinSize = NSSize(width: 780, height: 500)
         window.title = "Protium \(ownVersion)"
-        afterUpdate()
-        // the status first, then the newer version: what it changes is then the last thing in
-        // the window, not scrolled away by the status
+        showGames()
+    }
+
+    // MARK: the Games page
+
+    func label(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .labelColor, wraps: Bool = false) -> NSTextField {
+        let l = wraps ? NSTextField(wrappingLabelWithString: text) : NSTextField(labelWithString: text)
+        l.font = NSFont.systemFont(ofSize: size, weight: weight)
+        l.textColor = color
+        if wraps { l.isSelectable = false } else { l.lineBreakMode = .byTruncatingTail }
+        l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return l
+    }
+
+    func popup(_ titles: [String], _ action: Selector) -> NSPopUpButton {
+        let p = NSPopUpButton(frame: .zero, pullsDown: false)
+        p.addItems(withTitles: titles)
+        p.autoenablesItems = false
+        p.target = self
+        p.action = action
+        return p
+    }
+
+    func makeGamesPage() -> NSView {
+        gamesTable = NSTableView()
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("game"))
+        column.resizingMask = .autoresizingMask
+        gamesTable.addTableColumn(column)
+        gamesTable.headerView = nil
+        gamesTable.rowHeight = 40
+        gamesTable.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        gamesTable.dataSource = self
+        gamesTable.delegate = self
+        let list = NSScrollView()
+        list.documentView = gamesTable
+        list.hasVerticalScroller = true
+        list.borderType = .bezelBorder
+        list.translatesAutoresizingMaskIntoConstraints = false
+
+        gameTitle = label("", size: 17, weight: .semibold)
+        gameSays = label("", size: 12, color: .secondaryLabelColor, wraps: true)
+        versionPopup = popup(["Let Protium choose", "Its Windows version", "Its Mac version"], #selector(versionChanged))
+        overlayCheckbox = NSButton(checkboxWithTitle: "Open Steam's overlay in this game with Shift+Tab", target: self, action: #selector(overlayChanged))
+        overlayCheckbox.toolTip = "Friends and chat, guides, the web browser and the game's Steam pages, over the game. It is new and has been played in few games; turn it off if a game misbehaves with it."
+        hudPopup = popup(["As in every game", "On", "Off"], #selector(hudChoiceChanged))
+        controllerPopup = popup(["With an Xbox controller's layout, which most games expect", "A PlayStation controller as itself", "As macOS reports it"],
+                                #selector(controllerChanged))
+        controllerPopup.toolTip = "Most games only know an Xbox controller, so Protium shows them every controller as one. Choose the second for a game that knows PlayStation controllers and should show their buttons."
+        gameGrid = NSGridView(views: [[label("Steam runs"), versionPopup],
+                                      [label("Steam overlay"), overlayCheckbox],
+                                      [label("Frame rate"), hudPopup],
+                                      [label("Controllers come"), controllerPopup]])
+        gameGrid.column(at: 0).xPlacement = .trailing
+        gameGrid.rowAlignment = .firstBaseline
+        gameGrid.rowSpacing = 10
+        gameGrid.columnSpacing = 10
+        nativeNote = label("Its own Mac version runs without Protium, so there is nothing more to set for it here.", size: 12,
+                           color: .secondaryLabelColor, wraps: true)
+
+        let extraTitle = label("Extra settings", weight: .medium)
+        let extraHint = label("For a setting somebody asked you to try: one NAME=value on a line.", size: 12, color: .secondaryLabelColor, wraps: true)
+        extraText = NSTextView()
+        extraText.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        extraText.isRichText = false
+        // what is typed has to stay as typed: no curly quotes, no dashes made of two hyphens
+        extraText.isAutomaticQuoteSubstitutionEnabled = false
+        extraText.isAutomaticDashSubstitutionEnabled = false
+        extraText.isAutomaticTextReplacementEnabled = false
+        extraText.isAutomaticSpellingCorrectionEnabled = false
+        extraText.textContainerInset = NSSize(width: 4, height: 4)
+        extraText.autoresizingMask = [.width]
+        extraText.isVerticallyResizable = true
+        let extraScroll = NSScrollView()
+        extraScroll.documentView = extraText
+        extraScroll.hasVerticalScroller = true
+        extraScroll.borderType = .bezelBorder
+        extraScroll.translatesAutoresizingMaskIntoConstraints = false
+        let extraSave = NSButton(title: "Save extra settings", target: self, action: #selector(saveExtra))
+
+        envFileNote = NSStackView(views: [
+            label("This game also has a settings file written by hand. It is read after these, and wins.", size: 12, color: .secondaryLabelColor, wraps: true),
+            NSButton(title: "Show the file", target: self, action: #selector(showEnvFile))])
+        envFileNote.orientation = .horizontal
+
+        logButton = NSButton(title: "Show its log", target: self, action: #selector(showGameLog))
+        logButton.toolTip = "What Protium and the game wrote the last time it ran: the file to attach when you report a problem."
+        resetButton = NSButton(title: "Back to Protium's settings", target: self, action: #selector(resetGame))
+        let buttons = NSStackView(views: [logButton, resetButton])
+        buttons.orientation = .horizontal
+
+        protonOnly = [extraTitle, extraHint, extraScroll, extraSave, envFileNote, buttons]
+        gameDetail = NSStackView(views: [gameTitle, gameSays, gameGrid, nativeNote, extraTitle, extraHint, extraScroll, extraSave, envFileNote, buttons])
+        gameDetail.orientation = .vertical
+        gameDetail.alignment = .leading
+        gameDetail.spacing = 10
+        gameDetail.setCustomSpacing(16, after: gameSays)
+        gameDetail.setCustomSpacing(18, after: gameGrid)
+        gameDetail.setCustomSpacing(4, after: extraTitle)
+        gameDetail.translatesAutoresizingMaskIntoConstraints = false
+        gameEmpty = label("", color: .secondaryLabelColor, wraps: true)
+        gameEmpty.translatesAutoresizingMaskIntoConstraints = false
+
+        let page = NSView()
+        for view in [list, gameDetail!, gameEmpty!] as [NSView] { page.addSubview(view) }
+        NSLayoutConstraint.activate([
+            list.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: 12),
+            list.topAnchor.constraint(equalTo: page.topAnchor, constant: 12),
+            list.bottomAnchor.constraint(equalTo: page.bottomAnchor, constant: -12),
+            list.widthAnchor.constraint(equalToConstant: 250),
+            gameDetail.leadingAnchor.constraint(equalTo: list.trailingAnchor, constant: 18),
+            gameDetail.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -14),
+            gameDetail.topAnchor.constraint(equalTo: page.topAnchor, constant: 14),
+            gameDetail.bottomAnchor.constraint(lessThanOrEqualTo: page.bottomAnchor, constant: -12),
+            gameEmpty.leadingAnchor.constraint(equalTo: list.trailingAnchor, constant: 18),
+            gameEmpty.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -14),
+            gameEmpty.topAnchor.constraint(equalTo: page.topAnchor, constant: 18),
+            gameSays.widthAnchor.constraint(equalTo: gameDetail.widthAnchor),
+            extraScroll.widthAnchor.constraint(equalTo: gameDetail.widthAnchor),
+            extraScroll.heightAnchor.constraint(equalToConstant: 74),
+            envFileNote.widthAnchor.constraint(lessThanOrEqualTo: gameDetail.widthAnchor),
+        ])
+        return page
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { shown.games.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let game = shown.games[row]
+        let playing = shown.running.contains { $0.app == game.app }
+        let lines = NSStackView(views: [label(game.name, weight: .medium),
+                                        label(playing ? "Playing now" : game.runsAs == "mac" ? "Mac version" : "Windows version",
+                                              size: 11, color: .secondaryLabelColor)])
+        lines.orientation = .vertical
+        lines.alignment = .leading
+        lines.spacing = 1
+        lines.translatesAutoresizingMaskIntoConstraints = false
+        let cell = NSTableCellView()
+        cell.addSubview(lines)
+        NSLayoutConstraint.activate([
+            lines.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            lines.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4),
+            lines.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        let row = gamesTable.selectedRow
+        selectedApp = row >= 0 && row < shown.games.count ? shown.games[row].app : nil
+        showGame()
+    }
+
+    /// The list as steamplay has it now, with the game that was chosen still chosen.
+    func showGames() {
+        guard gamesTable != nil else { return }
+        let keep = selectedApp
+        gamesTable.reloadData()
+        let row = shown.games.firstIndex { $0.app == keep } ?? (shown.games.isEmpty ? -1 : 0)
+        selectedApp = row >= 0 ? shown.games[row].app : nil
+        if row >= 0 { gamesTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+        showGame()
+    }
+
+    /// The chosen game's settings, as steamplay has them.
+    func showGame() {
+        guard gameDetail != nil else { return }
+        guard let game = selectedGame else {
+            gameDetail.isHidden = true
+            gameEmpty.isHidden = false
+            gameEmpty.stringValue = !shown.loaded ? "" : shown.setUp
+                ? "No Windows games are installed yet. Install one in Steam and it shows up here."
+                : "Steam isn't set up for Windows games yet. Press Set up Steam on the Protium page."
+            return
+        }
+        gameDetail.isHidden = false
+        gameEmpty.isHidden = true
+        let native = game.runsAs == "mac"
+        gameTitle.stringValue = game.name
+        var says = native ? "Steam runs its own Mac version, without Protium." : "Steam runs its Windows version, through Protium."
+        if shown.running.contains(where: { $0.app == game.app }) {
+            says += " It is running now: a change counts from its next start."
+        } else if !game.outcome.isEmpty {
+            says += " So far: \(game.outcome)."
+        }
+        gameSays.stringValue = says
+        versionPopup.selectItem(at: ["proton": 1, "native": 2][game.choice] ?? 0)
+        versionPopup.item(at: 1)?.isEnabled = game.windowsBuild
+        versionPopup.item(at: 2)?.isEnabled = game.macBuild
+        overlayCheckbox.state = game.settings["overlay"] == nil ? .off : .on
+        hudPopup.selectItem(at: ["on": 1, "off": 2][game.settings["hud"] as? String ?? ""] ?? 0)
+        controllerPopup.selectItem(at: ["playstation": 1, "plain": 2][game.settings["controller"] as? String ?? ""] ?? 0)
+        for row in 1..<gameGrid.numberOfRows { gameGrid.row(at: row).isHidden = native }
+        protonOnly.forEach { $0.isHidden = native }
+        nativeNote.isHidden = !native
+        if !native { envFileNote.isHidden = !game.envFile }
+        let extra = (game.settings["extra"] as? [String] ?? []).joined(separator: "\n")
+        if extraShown?.app != game.app || extraShown?.text != extra {
+            extraText.string = extra
+            extraShown = (game.app, extra)
+        }
+        logButton.isEnabled = !game.log.isEmpty
+        resetButton.isEnabled = !game.settings.isEmpty
+    }
+
+    /// Runs steamplay quietly and gives its exit status and all it said, on the main thread.
+    func runQuiet(_ args: [String], then done: @escaping (Int32, String) -> Void) {
+        note("$ steamplay \(args.joined(separator: " ").replacingOccurrences(of: "\n", with: "; "))")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: python)
+        process.arguments = ["-B", steamplay] + args
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.terminationHandler = { p in
+            let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            DispatchQueue.main.async { done(p.terminationStatus, text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        do { try process.run() } catch { done(-1, error.localizedDescription) }
+    }
+
+    /// "steamplay game <the chosen game> ...": a refusal is shown, and the page shows what is kept.
+    func setGame(_ args: [String]) {
+        guard let game = selectedGame else { return }
+        runQuiet(["game", String(game.app)] + args) { status, text in
+            if status != 0 { _ = self.alert("That wasn't saved", text) }
+            self.refreshState()
+        }
+    }
+
+    @objc func overlayChanged() { setGame(["set", "overlay", overlayCheckbox.state == .on ? "on" : "default"]) }
+    @objc func hudChoiceChanged() { setGame(["set", "hud", ["default", "on", "off"][hudPopup.indexOfSelectedItem]]) }
+    @objc func controllerChanged() { setGame(["set", "controller", ["default", "playstation", "plain"][controllerPopup.indexOfSelectedItem]]) }
+    @objc func saveExtra() { setGame(["set", "extra", extraText.string]) }
+    @objc func resetGame() { setGame(["reset"]) }
+
+    @objc func showGameLog() {
+        guard let game = selectedGame, !game.log.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: game.log)])
+    }
+
+    @objc func showEnvFile() {
+        guard let game = selectedGame else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: steamplayHome + "/env.\(game.app)")])
+    }
+
+    /// Which version of the game Steam runs is in Steam's own settings, which it reads when it
+    /// starts and writes when it quits: Steam is closed for the change and opened again after.
+    @objc func versionChanged() {
+        guard let game = selectedGame, !busy else { return showGame() }
+        let choice = ["auto", "proton", "native"][versionPopup.indexOfSelectedItem]
+        guard choice != game.choice else { return }
+        let what = ["proton": "the Windows version", "native": "the Mac version"][choice] ?? "the version Protium chooses"
+        let steam = NSRunningApplication.runningApplications(withBundleIdentifier: steamBundleID)
+        let ask = "Steam downloads that version in place of the one installed now, if it is another." + (steam.isEmpty ? "" : " Steam is closed for the change, and opened again after it.")
+        guard alert("Have Steam run \(what) of \(game.name)?", ask, buttons: ["Change", "Cancel"]) == .alertFirstButtonReturn,
+              steamQuit(asking: false) else { return showGame() }
         setBusy(true)
-        runSteamplay(["status"]) { _ in
+        runQuiet(["prefer", String(game.app), choice]) { status, text in
             self.setBusy(false)
-            self.checkForUpdate()
+            if status != 0 { _ = self.alert("Steam's setting wasn't changed", text) }
+            if !steam.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: steamBundleID) {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            }
+            self.refreshState()
         }
     }
 
@@ -357,6 +676,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The button says what macOS allows: it asks while that is undecided, and is done once the
     /// player allowed notifications.
     func showNotificationState() {
+        // the binary outside an app, as the checks run it, has no Notification Centre to talk to
+        guard Bundle.main.bundleIdentifier != nil else { return }
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             DispatchQueue.main.async {
                 switch settings.authorizationStatus {
@@ -575,6 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         showSettings()
+        showGames()
         // no icon and no window: nothing of Protium is left to see (started for an icon that
         // was turned off since, or the icon turned off while the window was closed)
         if statusItem == nil && !windowOpen {
@@ -743,11 +1065,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Steam reads its tools and settings when it starts and rewrites them when it quits.
-    func steamQuit() -> Bool {
+    func steamQuit(asking: Bool = true) -> Bool {
         var running = NSRunningApplication.runningApplications(withBundleIdentifier: steamBundleID)
         if running.isEmpty { return true }
-        if alert("Quit Steam first", "Steam needs to be closed while Protium changes its settings.",
-                 buttons: ["Quit Steam", "Cancel"]) != .alertFirstButtonReturn { return false }
+        if asking && alert("Quit Steam first", "Steam needs to be closed while Protium changes its settings.",
+                           buttons: ["Quit Steam", "Cancel"]) != .alertFirstButtonReturn { return false }
         running.forEach { $0.terminate() }
         for _ in 0..<60 {
             running = NSRunningApplication.runningApplications(withBundleIdentifier: steamBundleID)
@@ -975,6 +1297,29 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--menu-dump" {
     exit(0)
 }
 
+// "Protium --page-shot <file> <png> [app id | protium]": the window's Games page as a picture,
+// for what "steamplay app-state" said in the file and with that game chosen ("protium": the
+// other page). The window is made and drawn, and never comes on screen: how a change to the
+// page is looked at while somebody uses the Mac.
+if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--page-shot" {
+    _ = NSApplication.shared
+    let shot = AppDelegate()
+    guard let data = FileManager.default.contents(atPath: CommandLine.arguments[2]) else { exit(66) }
+    shot.shown = Shown(json: data)
+    shot.makeWindow()
+    let which = CommandLine.arguments.count > 4 ? CommandLine.arguments[4] : ""
+    shot.tabs.selectTabViewItem(at: which == "protium" ? 1 : 0)
+    shot.selectedApp = Int(which)
+    shot.showGames()
+    shot.showSettings()
+    let view = shot.window.contentView!
+    view.layoutSubtreeIfNeeded()
+    guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(70) }
+    view.cacheDisplay(in: view.bounds, to: picture)
+    try? picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[3]))
+    exit(0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
@@ -991,7 +1336,7 @@ delegate.mayShowIcon = lockFile >= 0 && flock(lockFile, LOCK_EX | LOCK_NB) == 0
 delegate.menuOnly = CommandLine.arguments.contains("--menu")
 if delegate.menuOnly && !delegate.mayShowIcon { exit(0) }
 
-// Quit, and Copy and Select All for the window's text
+// Quit, and what the window's text and the Extra settings box need of an Edit menu
 let mainMenu = NSMenu()
 let appMenuItem = NSMenuItem()
 let appMenu = NSMenu()
@@ -999,7 +1344,11 @@ appMenu.addItem(withTitle: "Quit Protium", action: #selector(NSApplication.termi
 appMenuItem.submenu = appMenu
 let editMenuItem = NSMenuItem()
 let editMenu = NSMenu(title: "Edit")
+editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+editMenu.addItem(.separator())
+editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
 editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
 editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 editMenuItem.submenu = editMenu
 mainMenu.addItem(appMenuItem)

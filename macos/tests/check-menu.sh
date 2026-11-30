@@ -10,6 +10,8 @@
 # player's is read or written). Then:
 #   idle, playing, update, not-set-up
 #             "Protium --menu-dump" prints the menu for four states as it should read
+#   pages     "Protium --page-shot" draws the window's two pages for a state, without a window
+#             on screen (the pictures are in the logs' folder, for somebody to look at)
 #   icon      started with --menu and the icon turned on, it stays, says it has its icon, and
 #             has no window
 #   second    a second start with --menu ends at once, and there is still one Protium
@@ -135,6 +137,24 @@ Save a diagnostics file
 Open Protium
 Quit Protium
 "
+
+# ---- the window's pages, drawn and not shown
+
+printf '%s' "{\"set_up\": true, \"steam_running\": true, \"hires\": \"auto\", \"hud\": false, \"menu\": true, \"update\": null, \"running\": [{\"app\": 20, \"name\": \"Alpha\", \"log\": \"\"}],
+  \"games\": [{\"app\": 10, \"name\": \"Zeta\", \"runs_as\": \"windows\", \"choice\": \"proton\", \"mac_build\": true, \"windows_build\": true, \"env_file\": true,
+                \"settings\": {\"overlay\": \"on\", \"hud\": \"off\", \"controller\": \"playstation\", \"extra\": [\"WINEDEBUG=+seh\", \"A=b c\"]},
+                \"log\": \"/logs/10.log\", \"outcome\": \"it ran for 20 minutes\", \"last\": \"2026-11-29T10:00:00\"},
+               {\"app\": 20, \"name\": \"Alpha\", \"runs_as\": \"mac\", \"choice\": \"auto\", \"mac_build\": true, \"windows_build\": true, \"env_file\": false,
+                \"settings\": {}, \"log\": \"\", \"outcome\": \"\", \"last\": \"\"}]}" >"$E/pages.json"
+printf '%s' '{"set_up": false, "steam_running": false, "hires": "auto", "hud": false, "menu": null, "update": null, "running": [], "games": []}' >"$E/pages-empty.json"
+ok=1
+for shot in "pages.json 10 page-windows-game" "pages.json 20 page-mac-game" "pages.json protium page-protium" "pages-empty.json 0 page-no-games"; do
+    set -- $shot
+    "$PROTIUM" --page-shot "$E/$1" "$E/$3.png" "$2" >"$E/$3.out" 2>&1 || ok=0
+    [ "$(stat -f %z "$E/$3.png" 2>/dev/null || echo 0)" -ge 10000 ] || ok=0
+done
+[ $ok = 1 ] && pass pages "four pictures of the window's pages were drawn: $E/page-*.png" \
+    || fail pages "a page was not drawn: $(ls "$E"/page-*.png 2>/dev/null | wc -l | tr -d ' ') of 4 pictures; see $E/page-*.out"
 
 # ---- the app itself, started as the login item starts it
 
