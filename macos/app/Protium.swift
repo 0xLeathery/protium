@@ -121,6 +121,8 @@ struct Shown {
 
 enum Act {
     case none, log(String), hires, hud, diagnose, update, open, quit
+    /// one game's: the overlay and the frame rate display turned on or off, and its page in the window
+    case overlay(Int, Bool), gameHud(Int, Bool), settings(Int)
 }
 
 struct Entry {
@@ -148,10 +150,23 @@ func menuEntries(_ s: Shown) -> [Entry] {
     if let version = s.update {
         out.append(Entry(title: "Update to Protium \(version)…", act: .update))
     }
-    let recent = s.games.filter { !$0.last.isEmpty && !$0.log.isEmpty }.sorted { $0.last > $1.last }.prefix(8)
+    // the games played last, each with what is changed most often; its page has the rest
+    let recent = s.games.filter { !$0.last.isEmpty }.sorted { $0.last > $1.last }.prefix(8)
     if !recent.isEmpty {
         out.append(Entry(separator: true))
-        out.append(Entry(title: "Show a recent game's log", children: recent.map { Entry(title: $0.name, act: .log($0.log)) }))
+        out.append(Entry(title: "Recent games", children: recent.map { game in
+            var items: [Entry] = []
+            if game.runsAs != "mac" {       // a Mac version runs without Protium: nothing of this is its
+                let overlay = game.settings["overlay"] != nil
+                let own = game.settings["hud"] as? String
+                let frames = own == "on" || (own == nil && s.hud)
+                items = [Entry(title: "Steam overlay (Shift+Tab)", act: .overlay(game.app, !overlay), checked: overlay),
+                         Entry(title: "Show frame rate", act: .gameHud(game.app, !frames), checked: frames),
+                         Entry(title: "Show its log", act: game.log.isEmpty ? .none : .log(game.log)),
+                         Entry(separator: true)]
+            }
+            return Entry(title: game.name, children: items + [Entry(title: "Settings…", act: .settings(game.app))])
+        }))
     }
     out.append(Entry(separator: true))
     out.append(Entry(title: "Use the screen's full resolution in games", act: .hires, checked: s.hires != "off"))
@@ -1283,6 +1298,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             showWindow()
         case .quit:
             NSApp.terminate(nil)
+        case .overlay(let app, let on):
+            runQuiet(["game", String(app), "set", "overlay", on ? "on" : "default"]) { _, _ in self.refreshState() }
+        case .gameHud(let app, let on):
+            runQuiet(["game", String(app), "set", "hud", on ? "on" : "off"]) { _, _ in self.refreshState() }
+        case .settings(let app):
+            selectedApp = app
+            showWindow()
+            tabs.selectTabViewItem(at: 0)
+            showGames()
         }
     }
 

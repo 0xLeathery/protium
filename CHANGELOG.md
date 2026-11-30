@@ -29,7 +29,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   and moves the ones you tick to the Trash.
 - Protium in the menu bar: a small icon at the top of the screen that says which game is
   running, opens a game's log in the Finder, turns the frame rate display and full resolution
-  on and off, saves a diagnostics file and opens Protium. Protium stays open for it without a
+  on and off, saves a diagnostics file and opens Protium. The games you played last are in
+  it too, each with its overlay and frame rate switches and a way to its page. Protium stays open for it without a
   Dock icon when you close its window, and starts with your Mac. It is on after a first
   "Set up Steam"; if you already use Protium, turn it on with "Show Protium in the menu bar"
   in Protium's window. Quit in its menu closes it until you next log in.

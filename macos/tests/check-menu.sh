@@ -79,16 +79,31 @@ dump() {    # name, the state, the menu it should give
         diff "$E/$1.want" "$E/$1.got" | sed 's/^/        /'
     fi
 }
-GAMES='[{"app": 10, "name": "Zeta", "log": "/logs/10.log", "last": "2026-11-29T10:00:00"},
+GAMES='[{"app": 10, "name": "Zeta", "log": "/logs/10.log", "last": "2026-11-29T10:00:00", "settings": {"overlay": "on", "hud": "off"}},
         {"app": 20, "name": "Alpha", "log": "/logs/20.log", "last": "2026-11-30T09:00:00"},
-        {"app": 30, "name": "Never run", "log": "", "last": ""}]'
+        {"app": 30, "name": "Never run", "log": "", "last": ""},
+        {"app": 40, "name": "Mac game", "runs_as": "mac", "log": "", "last": "2026-11-01T09:00:00"}]'
+# each recent game has its own items; one that set its frame rate display keeps it whatever every
+# game has, and a Mac version has its page only
 dump idle "{\"set_up\": true, \"steam_running\": true, \"hires\": \"auto\", \"hud\": false, \"menu\": true, \"update\": null,
             \"games\": $GAMES, \"running\": []}" \
 "(No game is running)
 ---
-Show a recent game's log >
-    Alpha
-    Zeta
+Recent games >
+    Alpha >
+        [ ] Steam overlay (Shift+Tab)
+        [ ] Show frame rate
+        Show its log
+        ---
+        Settings…
+    Zeta >
+        [x] Steam overlay (Shift+Tab)
+        [ ] Show frame rate
+        Show its log
+        ---
+        Settings…
+    Mac game >
+        Settings…
 ---
 [x] Use the screen's full resolution in games
 [ ] Show frame rate in games
@@ -104,9 +119,21 @@ Show its log
 (Playing App 40)
 (Show its log)
 ---
-Show a recent game's log >
-    Alpha
-    Zeta
+Recent games >
+    Alpha >
+        [ ] Steam overlay (Shift+Tab)
+        [x] Show frame rate
+        Show its log
+        ---
+        Settings…
+    Zeta >
+        [x] Steam overlay (Shift+Tab)
+        [ ] Show frame rate
+        Show its log
+        ---
+        Settings…
+    Mac game >
+        Settings…
 ---
 [ ] Use the screen's full resolution in games
 [x] Show frame rate in games
