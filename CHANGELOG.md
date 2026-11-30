@@ -10,6 +10,11 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-11-30
+
+Two fixes. Red Dead Redemption 2 signs in to Rockstar's services again, and the menu bar icon
+comes back after a restart.
+
 ### Fixed
 
 - Red Dead Redemption 2 signs in to Rockstar's services again, and the Rockstar launcher
@@ -21,6 +26,24 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 - The menu bar icon did not come back after a restart of the Mac when Protium had been moved
   to another folder since the icon was turned on. Protium now sees to it at every start that
   the icon's login item starts the Protium you opened.
+
+### Known problems
+
+- The upload fix has been played in one game, Red Dead Redemption 2, for one session, and
+  tried with a test program. No other launcher or game has been tried with it.
+- The menu bar icon's fix has not been tried by moving a real Protium and restarting the Mac.
+- 0.6.1's window and menu bar icon have still been used on one Mac only, and "Start fresh"
+  and "Clean up" have not been used on a real game's folder there yet. Both are careful:
+  Start fresh keeps the old folder, and Clean up moves folders to the Trash.
+- The fix for the crawling menu (0.6.1) has been tried with a test program and not yet in
+  the game it was made for.
+- The Steam overlay is still new and little tried: Direct3D 9 games not at all, Vulkan and
+  Direct3D 12 games with test programs only. If a game runs worse with it, untick it.
+- A Vulkan game that changes its resolution many times keeps some memory each time. Restart
+  the game if it has grown slow.
+- The controller support (from 0.4.2) has still not been tried with a controller. If a
+  controller worked before and does not now, choose "As macOS reports it" for "Controllers
+  come" on the game's page, and tell us.
 
 ## [0.6.1] - 2026-11-30
 
@@ -428,7 +451,8 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
 - `steamplay discover` ranks the games in your library by how likely they are to work, and says
   why.
 
-[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.6.1...macos-port
+[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.6.2...macos-port
+[0.6.2]: https://github.com/0xLeathery/protium/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/0xLeathery/protium/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/0xLeathery/protium/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/0xLeathery/protium/compare/v0.5.2...v0.5.3
