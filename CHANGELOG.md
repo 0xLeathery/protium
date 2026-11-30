@@ -12,6 +12,12 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Fixed
 
+- Red Dead Redemption 2 signs in to Rockstar's services again, and the Rockstar launcher
+  uploads its saves: no more cloud save error at every start, and the game starts about two
+  minutes sooner. A game or launcher that uploaded more than its connection took at once
+  could lose the part of itself that talks to the network, silently, and nothing it asked
+  for came back after that. Other games that bring their own networking may have had the
+  same trouble with uploads, saves and sign-in.
 - The menu bar icon did not come back after a restart of the Mac when Protium had been moved
   to another folder since the icon was turned on. Protium now sees to it at every start that
   the icon's login item starts the Protium you opened.
