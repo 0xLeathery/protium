@@ -10,6 +10,11 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-30
+
+Each game's settings are in Protium's window now, and Protium has an icon in the menu bar.
+Nothing has to be written into a file any more.
+
 ### Added
 
 - A Games page in Protium's window: your installed games, and for each one its own settings.
@@ -30,10 +35,39 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 - Protium in the menu bar: a small icon at the top of the screen that says which game is
   running, opens a game's log in the Finder, turns the frame rate display and full resolution
   on and off, saves a diagnostics file and opens Protium. The games you played last are in
-  it too, each with its overlay and frame rate switches and a way to its page. Protium stays open for it without a
-  Dock icon when you close its window, and starts with your Mac. It is on from this version.
-  To turn it off, untick "Show Protium in the menu bar" on the Protium page of Protium's
-  window. Quit in its menu closes it until you next log in.
+  it too, each with its overlay and frame rate switches and a way to its page. Protium stays
+  open for it without a Dock icon when you close its window, and starts with your Mac. It is
+  on from this version. To turn it off, untick "Show Protium in the menu bar" on the Protium
+  page of Protium's window. Quit in its menu closes it until you next log in.
+
+### Changed
+
+- The Steam overlay is turned on with a tick on the game's page, or in the menu bar. The
+  line in the game's settings file, from 0.6.0, still works.
+
+### Fixed
+
+- A game that kept every processor core busy could leave Wine's own server waiting for a
+  core, and the game's threads waiting for the server: The Last of Us Part II's menu crawled
+  while the game built its shaders. The server now runs ahead of the game's threads.
+- A game that set the volume of spatial audio wrote the same line into its log hundreds of
+  thousands of times.
+
+### Known problems
+
+- All of the above is new. The window and the menu bar icon have been used on one Mac, and
+  "Start fresh" and "Clean up" have not been used on a real game's folder there yet. Both
+  are careful: Start fresh keeps the old folder, and Clean up moves folders to the Trash,
+  where they stay until you empty it. Tell us what goes wrong.
+- The fix for the crawling menu has been tried with a test program and not yet in the game
+  it was made for.
+- The Steam overlay is still new and little tried: Direct3D 9 games not at all, Vulkan and
+  Direct3D 12 games with test programs only. If a game runs worse with it, untick it.
+- A Vulkan game that changes its resolution many times keeps some memory each time. Restart
+  the game if it has grown slow.
+- The controller support (from 0.4.2) has still not been tried with a controller. If a
+  controller worked before and does not now, choose "As macOS reports it" for "Controllers
+  come" on the game's page, and tell us.
 
 ## [0.6.0] - 2026-11-29
 
@@ -382,7 +416,8 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
 - `steamplay discover` ranks the games in your library by how likely they are to work, and says
   why.
 
-[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.6.0...macos-port
+[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.6.1...macos-port
+[0.6.1]: https://github.com/0xLeathery/protium/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/0xLeathery/protium/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/0xLeathery/protium/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/0xLeathery/protium/compare/v0.5.1...v0.5.2

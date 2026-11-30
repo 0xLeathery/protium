@@ -27,7 +27,7 @@
      "feature": "Compatibility tool list, per-game tool choice; native builds win",
      "linux": "Steam Play settings",
      "status": "works",
-     "here": "two tools in `/usr/local/share/steam/compatibilitytools.d` (the folder Mac Steam scans): `proton-macos` (Windows build through Proton) and `macos-native` (the Mac build, unchanged). `steamplay setup` maps every game in Steam's app cache: a 64-bit or Apple Silicon Mac build wins, everything else gets Proton; `steamplay prefer` overrides one game, and so does the game's page in Protium's window (after 0.6.0; not tried on a game yet). Kerbal got its Mac depot, not its Linux one",
+     "here": "two tools in `/usr/local/share/steam/compatibilitytools.d` (the folder Mac Steam scans): `proton-macos` (Windows build through Proton) and `macos-native` (the Mac build, unchanged). `steamplay setup` maps every game in Steam's app cache: a 64-bit or Apple Silicon Mac build wins, everything else gets Proton; `steamplay prefer` overrides one game, and so does the game's page in Protium's window (since 0.6.1; not tried on a game yet). Kerbal got its Mac depot, not its Linux one",
      "takes": "The guard maps newly bought games while Steam is not running; whether Steam's own Properties shows the choice is unchecked"
     },
     {
@@ -69,7 +69,7 @@
      "feature": "Overlay (Shift+Tab), screenshots, Remote Play, broadcast",
      "linux": "Steam injects its overlay library into the Wine process",
      "status": "partial",
-     "here": "since 0.6.0 a player can turn the overlay on for a game: `PROTIUM_OVERLAY=1` in the game's settings file (`~/Library/Application Support/SteamPlay/env.<app id>`), and after 0.6.0 a checkbox on the game's page in Protium's window. Wine's Mac driver then loads Valve's overlay library, which Steam passes to the tool, into the programs in the game's folder. Played in Call of Duty: WWII (Direct3D 11, 2026-11-29): it opens with Shift+Tab, mouse and keys work in it, and it closes. Direct3D 9 games have not been tried. For Vulkan and Direct3D 12, whose frames go through a call the library hooks only with our Mesa patch 0004, there are test programs only, and frame rates on a screen are not measured. Screenshots, Remote Play and broadcast have not been tried. It is off by default",
+     "here": "since 0.6.0 a player can turn the overlay on for a game: `PROTIUM_OVERLAY=1` in the game's settings file (`~/Library/Application Support/SteamPlay/env.<app id>`), and since 0.6.1 a tick on the game's page in Protium's window. Wine's Mac driver then loads Valve's overlay library, which Steam passes to the tool, into the programs in the game's folder. Played in Call of Duty: WWII (Direct3D 11, 2026-11-29): it opens with Shift+Tab, mouse and keys work in it, and it closes. Direct3D 9 games have not been tried. For Vulkan and Direct3D 12, whose frames go through a call the library hooks only with our Mesa patch 0004, there are test programs only, and frame rates on a screen are not measured. Screenshots, Remote Play and broadcast have not been tried. It is off by default",
      "takes": "A Direct3D 9 game and a Vulkan game played with it, the Vulkan path's frame rates measured on a screen, then on by default. In one run the library did not find where the game's window was (clicks would then land wrong); in the next it did",
      "readme_missing": "the Steam overlay, unless it is turned on for a game (since 0.6.0, see the changelog)"
     },
@@ -286,7 +286,7 @@
      "feature": "Per-game fixes and options (`proton` script: quirk lists, `PROTON_*` options, prefix template and upgrades, logs)",
      "linux": "the `proton` launcher",
      "status": "missing",
-     "here": "`steamplay-run.sh` is a minimal stand-in; each new prefix is made from scratch. A player's own options for one game are set on the game's page in Protium's window (`steamplay game`, after 0.6.0): overlay, frame rate, controllers, and any `NAME=value` line",
+     "here": "`steamplay-run.sh` is a minimal stand-in; each new prefix is made from scratch. A player's own options for one game are set on the game's page in Protium's window (`steamplay game`, since 0.6.1): overlay, frame rate, controllers, and any `NAME=value` line",
      "takes": "Port Valve's `proton` script to macOS and launch through it: the largest single step towards parity"
     },
     {
@@ -325,7 +325,7 @@
     {
      "feature": "One install",
      "status": "works",
-     "here": "Protium.app in a disk image, with Set up Steam, Repair, Status, Uninstall and Diagnostics (check-setup.sh), Clean up for the Windows folders that uninstalled games leave behind, and an icon in the menu bar that names the running game and opens its log (check-menu.sh; nobody has used these yet)",
+     "here": "Protium.app in a disk image, with Set up Steam, Repair, Status, Uninstall and Diagnostics (check-setup.sh), Clean up for the Windows folders that uninstalled games leave behind, and an icon in the menu bar that names the running game and opens its log (since 0.6.1; check-menu.sh; used on one Mac so far)",
      "takes": ""
     },
     {
