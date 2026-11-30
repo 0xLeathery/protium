@@ -17,6 +17,16 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   display, how controllers are shown to it, a button for its log, and "Extra settings" for a
   line somebody asks you to try. Nothing has to be written into a file any more; a settings
   file you already made still counts.
+- "Report a problem" on a game's page: it saves a diagnostics file, shows it and the game's
+  log in the Finder, and opens a new report in your browser with the game, your Mac and your
+  Protium version filled in. Nothing is sent until you submit it there.
+- "Troubleshooting" on a game's page, for a game that doesn't start, hangs or crashes: a
+  detailed log for its next start, two slower and safer ways of running it, its Windows
+  components installed again, and "Start fresh", which gives the game a new Windows folder
+  and keeps the old one.
+- "Clean up" on the Protium page: Steam leaves a game's Windows folder behind when you
+  uninstall the game, often a gigabyte or more. Clean up lists those folders with their sizes
+  and moves the ones you tick to the Trash.
 - Protium in the menu bar: a small icon at the top of the screen that says which game is
   running, opens a game's log in the Finder, turns the frame rate display and full resolution
   on and off, saves a diagnostics file and opens Protium. Protium stays open for it without a

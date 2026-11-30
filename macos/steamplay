@@ -57,6 +57,17 @@
                                       writes: overlay, hud, controller, fsync, fexcache, tso,
                                       debuglog, and extra (NAME=value lines); "default" as the
                                       value takes one out. --env is what steamplay-run.sh reads
+    macos/steamplay game <app id> fresh
+                                      a new Windows folder (prefix) at the game's next start;
+                                      the old one is kept beside it as pfx.before-<date>
+    macos/steamplay game <app id> components
+                                      install the game's Windows components again at its
+                                      next start (the Microsoft runtimes, its install scripts)
+    macos/steamplay game <app id> report
+                                      the address of a new issue about the game, filled in
+    macos/steamplay leftovers [--json]
+                                      Windows folders of games that are no longer installed,
+                                      and the copies "fresh" kept, with their sizes
     macos/steamplay app-state         what the app's window and menu show, as JSON: the games,
                                       which of them runs, the setup and a newer version
     macos/steamplay menu [on|off]     Protium's icon in the menu bar, and the login item that
@@ -2256,6 +2267,13 @@ def cmd_game(appid, args):
             write_game_settings(settings)
         print("App %d uses Protium's own settings again, from its next start." % appid)
         return 0
+    if args == ["fresh"]:
+        return game_fresh(appid)
+    if args == ["components"]:
+        return game_components(appid)
+    if args == ["report"]:
+        print(game_report_url(appid))
+        return 0
     if len(args) == 3 and args[0] == "set":
         name, value = args[1], args[2]
         if name == "extra":
@@ -2281,6 +2299,141 @@ def cmd_game(appid, args):
             print("  %-10s %s" % (name, mine[name] if isinstance(mine[name], str) else "; ".join(mine[name])))
     if not mine:
         print("  (nothing)")
+    return 0
+
+
+def compat_folder(appid):
+    """The game's compatibility data folder, in whichever library has it, or None."""
+    for lib in libraries():
+        path = os.path.join(lib, "steamapps", "compatdata", str(appid))
+        if os.path.isdir(path):
+            return path
+    return None
+
+
+def game_fresh(appid):
+    """A new Windows folder (prefix) for the game at its next start. The old one is renamed and
+    not deleted: some games keep their saves in it, and only some of those are in Steam Cloud.
+    "leftovers" lists such copies, for the player to throw away."""
+    if any(mark["app"] == appid for mark in running_games()):
+        stop("Quit the game first, then try again.")
+    compat = compat_folder(appid)
+    prefix = os.path.join(compat or "", "pfx")
+    if not compat or not os.path.isdir(prefix):
+        stop("This game has no Windows folder yet. It gets one the first time it starts.")
+    kept = os.path.join(compat, "pfx.before-" + time.strftime("%Y%m%d-%H%M%S"))
+    os.rename(prefix, kept)
+    print("The game gets a new Windows folder the next time it starts.\n"
+          "The old one is kept, with any saves that are only on this Mac:\n%s" % kept)
+    return 0
+
+
+def game_components(appid):
+    """Has the game's install steps (the Microsoft runtimes, and what else its install scripts
+    ask for) done again at its next start: steamplay-run.sh runs "installscript" at every start,
+    which leaves out the steps noted as done in the prefix, and this takes the notes away. Not
+    done here and now: the steps need Wine as a game's start sets it up."""
+    if any(mark["app"] == appid for mark in running_games()):
+        stop("Quit the game first, then try again.")
+    compat = compat_folder(appid)
+    prefix = os.path.join(compat or "", "pfx")
+    if not compat or not os.path.isdir(prefix):
+        stop("This game has no Windows folder yet. Its Windows components are installed the first time it starts.")
+    stamps = os.path.join(prefix, "steamplay-installscripts.txt")
+    if os.path.exists(stamps):
+        os.remove(stamps)
+    print("The game's Windows components are installed again the next time it starts. That start takes longer.")
+    return 0
+
+
+ISSUES_NEW = "https://github.com/0xLeathery/protium/issues/new"
+
+
+def game_report_url(appid):
+    """The address of a new issue about one game, with what Protium knows filled in, in the
+    order of .github/ISSUE_TEMPLATE/game-report.md. Opening it sends nothing: the player reads
+    it in the browser, adds what went wrong and the two files, and submits it or not."""
+    import urllib.parse
+    try:
+        name = app_cache().get(appid, {}).get("name") or "App %d" % appid
+    except (OSError, ValueError, SystemExit):
+        name = "App %d" % appid
+    mac = mac_facts()
+    runs = [r for r in results().get(appid, []) if r.get("by") == "run"]
+    loaded = ", ".join(runs[-1].get("loaded", [])) if runs else ""
+    mine = game_settings().get(appid, {})
+    chosen = "; ".join("%s: %s" % (n, v if isinstance(v, str) else ", ".join(v)) for n, v in sorted(mine.items()))
+    body = "\n".join([
+        "- Game and Steam app id: %s, %d" % (name, appid),
+        "- How far it gets (does not start, crashes at ..., menu, plays with problems, plays well): ",
+        "- What goes wrong: ",
+        "- Launch options, if you set any (the game's Properties in Steam, General): ",
+        "- Graphics API, if you know it (Direct3D 9, 11, 12, Vulkan, OpenGL): %s"
+        % (("its last run loaded " + loaded) if loaded else ""),
+        "- Settings on the game's page in Protium: %s" % (chosen or "Protium's own"),
+        "",
+        "## Mac",
+        "- Model and chip: %s, %s, %d GB" % (mac["model"], mac["chip"], mac["memory_gb"]),
+        "- macOS version: %s" % mac["macos"],
+        "- Protium version: %s" % (protium_version() or "from a checkout"),
+        "",
+        "## Files",
+        "",
+        "Please drag in the two files Protium has just shown you in the Finder: the diagnostics file on your "
+        "Desktop (it names your installed games, so read it first) and the game's log, steamplay-run.log.",
+        ""])
+    return ISSUES_NEW + "?" + urllib.parse.urlencode({"title": name, "body": body})
+
+
+def folder_bytes(path):
+    r = subprocess.run(["/usr/bin/du", "-sk", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    first = r.stdout.split()[:1]
+    return int(first[0]) * 1024 if first and first[0].isdigit() else 0
+
+
+def leftovers():
+    """Windows folders nothing uses any more: [{path, app, name, kind, bytes, last}]. kind is
+    "uninstalled" for a game Steam knows and no longer has installed (Steam leaves its folder,
+    as it does on Linux: saves may be in it), and "before" for the copy "Start fresh" kept. A
+    folder of an app Steam's cache does not know is not listed: it may be a game added to Steam
+    by hand, and nothing here says that it is gone."""
+    try:
+        cache = app_cache()
+    except (OSError, ValueError, SystemExit):
+        cache = {}
+    installed = {appid for appid, _, _, _ in installed_apps()}
+    out = []
+
+    def add(path, appid, kind):
+        newest = max(os.path.getmtime(p) for p in (path, os.path.join(path, "pfx"), os.path.join(path, "steamplay-run.log"))
+                     if os.path.exists(p))
+        out.append({"path": path, "app": appid, "name": cache.get(appid, {}).get("name") or "App %d" % appid, "kind": kind,
+                    "bytes": folder_bytes(path), "last": time.strftime("%Y-%m-%d", time.localtime(newest))})
+    for lib in libraries():
+        base = os.path.join(lib, "steamapps", "compatdata")
+        for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+            path = os.path.join(base, name)
+            if not name.isdigit() or not os.path.isdir(path):
+                continue
+            appid = int(name)
+            if appid in installed:
+                for sub in sorted(os.listdir(path)):
+                    if sub.startswith("pfx.before-") and os.path.isdir(os.path.join(path, sub)):
+                        add(os.path.join(path, sub), appid, "before")
+            elif appid in cache and os.path.isdir(os.path.join(path, "pfx")):
+                add(path, appid, "uninstalled")
+    return out
+
+
+def cmd_leftovers(as_json):
+    found = leftovers()
+    if as_json:
+        print(json.dumps(found, indent=1, sort_keys=True))
+        return 0
+    for f in found:
+        print("%7.1f GB  %s  %-11s %s\n            %s" % (f["bytes"] / 1e9, f["last"], f["kind"], f["name"], f["path"]))
+    print("%d folder(s), %.1f GB. Protium's window moves the ones you choose to the Trash (Clean up, on the Protium page)."
+          % (len(found), sum(f["bytes"] for f in found) / 1e9) if found else "Nothing is left over.")
     return 0
 
 
@@ -2392,7 +2545,8 @@ def window_state():
                 "windows_build": "windows" in app.get("oslist", ["windows"]),
                 "settings": store.get(appid, {}), "log": log if os.path.isfile(log) else "",
                 "env_file": os.path.isfile(os.path.join(HOME_DIR, "env.%d" % appid)),
-                "good": good, "outcome": text, "last": mine[-1].get("time", "") if mine else ""})
+                "good": good, "outcome": text, "last": mine[-1].get("time", "") if mine else "",
+                "verdict": next((r.get("verdict", "") for r in reversed(mine) if r.get("by") == "user"), "")})
         state["games"].sort(key=lambda g: g["name"].casefold())
     for mark in running_games():
         state["running"].append({"app": mark["app"], "name": names.get(mark["app"], "App %d" % mark["app"]),
@@ -3960,8 +4114,10 @@ def main(argv):
     elif argv == ["hires"] or (len(argv) == 2 and argv[0] == "hires" and (argv[1] in HIRES_STATES or argv[1] == "--value")):
         sys.exit(cmd_hires(argv[1] if len(argv) > 1 else None))
     elif len(argv) >= 2 and argv[0] == "game" and argv[1].isdigit() \
-            and (argv[2:] in ([], ["--env"], ["--json"], ["reset"]) or (len(argv) == 5 and argv[2] == "set")):
+            and (argv[2:] in ([], ["--env"], ["--json"], ["reset"], ["fresh"], ["components"], ["report"]) or (len(argv) == 5 and argv[2] == "set")):
         sys.exit(cmd_game(int(argv[1]), argv[2:]))
+    elif argv in (["leftovers"], ["leftovers", "--json"]):
+        sys.exit(cmd_leftovers("--json" in argv))
     elif argv == ["app-state"]:
         sys.exit(cmd_app_state())
     elif argv in (["menu"], ["menu", "on"], ["menu", "off"]):

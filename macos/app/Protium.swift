@@ -32,6 +32,44 @@ struct Game {
     let outcome: String
     /// when it last ran, "2026-11-29T10:00:00", or "" for a game that never did
     let last: String
+    /// what the player last said of it: works, plays-with-problems, menu-only, broken, or ""
+    let verdict: String
+}
+
+/// A Windows folder nothing uses any more, as "steamplay leftovers --json" lists it.
+struct Leftover {
+    let path: String
+    let name: String
+    /// "uninstalled": of a game that is no longer installed; "before": the copy a fresh start kept
+    let kind: String
+    let bytes: Int64
+    let last: String
+
+    static func list(json data: Data) -> [Leftover] {
+        let found = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+        return found.compactMap { f in
+            guard let path = f["path"] as? String, let name = f["name"] as? String else { return nil }
+            return Leftover(path: path, name: name, kind: f["kind"] as? String ?? "", bytes: (f["bytes"] as? NSNumber)?.int64Value ?? 0,
+                            last: f["last"] as? String ?? "")
+        }
+    }
+
+    /// "Left 4 Dead: 2.3 GB, last used 17 Nov 2026"
+    var line: String {
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        let parse = DateFormatter()
+        parse.dateFormat = "yyyy-MM-dd"
+        let show = DateFormatter()
+        show.dateStyle = .medium
+        let when = parse.date(from: last).map { show.string(from: $0) } ?? last
+        return kind == "before" ? "\(name), its folder from before a fresh start: \(size), put aside \(when)"
+                                : "\(name): \(size), last used \(when)"
+    }
+}
+
+/// A view whose contents start at its top, for a list in a scroll view.
+final class TopDown: NSView {
+    override var isFlipped: Bool { true }
 }
 
 struct Shown {
@@ -65,7 +103,8 @@ struct Shown {
                               choice: g["choice"] as? String ?? "auto", macBuild: g["mac_build"] as? Bool ?? false,
                               windowsBuild: g["windows_build"] as? Bool ?? true, envFile: g["env_file"] as? Bool ?? false,
                               settings: g["settings"] as? [String: Any] ?? [:], log: g["log"] as? String ?? "",
-                              outcome: g["outcome"] as? String ?? "", last: g["last"] as? String ?? ""))
+                              outcome: g["outcome"] as? String ?? "", last: g["last"] as? String ?? "",
+                              verdict: g["verdict"] as? String ?? ""))
         }
         for r in o["running"] as? [[String: Any]] ?? [] {
             guard let app = r["app"] as? Int else { continue }
@@ -184,6 +223,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var envFileNote: NSStackView!
     var logButton: NSButton!
     var resetButton: NSButton!
+    var verdictPopup: NSPopUpButton!
+    // the sheet with what is tried when a game misbehaves
+    var troubleSheet: NSWindow?
+    var troubleTitle: NSTextField!
+    var debugCheckbox: NSButton!
+    var fsyncCheckbox: NSButton!
+    var fexCheckbox: NSButton!
+    var tsoPopup: NSPopUpButton!
+    // the sheet with the folders nothing uses any more
+    var leftoverSheet: NSWindow?
+    var leftovers: [Leftover] = []
+    var leftoverBoxes: [NSButton] = []
+    var leftoverTotal: NSTextField!
+    var trashButton: NSButton!
     var selectedApp: Int?
     /// the extra settings as last put into their box, so that what is being typed stays
     var extraShown: (app: Int, text: String)?
@@ -272,7 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         row.orientation = .horizontal
         for (label, action) in [("Set up Steam", #selector(setUp)), ("Repair", #selector(setUp)),
                                 ("Status", #selector(status)), ("Uninstall", #selector(uninstall)),
-                                ("Diagnostics", #selector(diagnose))] {
+                                ("Diagnostics", #selector(diagnose)), ("Clean up…", #selector(cleanUp))] {
             let button = NSButton(title: label, target: self, action: action)
             buttons.append(button)
             row.addArrangedSubview(button)
@@ -400,10 +453,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controllerPopup = popup(["With an Xbox controller's layout, which most games expect", "A PlayStation controller as itself", "As macOS reports it"],
                                 #selector(controllerChanged))
         controllerPopup.toolTip = "Most games only know an Xbox controller, so Protium shows them every controller as one. Choose the second for a game that knows PlayStation controllers and should show their buttons."
+        verdictPopup = popup(["I haven't said", "It works", "It plays, with problems", "Only its menu works", "It doesn't work"], #selector(verdictChanged))
+        verdictPopup.toolTip = "What you say here is what Protium goes by for this game from then on, before anything it works out itself."
         gameGrid = NSGridView(views: [[label("Steam runs"), versionPopup],
                                       [label("Steam overlay"), overlayCheckbox],
                                       [label("Frame rate"), hudPopup],
-                                      [label("Controllers come"), controllerPopup]])
+                                      [label("Controllers come"), controllerPopup],
+                                      [label("How it runs"), verdictPopup]])
         gameGrid.column(at: 0).xPlacement = .trailing
         gameGrid.rowAlignment = .firstBaseline
         gameGrid.rowSpacing = 10
@@ -439,17 +495,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         logButton = NSButton(title: "Show its log", target: self, action: #selector(showGameLog))
         logButton.toolTip = "What Protium and the game wrote the last time it ran: the file to attach when you report a problem."
         resetButton = NSButton(title: "Back to Protium's settings", target: self, action: #selector(resetGame))
-        let buttons = NSStackView(views: [logButton, resetButton])
+        let report = NSButton(title: "Report a problem…", target: self, action: #selector(reportProblem))
+        report.toolTip = "Saves a diagnostics file, shows it and the game's log in the Finder, and opens a new report in your browser with what Protium knows filled in. Nothing is sent until you submit it there."
+        let trouble = NSButton(title: "Troubleshooting…", target: self, action: #selector(showTrouble))
+        let buttons = NSStackView(views: [logButton, report, trouble])
         buttons.orientation = .horizontal
 
-        protonOnly = [extraTitle, extraHint, extraScroll, extraSave, envFileNote, buttons]
-        gameDetail = NSStackView(views: [gameTitle, gameSays, gameGrid, nativeNote, extraTitle, extraHint, extraScroll, extraSave, envFileNote, buttons])
+        let saves = NSStackView(views: [extraSave, resetButton])
+        saves.orientation = .horizontal
+        protonOnly = [extraTitle, extraHint, extraScroll, saves, envFileNote, buttons]
+        gameDetail = NSStackView(views: [gameTitle, gameSays, gameGrid, nativeNote, extraTitle, extraHint, extraScroll, saves, envFileNote, buttons])
         gameDetail.orientation = .vertical
         gameDetail.alignment = .leading
         gameDetail.spacing = 10
         gameDetail.setCustomSpacing(16, after: gameSays)
         gameDetail.setCustomSpacing(18, after: gameGrid)
         gameDetail.setCustomSpacing(4, after: extraTitle)
+        gameDetail.setCustomSpacing(16, after: saves)
         gameDetail.translatesAutoresizingMaskIntoConstraints = false
         gameEmpty = label("", color: .secondaryLabelColor, wraps: true)
         gameEmpty.translatesAutoresizingMaskIntoConstraints = false
@@ -554,6 +616,263 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         logButton.isEnabled = !game.log.isEmpty
         resetButton.isEnabled = !game.settings.isEmpty
+        verdictPopup.selectItem(at: ["works": 1, "plays-with-problems": 2, "menu-only": 3, "broken": 4][game.verdict] ?? 0)
+        verdictPopup.item(at: 0)?.isEnabled = game.verdict.isEmpty      // what was said cannot be unsaid, only said anew
+        fillTrouble()
+    }
+
+    // MARK: when a game misbehaves
+
+    func makeTroubleSheet() -> NSWindow {
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        troubleTitle = label("", size: 15, weight: .semibold)
+        let hint = label("Things to try when a game doesn't start, hangs or crashes. Each counts from the game's next start. Turn off again what didn't help.",
+                         size: 12, color: .secondaryLabelColor, wraps: true)
+        debugCheckbox = NSButton(checkboxWithTitle: "Write a detailed log at its next start", target: self, action: #selector(troubleChanged))
+        debugCheckbox.toolTip = "For one start. The log then also says which errors the game ran into and which programs it started. Attach it to a report."
+        fsyncCheckbox = NSButton(checkboxWithTitle: "Have its threads wait for each other the older, slower way", target: self, action: #selector(troubleChanged))
+        fsyncCheckbox.toolTip = "Protium lets a game's threads wait for each other without asking Wine's server each time, as Proton does on Linux. With this on they ask it: slower, and worth a try when a game hangs or freezes."
+        fexCheckbox = NSButton(checkboxWithTitle: "Translate its code afresh at every start", target: self, action: #selector(troubleChanged))
+        fexCheckbox.toolTip = "Protium keeps a game's translated code from one start to the next, which shortens its starts and loads. With this on it doesn't: worth a try when a game that worked crashes after an update of the game or of Protium."
+        tsoPopup = popup(["In every call out of its code (Protium's choice)", "In system calls only", "In Wine's own calls only", "Never"], #selector(troubleChanged))
+        tsoPopup.toolTip = "A game's code expects the memory ordering of an Intel processor. Protium gives it up while a thread is in the Mac's own code, which is faster there but costs a little at each such call. Change it when you are asked to, or to see whether a game runs smoother."
+        let order = NSStackView(views: [label("Give up Intel's memory ordering"), tsoPopup])
+        order.orientation = .horizontal
+        let again = NSButton(title: "Install its Windows components again", target: self, action: #selector(reinstallComponents))
+        again.toolTip = "The Microsoft runtimes and whatever else the game installs for itself, at its next start, which then takes longer."
+        let fresh = NSButton(title: "Start fresh…", target: self, action: #selector(startFresh))
+        fresh.toolTip = "Gives the game a new Windows folder, as if it had never been started. The old one is kept."
+        let steps = NSStackView(views: [again, fresh])
+        steps.orientation = .horizontal
+        let done = NSButton(title: "Done", target: self, action: #selector(closeTrouble))
+        done.keyEquivalent = "\r"
+        let gap = NSView()
+        gap.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        let closing = NSStackView(views: [gap, done])
+        closing.orientation = .horizontal
+        let all = NSStackView(views: [troubleTitle, hint, debugCheckbox, fsyncCheckbox, fexCheckbox, order, steps, closing])
+        all.orientation = .vertical
+        all.alignment = .leading
+        all.spacing = 10
+        all.setCustomSpacing(16, after: hint)
+        all.setCustomSpacing(18, after: order)
+        all.setCustomSpacing(18, after: steps)
+        all.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
+        all.translatesAutoresizingMaskIntoConstraints = false
+        sheet.contentView = NSView()
+        sheet.contentView!.addSubview(all)
+        NSLayoutConstraint.activate([
+            all.leadingAnchor.constraint(equalTo: sheet.contentView!.leadingAnchor),
+            all.trailingAnchor.constraint(equalTo: sheet.contentView!.trailingAnchor),
+            all.topAnchor.constraint(equalTo: sheet.contentView!.topAnchor),
+            all.bottomAnchor.constraint(equalTo: sheet.contentView!.bottomAnchor),
+            all.widthAnchor.constraint(equalToConstant: 560),
+            hint.widthAnchor.constraint(equalToConstant: 520),
+            closing.widthAnchor.constraint(equalToConstant: 520),
+        ])
+        sheet.setContentSize(all.fittingSize)
+        return sheet
+    }
+
+    /// The sheet's switches, for the chosen game, when there is a sheet.
+    func fillTrouble() {
+        guard troubleSheet != nil, let game = selectedGame else { return }
+        troubleTitle.stringValue = "Troubleshooting \(game.name)"
+        debugCheckbox.state = game.settings["debuglog"] == nil ? .off : .on
+        fsyncCheckbox.state = game.settings["fsync"] == nil ? .off : .on
+        fexCheckbox.state = game.settings["fexcache"] == nil ? .off : .on
+        tsoPopup.selectItem(at: ["syscall": 1, "unix": 2, "none": 3][game.settings["tso"] as? String ?? ""] ?? 0)
+    }
+
+    @objc func showTrouble() {
+        guard selectedGame != nil else { return }
+        if troubleSheet == nil { troubleSheet = makeTroubleSheet() }
+        fillTrouble()
+        window.beginSheet(troubleSheet!)
+    }
+
+    @objc func closeTrouble() {
+        if let sheet = troubleSheet { window.endSheet(sheet) }
+    }
+
+    /// One switch of the sheet was changed: each is written as it stands, which costs nothing
+    /// for those that did not change.
+    @objc func troubleChanged(_ sender: NSControl) {
+        if sender === debugCheckbox { setGame(["set", "debuglog", debugCheckbox.state == .on ? "once" : "default"]) }
+        if sender === fsyncCheckbox { setGame(["set", "fsync", fsyncCheckbox.state == .on ? "off" : "default"]) }
+        if sender === fexCheckbox { setGame(["set", "fexcache", fexCheckbox.state == .on ? "off" : "default"]) }
+        if sender === tsoPopup { setGame(["set", "tso", ["default", "syscall", "unix", "none"][tsoPopup.indexOfSelectedItem]]) }
+    }
+
+    /// Runs "steamplay game <the chosen game> <step>" and shows what it says, done or refused.
+    func gameStep(_ step: String, done title: String) {
+        guard let game = selectedGame else { return }
+        runQuiet(["game", String(game.app), step]) { status, text in
+            _ = self.alert(status == 0 ? title : "That wasn't done", text)
+            self.refreshState()
+        }
+    }
+
+    @objc func reinstallComponents() { gameStep("components", done: "At the game's next start") }
+
+    @objc func startFresh() {
+        guard let game = selectedGame else { return }
+        if alert("Give \(game.name) a new Windows folder?",
+                 "The game then starts as if for the first time: its Windows settings, and what it installed for itself, are set up again. The old folder is kept, so saves that are only on this Mac are not lost. Clean up, on the Protium page, removes it when you no longer want it.",
+                 buttons: ["Start fresh", "Cancel"]) != .alertFirstButtonReturn { return }
+        gameStep("fresh", done: "A fresh start")
+    }
+
+    @objc func verdictChanged() {
+        guard let game = selectedGame, verdictPopup.indexOfSelectedItem > 0 else { return showGame() }
+        let verdict = ["works", "plays-with-problems", "menu-only", "broken"][verdictPopup.indexOfSelectedItem - 1]
+        runQuiet(["result", String(game.app), verdict]) { status, text in
+            if status != 0 { _ = self.alert("That wasn't saved", text) }
+            self.refreshState()
+        }
+    }
+
+    /// A report about the chosen game: the diagnostics file and the game's log in the Finder,
+    /// and a new issue in the browser with what Protium knows filled in. The player adds what
+    /// went wrong and the two files, and submits it there, or doesn't.
+    @objc func reportProblem() {
+        guard let game = selectedGame, !busy else { return }
+        if let newer = shown.update,
+           alert("Protium \(newer) is out", "A report about an older version is often about something that is fixed since. Update first if you can, and try the game again.",
+                 buttons: ["Report anyway", "Cancel"]) != .alertFirstButtonReturn { return }
+        setBusy(true)
+        runQuiet(["diagnose"]) { _, said in
+            let mark = "diagnostics saved: "
+            var files = said.components(separatedBy: "\n").filter { $0.hasPrefix(mark) }.map { URL(fileURLWithPath: String($0.dropFirst(mark.count))) }
+            if !game.log.isEmpty { files.append(URL(fileURLWithPath: game.log)) }
+            self.runQuiet(["game", String(game.app), "report"]) { status, address in
+                self.setBusy(false)
+                if !files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(files) }
+                guard status == 0, let url = URL(string: address), url.scheme == "https", url.host == "github.com" else {
+                    _ = self.alert("The report couldn't be opened", address)
+                    return
+                }
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    // MARK: folders nothing uses any more
+
+    @objc func cleanUp() {
+        guard !busy else { return }
+        setBusy(true)
+        runQuiet(["leftovers", "--json"]) { status, text in
+            self.setBusy(false)
+            let found = Leftover.list(json: Data(text.utf8))
+            if status != 0 {
+                _ = self.alert("Protium couldn't look for leftovers", text)
+            } else if found.isEmpty {
+                _ = self.alert("Nothing is left over", "There are no Windows folders of games that are no longer installed, and none put aside by a fresh start.")
+            } else {
+                self.leftoverSheet = self.makeLeftoverSheet(found)
+                self.window.beginSheet(self.leftoverSheet!)
+            }
+        }
+    }
+
+    func makeLeftoverSheet(_ found: [Leftover]) -> NSWindow {
+        leftovers = found
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 380), styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        let title = label("Folders nothing uses any more", size: 15, weight: .semibold)
+        let hint = label("Steam leaves a game's Windows folder behind when you uninstall the game. Saves that aren't in Steam Cloud are in these folders, so tick only what you are sure of. What you tick goes to the Trash.",
+                         size: 12, color: .secondaryLabelColor, wraps: true)
+        leftoverBoxes = found.map { NSButton(checkboxWithTitle: $0.line, target: self, action: #selector(leftoverTicked)) }
+        for (box, folder) in zip(leftoverBoxes, found) { box.toolTip = folder.path }
+        let list = NSStackView(views: leftoverBoxes)
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 8
+        list.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        list.translatesAutoresizingMaskIntoConstraints = false
+        let inner = TopDown()
+        inner.translatesAutoresizingMaskIntoConstraints = false
+        inner.addSubview(list)
+        let scroll = NSScrollView()
+        scroll.documentView = inner
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        leftoverTotal = label("", size: 12, color: .secondaryLabelColor)
+        trashButton = NSButton(title: "Move to the Trash", target: self, action: #selector(trashLeftovers))
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(closeLeftovers))
+        cancel.keyEquivalent = "\u{1b}"
+        let gap = NSView()
+        gap.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        let buttons = NSStackView(views: [leftoverTotal, gap, cancel, trashButton])
+        buttons.orientation = .horizontal
+        let all = NSStackView(views: [title, hint, scroll, buttons])
+        all.orientation = .vertical
+        all.alignment = .leading
+        all.spacing = 10
+        all.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
+        all.translatesAutoresizingMaskIntoConstraints = false
+        sheet.contentView = NSView()
+        sheet.contentView!.addSubview(all)
+        NSLayoutConstraint.activate([
+            all.leadingAnchor.constraint(equalTo: sheet.contentView!.leadingAnchor),
+            all.trailingAnchor.constraint(equalTo: sheet.contentView!.trailingAnchor),
+            all.topAnchor.constraint(equalTo: sheet.contentView!.topAnchor),
+            all.bottomAnchor.constraint(equalTo: sheet.contentView!.bottomAnchor),
+            all.widthAnchor.constraint(equalToConstant: 600),
+            hint.widthAnchor.constraint(equalToConstant: 560),
+            scroll.widthAnchor.constraint(equalToConstant: 560),
+            scroll.heightAnchor.constraint(equalToConstant: min(220, CGFloat(found.count) * 26 + 20)),
+            buttons.widthAnchor.constraint(equalToConstant: 560),
+            list.leadingAnchor.constraint(equalTo: inner.leadingAnchor),
+            list.topAnchor.constraint(equalTo: inner.topAnchor),
+            list.bottomAnchor.constraint(equalTo: inner.bottomAnchor),
+            list.trailingAnchor.constraint(equalTo: inner.trailingAnchor),
+            inner.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            inner.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            inner.widthAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.widthAnchor),
+        ])
+        leftoverTicked()
+        sheet.setContentSize(all.fittingSize)
+        return sheet
+    }
+
+    @objc func leftoverTicked() {
+        let chosen = zip(leftoverBoxes, leftovers).filter { $0.0.state == .on }.map { $0.1 }
+        let all = ByteCountFormatter.string(fromByteCount: leftovers.reduce(0) { $0 + $1.bytes }, countStyle: .file)
+        leftoverTotal.stringValue = chosen.isEmpty ? "\(leftovers.count) folders, \(all) in all"
+            : "\(chosen.count) ticked, \(ByteCountFormatter.string(fromByteCount: chosen.reduce(0) { $0 + $1.bytes }, countStyle: .file))"
+        trashButton.isEnabled = !chosen.isEmpty
+    }
+
+    @objc func closeLeftovers() {
+        if let sheet = leftoverSheet { window.endSheet(sheet) }
+        leftoverSheet = nil
+    }
+
+    /// Moves the ticked folders to the Trash, where they stay until the player empties it.
+    @objc func trashLeftovers() {
+        let chosen = zip(leftoverBoxes, leftovers).filter { $0.0.state == .on }.map { $0.1 }
+        closeLeftovers()
+        var moved: Int64 = 0
+        var failed: [String] = []
+        for folder in chosen {
+            do {
+                try FileManager.default.trashItem(at: URL(fileURLWithPath: folder.path), resultingItemURL: nil)
+                moved += folder.bytes
+                note("moved to the Trash: \(folder.path)")
+            } catch {
+                failed.append("\(folder.name): \(error.localizedDescription)")
+            }
+        }
+        let size = ByteCountFormatter.string(fromByteCount: moved, countStyle: .file)
+        if failed.isEmpty {
+            _ = alert("Moved to the Trash", "\(chosen.count) folder\(chosen.count == 1 ? "" : "s"), \(size). The space is free once you empty the Trash.")
+        } else {
+            _ = alert("Not everything could be moved", "Moved: \(size).\n\n" + failed.joined(separator: "\n"))
+        }
     }
 
     /// Runs steamplay quietly and gives its exit status and all it said, on the main thread.
@@ -1297,10 +1616,12 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--menu-dump" {
     exit(0)
 }
 
-// "Protium --page-shot <file> <png> [app id | protium]": the window's Games page as a picture,
-// for what "steamplay app-state" said in the file and with that game chosen ("protium": the
-// other page). The window is made and drawn, and never comes on screen: how a change to the
-// page is looked at while somebody uses the Mac.
+// "Protium --page-shot <file> <png> [app id | protium | trouble:<app id> | cleanup]": the
+// window's Games page as a picture, for what "steamplay app-state" said in the file and with
+// that game chosen; "protium" is the other page, "trouble:" the game's troubleshooting sheet,
+// and "cleanup" the sheet of leftover folders (the file then holds "steamplay leftovers --json").
+// The window is made and drawn, and never comes on screen: how a change to a page is looked at
+// while somebody uses the Mac.
 if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--page-shot" {
     _ = NSApplication.shared
     let shot = AppDelegate()
@@ -1309,10 +1630,17 @@ if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--page-shot" {
     shot.makeWindow()
     let which = CommandLine.arguments.count > 4 ? CommandLine.arguments[4] : ""
     shot.tabs.selectTabViewItem(at: which == "protium" ? 1 : 0)
-    shot.selectedApp = Int(which)
+    shot.selectedApp = Int(which.replacingOccurrences(of: "trouble:", with: ""))
     shot.showGames()
     shot.showSettings()
-    let view = shot.window.contentView!
+    var view = shot.window.contentView!
+    if which.hasPrefix("trouble:") {            // the sheet for that game
+        shot.troubleSheet = shot.makeTroubleSheet()
+        shot.fillTrouble()
+        view = shot.troubleSheet!.contentView!
+    } else if which == "cleanup" {              // the file is what "steamplay leftovers --json" said
+        view = shot.makeLeftoverSheet(Leftover.list(json: data)).contentView!
+    }
     view.layoutSubtreeIfNeeded()
     guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(70) }
     view.cacheDisplay(in: view.bounds, to: picture)

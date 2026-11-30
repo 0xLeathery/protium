@@ -1288,6 +1288,79 @@ class MenuJob(unittest.TestCase):
             self.assertTrue(sp.guard_job_is_old())
 
 
+class WindowsFolders(unittest.TestCase):
+    """"game <app id> fresh" and "leftovers": a game's Windows folder put aside, and the folders
+    nothing uses any more."""
+
+    def setUp(self):
+        self.lib = os.path.join(tempfile.mkdtemp(dir=TEMP), "lib")
+        self.compat = os.path.join(self.lib, "steamapps", "compatdata")
+        for sub in ("10/pfx/drive_c", "20/pfx", "30/pfx", "40"):
+            os.makedirs(os.path.join(self.compat, sub))
+        with open(os.path.join(self.compat, "10/pfx/drive_c/save.dat"), "w") as f:
+            f.write("a save")
+        fakes = {"libraries": [self.lib], "installed_apps": [(10, "Zeta", self.lib, [])],
+                 "app_cache": {10: {"name": "Zeta"}, 20: {"name": "Gone"}, 40: {"name": "Never started"}}}
+        for name, value in list(fakes.items()) + [("RUNNING_DIR", os.path.join(self.lib, "running"))]:
+            patch = mock.patch.object(sp, name, value) if name == "RUNNING_DIR" else mock.patch.object(sp, name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_fresh_start_keeps_the_old_folder_and_its_saves(self):
+        text, status = said(sp.cmd_game, 10, ["fresh"])
+        kept = [n for n in os.listdir(os.path.join(self.compat, "10")) if n.startswith("pfx.before-")]
+        self.assertEqual((status, len(kept), os.path.exists(os.path.join(self.compat, "10", "pfx"))), (0, 1, False))
+        with open(os.path.join(self.compat, "10", kept[0], "drive_c", "save.dat")) as f:
+            self.assertEqual(f.read(), "a save")
+        self.assertIn(os.path.join(self.compat, "10", kept[0]), text)
+        with self.assertRaises(SystemExit) as stopped:       # there is no folder to put aside now
+            said(sp.cmd_game, 10, ["fresh"])
+        self.assertIn("no Windows folder yet", str(stopped.exception))
+
+    def test_the_components_are_installed_again_at_the_next_start(self):
+        stamps = os.path.join(self.compat, "10", "pfx", "steamplay-installscripts.txt")
+        with open(stamps, "w") as f:
+            f.write("run\tvcredist\n")
+        self.assertEqual(said(sp.cmd_game, 10, ["components"])[1], 0)
+        self.assertFalse(os.path.exists(stamps))
+        self.assertEqual(said(sp.cmd_game, 10, ["components"])[1], 0)       # nothing noted: the same answer
+        with self.assertRaises(SystemExit):
+            said(sp.cmd_game, 40, ["components"])                           # a game that never started
+
+    def test_a_game_that_runs_keeps_its_folder(self):
+        sp.mark_running(10, os.getpid(), 100, "/a.log")
+        with self.assertRaises(SystemExit) as stopped:
+            said(sp.cmd_game, 10, ["fresh"])
+        self.assertIn("Quit the game first", str(stopped.exception))
+        self.assertTrue(os.path.isdir(os.path.join(self.compat, "10", "pfx")))
+
+    def test_what_is_left_over_and_what_is_not(self):
+        said(sp.cmd_game, 10, ["fresh"])
+        os.makedirs(os.path.join(self.compat, "10", "pfx"))     # the game was started again since
+        found = sp.leftovers()
+        self.assertEqual([(f["app"], f["name"], f["kind"]) for f in found], [(10, "Zeta", "before"), (20, "Gone", "uninstalled")])
+        self.assertTrue(found[0]["path"].startswith(os.path.join(self.compat, "10", "pfx.before-")))
+        self.assertEqual(found[1]["path"], os.path.join(self.compat, "20"))
+        self.assertGreater(found[0]["bytes"], 0)
+        self.assertRegex(found[0]["last"], r"^\d{4}-\d\d-\d\d$")
+
+    def test_a_report_is_filled_in_and_sent_by_nobody(self):
+        import urllib.parse
+        runs = {10: [{"app": 10, "by": "run", "end": "crash", "seconds": 12, "loaded": ["d3d11", "dxgi"], "time": "2026-11-29T10:00:00"}]}
+        mac = {"model": "Mac16,8", "chip": "Apple M4 Pro", "memory_gb": 48, "macos": "27.2.1"}
+        with mock.patch.object(sp, "results", return_value=runs), mock.patch.object(sp, "mac_facts", return_value=mac), \
+                mock.patch.object(sp, "game_settings", return_value={10: {"overlay": "on", "extra": ["A=1"]}}), \
+                mock.patch.object(sp, "protium_version", return_value="0.6.0"):
+            url = said(sp.cmd_game, 10, ["report"])[0].strip()
+        self.assertTrue(url.startswith("https://github.com/0xLeathery/protium/issues/new?"))
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        self.assertEqual(query["title"], ["Zeta"])
+        body = query["body"][0]
+        for line in ("- Game and Steam app id: Zeta, 10", "its last run loaded d3d11, dxgi", "- Settings on the game's page in Protium: extra: A=1; overlay: on",
+                     "- Model and chip: Mac16,8, Apple M4 Pro, 48 GB", "- macOS version: 27.2.1", "- Protium version: 0.6.0"):
+            self.assertIn(line, body)
+
+
 class RunningGames(unittest.TestCase):
     """The files "record --after" leaves in running/ while a game's process is there."""
 

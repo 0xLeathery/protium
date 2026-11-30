@@ -325,7 +325,7 @@
     {
      "feature": "One install",
      "status": "works",
-     "here": "Protium.app in a disk image, with Set up Steam, Repair, Status, Uninstall and Diagnostics (check-setup.sh), and an icon in the menu bar that names the running game and opens its log (check-menu.sh; nobody has used it yet)",
+     "here": "Protium.app in a disk image, with Set up Steam, Repair, Status, Uninstall and Diagnostics (check-setup.sh), Clean up for the Windows folders that uninstalled games leave behind, and an icon in the menu bar that names the running game and opens its log (check-menu.sh; nobody has used these yet)",
      "takes": ""
     },
     {

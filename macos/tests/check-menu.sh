@@ -10,8 +10,9 @@
 # player's is read or written). Then:
 #   idle, playing, update, not-set-up
 #             "Protium --menu-dump" prints the menu for four states as it should read
-#   pages     "Protium --page-shot" draws the window's two pages for a state, without a window
-#             on screen (the pictures are in the logs' folder, for somebody to look at)
+#   pages     "Protium --page-shot" draws the window's two pages and its two sheets for a
+#             state, without a window on screen (the pictures are in the logs' folder, for
+#             somebody to look at)
 #   icon      started with --menu and the icon turned on, it stays, says it has its icon, and
 #             has no window
 #   second    a second start with --menu ends at once, and there is still one Protium
@@ -147,14 +148,17 @@ printf '%s' "{\"set_up\": true, \"steam_running\": true, \"hires\": \"auto\", \"
                {\"app\": 20, \"name\": \"Alpha\", \"runs_as\": \"mac\", \"choice\": \"auto\", \"mac_build\": true, \"windows_build\": true, \"env_file\": false,
                 \"settings\": {}, \"log\": \"\", \"outcome\": \"\", \"last\": \"\"}]}" >"$E/pages.json"
 printf '%s' '{"set_up": false, "steam_running": false, "hires": "auto", "hud": false, "menu": null, "update": null, "running": [], "games": []}' >"$E/pages-empty.json"
+printf '%s' '[{"path": "/lib/steamapps/compatdata/20", "app": 20, "name": "Gone", "kind": "uninstalled", "bytes": 2290000000, "last": "2026-11-17"},
+  {"path": "/lib/steamapps/compatdata/10/pfx.before-20261130-101500", "app": 10, "name": "Zeta", "kind": "before", "bytes": 512000000, "last": "2026-11-30"}]' >"$E/leftovers.json"
 ok=1
-for shot in "pages.json 10 page-windows-game" "pages.json 20 page-mac-game" "pages.json protium page-protium" "pages-empty.json 0 page-no-games"; do
+for shot in "pages.json 10 page-windows-game" "pages.json 20 page-mac-game" "pages.json protium page-protium" "pages-empty.json 0 page-no-games" \
+            "pages.json trouble:10 page-troubleshooting" "leftovers.json cleanup page-clean-up"; do
     set -- $shot
     "$PROTIUM" --page-shot "$E/$1" "$E/$3.png" "$2" >"$E/$3.out" 2>&1 || ok=0
     [ "$(stat -f %z "$E/$3.png" 2>/dev/null || echo 0)" -ge 10000 ] || ok=0
 done
-[ $ok = 1 ] && pass pages "four pictures of the window's pages were drawn: $E/page-*.png" \
-    || fail pages "a page was not drawn: $(ls "$E"/page-*.png 2>/dev/null | wc -l | tr -d ' ') of 4 pictures; see $E/page-*.out"
+[ $ok = 1 ] && pass pages "six pictures of the window's pages and sheets were drawn: $E/page-*.png" \
+    || fail pages "a page was not drawn: $(ls "$E"/page-*.png 2>/dev/null | wc -l | tr -d ' ') of 6 pictures; see $E/page-*.out"
 
 # ---- the app itself, started as the login item starts it
 
