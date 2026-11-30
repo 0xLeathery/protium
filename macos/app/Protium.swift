@@ -290,6 +290,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         statusMenu.delegate = self
         watchRunningGames()
         refreshState()
+        // the login item has to start this app, also after the app was moved or another copy
+        // of it turned the icon on: steamplay writes it again when it names another
+        if mayShowIcon { askSteamplay(["menu", "refresh"]) { _ in } }
         if !menuOnly { showWindow() }
     }
 

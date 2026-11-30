@@ -10,6 +10,12 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Fixed
+
+- The menu bar icon did not come back after a restart of the Mac when Protium had been moved
+  to another folder since the icon was turned on. Protium now sees to it at every start that
+  the icon's login item starts the Protium you opened.
+
 ## [0.6.1] - 2026-11-30
 
 Each game's settings are in Protium's window now, and Protium has an icon in the menu bar.

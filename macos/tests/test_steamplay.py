@@ -1253,6 +1253,23 @@ class MenuJob(unittest.TestCase):
         self.assertTrue(job["RunAtLoad"])
         self.assertNotIn("KeepAlive", job)      # Quit in the menu means quit
 
+    def test_a_login_item_for_another_copy_of_the_app_is_one_to_write_again(self):
+        import plistlib
+        mine = "/Applications/Protium.app/Contents/MacOS/Protium"
+        with mock.patch.object(sp, "MENU_PLIST", os.path.join(tempfile.mkdtemp(dir=TEMP), "menu.plist")):
+            self.assertTrue(sp.menu_job_is_stale(mine))         # none written
+            with open(sp.MENU_PLIST, "wb") as f:
+                plistlib.dump(sp.menu_job_plist("/Users/me/Downloads/Protium.app/Contents/MacOS/Protium"), f)
+            self.assertTrue(sp.menu_job_is_stale(mine))         # the app was moved
+            with open(sp.MENU_PLIST, "wb") as f:
+                plistlib.dump(sp.menu_job_plist(mine), f)
+            self.assertFalse(sp.menu_job_is_stale(mine))
+            # from a checkout there is no app to start, and nothing is written
+            os.remove(sp.MENU_PLIST)
+            with mock.patch.object(sp, "menu_wanted", return_value=True):
+                self.assertEqual(sp.cmd_menu_refresh(), 0)
+            self.assertFalse(os.path.exists(sp.MENU_PLIST))
+
     def test_the_choice_is_kept_beside_the_others_and_uninstall_forgets_it(self):
         path = os.path.join(tempfile.mkdtemp(dir=TEMP), "settings.json")
         with open(path, "w") as f:

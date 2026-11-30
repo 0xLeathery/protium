@@ -70,8 +70,10 @@
                                       and the copies "fresh" kept, with their sizes
     macos/steamplay app-state         what the app's window and menu show, as JSON: the games,
                                       which of them runs, the setup and a newer version
-    macos/steamplay menu [on|off]     Protium's icon in the menu bar, and the login item that
-                                      starts the app for it without its window
+    macos/steamplay menu [on|off|refresh]
+                                      Protium's icon in the menu bar, and the login item that
+                                      starts the app for it without its window; refresh writes
+                                      the login item again when it names another copy of the app
     macos/steamplay hires [auto|off|on]
                                       whether games get a HiDPI (Retina) screen's real pixels:
                                       auto (the default) when the main screen is HiDPI, off
@@ -2049,6 +2051,26 @@ def menu_job_install():
             return True
         time.sleep(1)
     return False
+
+
+def menu_job_is_stale(binary):
+    """Whether the login item is not one that starts this app: none is written, or it names
+    another program (the app was moved, or another copy of it was the one that turned the icon
+    on)."""
+    try:
+        with open(MENU_PLIST, "rb") as f:
+            return plistlib.load(f).get("ProgramArguments") != [binary, "--menu"]
+    except (OSError, ValueError):
+        return True
+
+
+def cmd_menu_refresh():
+    """What the app asks at every start: with the icon turned on, the login item is written
+    again when it would not start this app. Says nothing."""
+    contents = app_contents()
+    if menu_wanted() and contents and menu_job_is_stale(os.path.join(contents, "MacOS", "Protium")):
+        menu_job_install()
+    return 0
 
 
 def menu_job_remove():
@@ -4122,6 +4144,8 @@ def main(argv):
         sys.exit(cmd_app_state())
     elif argv in (["menu"], ["menu", "on"], ["menu", "off"]):
         sys.exit(cmd_menu(argv[1] if len(argv) > 1 else None))
+    elif argv == ["menu", "refresh"]:
+        sys.exit(cmd_menu_refresh())
     elif argv in (["hud"], ["hud", "on"], ["hud", "off"]):
         cmd_hud(argv[1] if len(argv) > 1 else None)
     elif len(argv) >= 1 and argv[0] == "links" and all(a.isdigit() for a in argv[1:]):
