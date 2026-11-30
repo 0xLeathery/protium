@@ -13,6 +13,7 @@
 #   pages     "Protium --page-shot" draws the window's two pages and its two sheets for a
 #             state, without a window on screen (the pictures are in the logs' folder, for
 #             somebody to look at)
+#   default   where Steam is set up and the player never chose, the app turns the icon on
 #   icon      started with --menu and the icon turned on, it stays, says it has its icon, and
 #             has no window
 #   second    a second start with --menu ends at once, and there is still one Protium
@@ -194,6 +195,27 @@ others() { "$E/list_windows" "$E" | awk -F'\t' -v pid="$1" '$1 == pid { split($2
 has_icon() { [ "$(head -1 "$E/menu.log" 2>/dev/null)" = icon ] && ! grep -qx "no icon" "$E/menu.log"; }
 running() { pgrep -f "$PROTIUM --menu" | wc -l | tr -d ' '; }
 menu_has() { awk -v RS= 'END { print }' "$E/menu.log" 2>/dev/null | grep -qF -- "$1"; }   # in the menu as last filled
+
+# a Steam that is set up, as "app-state" judges it: both tools and the platform switch; and no
+# choice of the player's about the icon
+for tool in proton-macos macos-native; do
+    mkdir -p "$E/tools/$tool"; printf '#!/bin/sh\n' >"$E/tools/$tool/run"; chmod +x "$E/tools/$tool/run"
+done
+mkdir -p "$E/steam/Steam.AppBundle/Steam/Contents/MacOS"
+for f in "$E/steam/steam_dev.cfg" "$E/steam/Steam.AppBundle/Steam/Contents/MacOS/steam_dev.cfg"; do
+    echo "@sSteamCmdForcePlatformType linux" >"$f"
+done
+"$PROTIUM" --menu >"$E/default.out" 2>&1 &
+app=$!
+n=0; until grep -qx icon "$E/menu.log" 2>/dev/null; do n=$((n + 1)); [ $n -gt 50 ] && break; nap 0.1; done
+if kill -0 $app 2>/dev/null && grep -qx icon "$E/menu.log" 2>/dev/null && grep -q '"menu": true' "$E/home/settings.json" 2>/dev/null; then
+    pass default "set up and never asked, the app turned its icon on and stays"
+else
+    fail default "alive: $(kill -0 $app 2>/dev/null && echo yes || echo no), its word: $(head -1 "$E/menu.log" 2>/dev/null), the setting: $(tr -d '\n' <"$E/home/settings.json" 2>/dev/null)"
+fi
+kill $app 2>/dev/null; wait $app 2>/dev/null
+# from here on a Steam that is not set up, which the app leaves alone
+rm -rf "$E/tools"/* "$E/steam/steam_dev.cfg" "$E/menu.log"
 
 steamplay menu on >/dev/null
 "$PROTIUM" --menu >"$E/app.out" 2>&1 &

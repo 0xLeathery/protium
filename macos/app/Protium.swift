@@ -2,9 +2,10 @@
 // and take it out again. Everything it does is done by the app's copy of macos/steamplay, run
 // with the app's own Python; this file is the window and the few steps only an app can take
 // (asking for an administrator's password, asking Steam to quit, refusing to run from a disk
-// image or from a translocated copy). It is also the icon in the menu bar: while that is turned
-// on the app stays open when its window closes, without a Dock icon, and "Protium --menu" (the
-// login item "steamplay menu on" installs) starts it that way. What the icon's menu and the
+// image or from a translocated copy). It is also the icon in the menu bar: while that is on (it
+// is, where Steam is set up, until the player turns it off) the app stays open when its window
+// closes, without a Dock icon, and "Protium --menu" (the login item "steamplay menu on"
+// installs) starts it that way. What the icon's menu and the
 // window show comes from "steamplay app-state".
 //
 // Built by macos/make-release.sh: swiftc -swift-version 5 -target arm64-apple-macos27.0.
@@ -218,6 +219,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// not nil: steamplay is to be asked once more after this answer, and these wait for that
     var queued: [() -> Void]? = nil
     var runningWatch: DispatchSourceFileSystemObject?
+    /// the icon was turned on for a player who never chose (see applyState): done once a run
+    var iconTurnedOn = false
     var menuCheckbox: NSButton!
     // the Games page: the list, and the chosen game's settings beside it
     var tabs: NSTabView!
@@ -1198,6 +1201,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Puts what steamplay said where it shows: the icon and its menu, and the window's settings.
     func applyState() {
+        // The icon is on unless the player turned it off: where Steam is set up and nobody ever
+        // chose, it is turned on here. That is a first set-up, and it is the first start of the
+        // version that brought the icon, on a Mac that was set up before. "steamplay menu on"
+        // also installs the login item.
+        if mayShowIcon && shown.loaded && shown.setUp && shown.menu == nil && !iconTurnedOn {
+            iconTurnedOn = true
+            askSteamplay(["menu", "on"]) { _ in self.refreshState() }
+            return
+        }
         let wanted = mayShowIcon && shown.menu == true
         if wanted && statusItem == nil {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -1446,15 +1458,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func setUp() {
         guard !busy, inStablePlace(), steamQuit() else { return }
         setBusy(true)
-        // the icon in the menu bar comes with a first set-up; Repair leaves it as the player has it
-        let first = shown.loaded && !shown.setUp && shown.menu == nil
         let finish = { (ok: Bool) in
             self.setBusy(false)
-            if ok && first {
-                self.askSteamplay(["menu", "on"]) { _ in self.refreshState() }
-            } else {
-                self.refreshState()
-            }
+            self.refreshState()     // a first set-up brings the icon in the menu bar (see applyState)
             self.say(ok ? "\nDone. Open Steam and your Windows games can be installed and played from your library.\n"
                         : "\nSetup didn't finish. Fix the problem shown above and press Set up Steam again, or press Diagnostics to save a report.\n")
             // asked here, with Protium in front, and never when a game starts
