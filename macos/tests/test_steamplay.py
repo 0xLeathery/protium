@@ -1243,6 +1243,51 @@ class GameSettings(unittest.TestCase):
         self.assertEqual(self.env(10, WINE_MAC_RETINA="1")["WINE_MAC_RETINA"], "1")
 
 
+class MenuJob(unittest.TestCase):
+    """The menu bar icon: the player's choice, the login job that starts the app for it, and
+    what takes that job away."""
+
+    def test_the_job_starts_the_app_without_its_window_and_only_once(self):
+        job = sp.menu_job_plist("/Applications/Protium.app/Contents/MacOS/Protium")
+        self.assertEqual(job["ProgramArguments"], ["/Applications/Protium.app/Contents/MacOS/Protium", "--menu"])
+        self.assertTrue(job["RunAtLoad"])
+        self.assertNotIn("KeepAlive", job)      # Quit in the menu means quit
+
+    def test_the_choice_is_kept_beside_the_others_and_uninstall_forgets_it(self):
+        path = os.path.join(tempfile.mkdtemp(dir=TEMP), "settings.json")
+        with open(path, "w") as f:
+            json.dump({"update_check": False}, f)
+        with mock.patch.object(sp, "SETTINGS", path):
+            self.assertIsNone(sp.menu_wanted())
+            self.assertEqual(said(sp.cmd_menu, "on")[0], "Protium in the menu bar: on\n")
+            self.assertIs(sp.menu_wanted(), True)
+            said(sp.cmd_menu, "off")
+            self.assertIs(sp.menu_wanted(), False)
+            sp.set_menu(None)
+            self.assertIsNone(sp.menu_wanted())
+            self.assertFalse(sp.update_check_wanted())
+
+    def test_the_guards_script_takes_the_job_away_when_the_app_was_deleted(self):
+        import plistlib
+        import subprocess
+        d = tempfile.mkdtemp(dir=TEMP)
+        with mock.patch.object(sp, "GUARD_WRAPPER", os.path.join(d, "guard-run.sh")), \
+                mock.patch.object(sp, "GUARD_PLIST", os.path.join(d, "guard.plist")):
+            sp.write_guard_wrapper("/usr/bin/python3", "/somewhere/steamplay")
+            with open(sp.GUARD_WRAPPER) as f:
+                script = f.read()
+            self.assertIn("MENU_LABEL=com.redshot.steamplay.menu\n", script)
+            self.assertIn('/bin/rm -f "$MENU_PLIST"\n    /bin/launchctl bootout "gui/$(/usr/bin/id -u)/$MENU_LABEL"', script)
+            self.assertEqual(subprocess.run(["/bin/sh", "-n", sp.GUARD_WRAPPER]).returncode, 0)
+            # a script from before the icon is one to write again
+            with open(sp.GUARD_PLIST, "wb") as f:
+                plistlib.dump(sp.guard_job_plist(), f)
+            self.assertFalse(sp.guard_job_is_old())
+            with open(sp.GUARD_WRAPPER, "w") as f:
+                f.write(script.replace("MENU_LABEL=", "OTHER="))
+            self.assertTrue(sp.guard_job_is_old())
+
+
 class RunningGames(unittest.TestCase):
     """The files "record --after" leaves in running/ while a game's process is there."""
 

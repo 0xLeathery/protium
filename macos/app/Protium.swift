@@ -2,7 +2,10 @@
 // and take it out again. Everything it does is done by the app's copy of macos/steamplay, run
 // with the app's own Python; this file is the window and the few steps only an app can take
 // (asking for an administrator's password, asking Steam to quit, refusing to run from a disk
-// image or from a translocated copy).
+// image or from a translocated copy). It is also the icon in the menu bar: while that is turned
+// on the app stays open when its window closes, without a Dock icon, and "Protium --menu" (the
+// login item "steamplay menu on" installs) starts it that way. What the icon's menu and the
+// window show comes from "steamplay app-state".
 //
 // Built by macos/make-release.sh: swiftc -swift-version 5 -target arm64-apple-macos27.0.
 // Copyright (C) 2026 Ethan Hurst. GPL-3.0-or-later, see LICENSE.protium.
@@ -14,8 +17,154 @@ import UserNotifications
 let steamBundleID = "com.valvesoftware.steam"
 let toolsDir = "/usr/local/share/steam/compatibilitytools.d"
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+/// What "steamplay app-state" says, as far as the window and the menu use it.
+struct Game {
+    let app: Int
+    let name: String
+    /// "windows" or "mac": the version Steam starts now; choice is the player's own, or "auto"
+    let runsAs: String
+    let choice: String
+    let macBuild: Bool
+    let windowsBuild: Bool
+    let envFile: Bool
+    let settings: [String: Any]
+    let log: String
+    let outcome: String
+    /// when it last ran, "2026-11-29T10:00:00", or "" for a game that never did
+    let last: String
+}
+
+struct Shown {
+    /// false until steamplay has answered once
+    var loaded = false
+    var games: [Game] = []
+    var running: [(app: Int, name: String, log: String)] = []
+    var setUp = false
+    var steamRunning = false
+    var hud = false
+    var hires = "auto"
+    /// the icon in the menu bar: nil while the player never chose
+    var menu: Bool? = nil
+    /// a newer version of Protium, when the last check found one
+    var update: String? = nil
+
+    init() {}
+
+    init(json data: Data) {
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        loaded = true
+        setUp = o["set_up"] as? Bool ?? false
+        steamRunning = o["steam_running"] as? Bool ?? false
+        hud = o["hud"] as? Bool ?? false
+        hires = o["hires"] as? String ?? "auto"
+        menu = o["menu"] as? Bool
+        update = (o["update"] as? [String: Any])?["version"] as? String
+        for g in o["games"] as? [[String: Any]] ?? [] {
+            guard let app = g["app"] as? Int, let name = g["name"] as? String else { continue }
+            games.append(Game(app: app, name: name, runsAs: g["runs_as"] as? String ?? "windows",
+                              choice: g["choice"] as? String ?? "auto", macBuild: g["mac_build"] as? Bool ?? false,
+                              windowsBuild: g["windows_build"] as? Bool ?? true, envFile: g["env_file"] as? Bool ?? false,
+                              settings: g["settings"] as? [String: Any] ?? [:], log: g["log"] as? String ?? "",
+                              outcome: g["outcome"] as? String ?? "", last: g["last"] as? String ?? ""))
+        }
+        for r in o["running"] as? [[String: Any]] ?? [] {
+            guard let app = r["app"] as? Int else { continue }
+            running.append((app: app, name: r["name"] as? String ?? "App \(app)", log: r["log"] as? String ?? ""))
+        }
+    }
+}
+
+// MARK: the menu of the icon in the menu bar
+//
+// What the menu holds is worked out here from what steamplay said, as plain values: the app
+// makes its NSMenu from them, and "Protium --menu-dump <file>" prints them, which is how
+// macos/tests/check-menu.sh reads the menu without anything on the screen.
+
+enum Act {
+    case none, log(String), hires, hud, diagnose, update, open, quit
+}
+
+struct Entry {
+    var title = ""
+    /// .none with no children: a line that only says something
+    var act = Act.none
+    var checked: Bool? = nil
+    var children: [Entry] = []
+    var separator = false
+}
+
+func menuEntries(_ s: Shown) -> [Entry] {
+    var out: [Entry] = []
+    if !s.setUp {
+        out.append(Entry(title: s.steamRunning ? "Steam is running without Protium" : "Steam isn't set up for Windows games yet"))
+        out.append(Entry(title: s.steamRunning ? "Open Protium to repair it" : "Open Protium to set it up", act: .open))
+    }
+    for game in s.running {
+        out.append(Entry(title: "Playing \(game.name)"))
+        out.append(Entry(title: "Show its log", act: game.log.isEmpty ? .none : .log(game.log)))
+    }
+    if s.setUp && s.running.isEmpty {
+        out.append(Entry(title: "No game is running"))
+    }
+    if let version = s.update {
+        out.append(Entry(title: "Update to Protium \(version)…", act: .update))
+    }
+    let recent = s.games.filter { !$0.last.isEmpty && !$0.log.isEmpty }.sorted { $0.last > $1.last }.prefix(8)
+    if !recent.isEmpty {
+        out.append(Entry(separator: true))
+        out.append(Entry(title: "Show a recent game's log", children: recent.map { Entry(title: $0.name, act: .log($0.log)) }))
+    }
+    out.append(Entry(separator: true))
+    out.append(Entry(title: "Use the screen's full resolution in games", act: .hires, checked: s.hires != "off"))
+    out.append(Entry(title: "Show frame rate in games", act: .hud, checked: s.hud))
+    out.append(Entry(title: "Save a diagnostics file", act: .diagnose))
+    out.append(Entry(separator: true))
+    out.append(Entry(title: "Open Protium", act: .open))
+    out.append(Entry(title: "Quit Protium", act: .quit))
+    return out
+}
+
+/// The menu as text: a line that only says something in brackets, a tick as [x].
+func dump(_ entries: [Entry], indent: String = "") -> String {
+    var out = ""
+    for e in entries {
+        if e.separator {
+            out += indent + "---\n"
+            continue
+        }
+        var says = false
+        if case .none = e.act, e.children.isEmpty { says = true }
+        let mark = e.checked.map { $0 ? "[x] " : "[ ] " } ?? ""
+        out += indent + mark + (says ? "(\(e.title))" : e.title) + (e.children.isEmpty ? "" : " >") + "\n"
+        out += dump(e.children, indent: indent + "    ")
+    }
+    return out
+}
+
+/// An entry's action, for the menu item that carries it.
+final class ActBox: NSObject {
+    let act: Act
+    init(_ act: Act) { self.act = act }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     var window: NSWindow!
+    /// started for the icon alone ("--menu"): no window until somebody asks for it
+    var menuOnly = false
+    /// this Protium holds app.lock (see the end of this file): the one that may show the icon
+    var mayShowIcon = false
+    var statusItem: NSStatusItem?
+    /// the window is open: on screen, in the Dock, or hidden with the app
+    var windowOpen = false
+    let statusMenu = NSMenu()
+    /// the menu as it was last filled in, as text: it is only made again when that changes
+    var statusMenuText = ""
+    var shown = Shown()
+    var refreshing = false
+    /// not nil: steamplay is to be asked once more after this answer, and these wait for that
+    var queued: [() -> Void]? = nil
+    var runningWatch: DispatchSourceFileSystemObject?
+    var menuCheckbox: NSButton!
     let output = NSTextView()
     var buttons: [NSButton] = []
     var busy = false
@@ -43,10 +192,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var python: String { contents.appendingPathComponent("SharedSupport/python/bin/python3").path }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        statusMenu.autoenablesItems = false
+        statusMenu.delegate = self
+        watchRunningGames()
+        refreshState()
+        if !menuOnly { showWindow() }
+    }
+
+    /// The window: made the first time it is asked for, brought to the front after that. The
+    /// app has a Dock icon while it is open.
+    func showWindow() {
+        windowOpen = true
+        NSApp.setActivationPolicy(.regular)
+        if window != nil {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "Protium"
+        window.isReleasedWhenClosed = false     // it is shown again from the menu
+        window.delegate = self
         window.center()
 
         let title = NSTextField(labelWithString: "Play Windows games from your Steam library on this Mac.")
@@ -97,10 +265,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifyButton = NSButton(title: "Allow notifications…", target: self, action: #selector(allowNotifications))
         options.addArrangedSubview(notifyButton)
         showNotificationState()
-        askSteamplay(["hires"]) { text in self.hiresCheckbox.state = text.contains("in games: off") ? .off : .on }
-        askSteamplay(["hud"]) { text in self.hudCheckbox.state = text.contains("in games: on") ? .on : .off }
+        let more = NSStackView()
+        more.orientation = .horizontal
+        menuCheckbox = NSButton(checkboxWithTitle: "Show Protium in the menu bar", target: self, action: #selector(menuChanged))
+        menuCheckbox.toolTip = "Keeps a small Protium icon at the top of the screen: it says which game is running and opens a game's log, and Protium stays open for it when this window is closed."
+        more.addArrangedSubview(menuCheckbox)
+        showSettings()
 
-        let stack = NSStackView(views: [title, updateRow, scroll, row, options])
+        let stack = NSStackView(views: [title, updateRow, scroll, row, options, more])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -224,13 +396,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func hiresChanged() {
         askSteamplay(["hires", hiresCheckbox.state == .on ? "auto" : "off"]) { text in
             self.say("\n" + text)
+            self.refreshState()
         }
     }
 
     @objc func hudChanged() {
         askSteamplay(["hud", hudCheckbox.state == .on ? "on" : "off"]) { text in
             self.say("\n" + text)
+            self.refreshState()
         }
+    }
+
+    @objc func menuChanged() {
+        askSteamplay(["menu", menuCheckbox.state == .on ? "on" : "off"]) { _ in self.refreshState() }
     }
 
     @objc func tellChanged() {
@@ -311,7 +489,161 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// With the icon in the menu bar the app stays open for it, and gives up its Dock icon.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { statusItem == nil }
+
+    func windowWillClose(_ notification: Notification) {
+        windowOpen = false
+        guard statusItem != nil else { return }
+        DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    /// Protium opened again while it runs (from the Finder, the Dock or Launchpad): macOS tells
+    /// the one that runs, also when that one was started for the icon alone.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return false
+    }
+
+    // MARK: what steamplay says, and the icon in the menu bar
+
+    /// Asks steamplay for the state and shows it. One question at a time: a call that comes
+    /// while one is out has it asked once more afterwards.
+    func refreshState(then done: (() -> Void)? = nil) {
+        if refreshing {
+            queued = (queued ?? []) + (done.map { [$0] } ?? [])
+            return
+        }
+        refreshing = true
+        askSteamplay(["app-state"]) { text in
+            self.refreshing = false
+            let new = Shown(json: Data(text.utf8))
+            if new.loaded { self.shown = new }
+            self.applyState()
+            done?()
+            if let waiting = self.queued {
+                self.queued = nil
+                self.refreshState { waiting.forEach { $0() } }
+            }
+        }
+    }
+
+    /// A game is running while "steamplay record --after" has its file in running/ (see
+    /// RUNNING_DIR in steamplay). The folder is watched, so nothing is asked while a game plays.
+    func watchRunningGames() {
+        let folder = steamplayHome + "/running"
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let fd = open(folder, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+        source.setEventHandler { [weak self] in self?.refreshState() }
+        source.resume()
+        runningWatch = source
+    }
+
+    /// Puts what steamplay said where it shows: the icon and its menu, and the window's settings.
+    func applyState() {
+        let wanted = mayShowIcon && shown.menu == true
+        if wanted && statusItem == nil {
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            if let icon = NSImage(contentsOf: contents.appendingPathComponent("Resources/Protium.icns")) {
+                icon.size = NSSize(width: 18, height: 18)
+                item.button?.image = icon
+            } else {
+                item.button?.title = "P"    // the binary outside an app, as the checks run it
+            }
+            item.button?.toolTip = "Protium"
+            item.menu = statusMenu
+            statusItem = item
+        } else if !wanted, let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        }
+        let entries = menuEntries(shown)
+        let text = dump(entries)
+        if text != statusMenuText {     // an open menu is not made again under the pointer for nothing
+            statusMenuText = text
+            fill(statusMenu, entries)
+            // PROTIUM_MENU_LOG is for macos/tests/check-menu.sh: whether the app has its icon, and the
+            // menu, each time the menu changes
+            if let log = ProcessInfo.processInfo.environment["PROTIUM_MENU_LOG"],
+               let handle = FileHandle(forWritingAtPath: log) ?? (FileManager.default.createFile(atPath: log, contents: nil) ? FileHandle(forWritingAtPath: log) : nil) {
+                handle.seekToEndOfFile()
+                handle.write((statusItem?.isVisible == true ? "icon\n" : "no icon\n").data(using: .utf8)!)
+                handle.write((text + "\n").data(using: .utf8)!)
+                handle.closeFile()
+            }
+        }
+        showSettings()
+        // no icon and no window: nothing of Protium is left to see (started for an icon that
+        // was turned off since, or the icon turned off while the window was closed)
+        if statusItem == nil && !windowOpen {
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// The settings in the window, when there is one, as steamplay has them.
+    func showSettings() {
+        guard shown.loaded else { return }
+        hiresCheckbox?.state = shown.hires == "off" ? .off : .on
+        hudCheckbox?.state = shown.hud ? .on : .off
+        menuCheckbox?.state = shown.menu == true ? .on : .off
+    }
+
+    func fill(_ menu: NSMenu, _ entries: [Entry]) {
+        menu.removeAllItems()
+        for e in entries {
+            if e.separator {
+                menu.addItem(.separator())
+                continue
+            }
+            let item = NSMenuItem(title: e.title, action: nil, keyEquivalent: "")
+            if !e.children.isEmpty {
+                let sub = NSMenu()
+                sub.autoenablesItems = false
+                fill(sub, e.children)
+                item.submenu = sub
+            } else if case .none = e.act {
+                item.isEnabled = false
+            } else {
+                item.target = self
+                item.action = #selector(menuPicked(_:))
+                item.representedObject = ActBox(e.act)
+            }
+            if let checked = e.checked { item.state = checked ? .on : .off }
+            menu.addItem(item)
+        }
+    }
+
+    /// The menu shows what was known when it opens, and is brought up to date while it is open.
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu === statusMenu { refreshState() }
+    }
+
+    @objc func menuPicked(_ sender: NSMenuItem) {
+        guard let act = (sender.representedObject as? ActBox)?.act else { return }
+        switch act {
+        case .none:
+            break
+        case .log(let path):
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        case .hires:
+            askSteamplay(["hires", shown.hires == "off" ? "auto" : "off"]) { _ in self.refreshState() }
+        case .hud:
+            askSteamplay(["hud", shown.hud ? "off" : "on"]) { _ in self.refreshState() }
+        case .diagnose:
+            diagnose()
+        case .update:
+            // the window shows what the newer version changes, and has the Update button
+            let made = window != nil
+            showWindow()
+            if made { checkForUpdate() }
+        case .open:
+            showWindow()
+        case .quit:
+            NSApp.terminate(nil)
+        }
+    }
 
     // MARK: output
 
@@ -449,8 +781,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func setUp() {
         guard !busy, inStablePlace(), steamQuit() else { return }
         setBusy(true)
+        // the icon in the menu bar comes with a first set-up; Repair leaves it as the player has it
+        let first = shown.loaded && !shown.setUp && shown.menu == nil
         let finish = { (ok: Bool) in
             self.setBusy(false)
+            if ok && first {
+                self.askSteamplay(["menu", "on"]) { _ in self.refreshState() }
+            } else {
+                self.refreshState()
+            }
             self.say(ok ? "\nDone. Open Steam and your Windows games can be installed and played from your library.\n"
                         : "\nSetup didn't finish. Fix the problem shown above and press Set up Steam again, or press Diagnostics to save a report.\n")
             // asked here, with Protium in front, and never when a game starts
@@ -492,6 +831,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setBusy(true)
         runSteps([["uninstall"]]) { ok in
             self.setBusy(false)
+            self.refreshState()     // the icon in the menu bar goes with it
             self.say(ok ? "\nProtium has been removed from Steam. You can delete Protium.app now.\n"
                         : "\nUninstall didn't finish. Fix the problem shown above and try again, or press Diagnostics to save a report.\n")
         }
@@ -624,9 +964,32 @@ if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--game-notice"
     exit(0)
 }
 
+// "Protium --menu-dump <file>": the icon's menu as text, for what "steamplay app-state" said in
+// the file. Nothing is shown; macos/tests/check-menu.sh reads the menu this way.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--menu-dump" {
+    guard let data = FileManager.default.contents(atPath: CommandLine.arguments[2]) else {
+        FileHandle.standardError.write("Protium: cannot read \(CommandLine.arguments[2])\n".data(using: .utf8)!)
+        exit(66)
+    }
+    print(dump(menuEntries(Shown(json: data))), terminator: "")
+    exit(0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
+
+// One Protium shows the icon in the menu bar: the one that holds a lock on app.lock in SteamPlay's
+// folder, for as long as it runs. macOS itself sees to it that opening the app a second time
+// reaches the one that runs; but the login item starts the program directly ("Protium --menu"),
+// which macOS would run beside an open Protium as a second one with a second icon, so that
+// start ends at once when the lock is taken. (The identifier of the bundle would not tell: the
+// notice over a game, above, is Protium too.)
+try? FileManager.default.createDirectory(atPath: delegate.steamplayHome, withIntermediateDirectories: true)
+let lockFile = open(delegate.steamplayHome + "/app.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+delegate.mayShowIcon = lockFile >= 0 && flock(lockFile, LOCK_EX | LOCK_NB) == 0
+delegate.menuOnly = CommandLine.arguments.contains("--menu")
+if delegate.menuOnly && !delegate.mayShowIcon { exit(0) }
 
 // Quit, and Copy and Select All for the window's text
 let mainMenu = NSMenu()
@@ -642,5 +1005,5 @@ editMenuItem.submenu = editMenu
 mainMenu.addItem(appMenuItem)
 mainMenu.addItem(editMenuItem)
 app.mainMenu = mainMenu
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(delegate.menuOnly ? .accessory : .regular)
 app.run()

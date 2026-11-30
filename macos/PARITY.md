@@ -64,7 +64,7 @@ Last reviewed 2026-11-25.
 
 | Need | Here | What it takes |
 |---|---|---|
-| One install | **works**: Protium.app in a disk image, with Set up Steam, Repair, Status, Uninstall and Diagnostics (check-setup.sh) | — |
+| One install | **works**: Protium.app in a disk image, with Set up Steam, Repair, Status, Uninstall and Diagnostics (check-setup.sh), and an icon in the menu bar that names the running game and opens its log (check-menu.sh; nobody has used it yet) | — |
 | Loader signed for other Macs | **works**: signed with a Developer ID and its profile, and notarized by Apple; it has run on one Mac so far | Reports from other Macs |
 | Valve's Windows client DLLs | **works**: `steamplay steamclient` fetches them from Valve's servers and checks their SHA-256 | — |
 | Updates of the runtime | **works**: the app asks GitHub once a day at most and updates itself, and the old version comes back if the new one does not start (check-update.sh) | — |

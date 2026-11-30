@@ -59,6 +59,8 @@
                                       value takes one out. --env is what steamplay-run.sh reads
     macos/steamplay app-state         what the app's window and menu show, as JSON: the games,
                                       which of them runs, the setup and a newer version
+    macos/steamplay menu [on|off]     Protium's icon in the menu bar, and the login item that
+                                      starts the app for it without its window
     macos/steamplay hires [auto|off|on]
                                       whether games get a HiDPI (Retina) screen's real pixels:
                                       auto (the default) when the main screen is HiDPI, off
@@ -393,6 +395,8 @@ CHOICES = os.path.join(HOME_DIR, "choices.json")
 # the checkout's macos folder and the build root here; installs from the guard's copy read them back.
 INSTALL_JSON = os.path.join(HOME_DIR, "install.json")
 GUARD_LABEL = "com.redshot.steamplay.guard"
+MENU_LABEL = "com.redshot.steamplay.menu"
+MENU_PLIST = os.path.expanduser("~/Library/LaunchAgents/%s.plist" % MENU_LABEL)
 GUARD_PLIST = os.path.expanduser("~/Library/LaunchAgents/%s.plist" % GUARD_LABEL)
 GUARD_LOG = os.environ.get("STEAMPLAY_GUARD_LOG", os.path.expanduser("~/Library/Logs/SteamPlay/guard.log"))
 ERROR_LOG = os.path.join(os.path.dirname(GUARD_LOG), "steamplay-error.log")
@@ -579,7 +583,8 @@ def cmd_setup(dry_run):
 
 def cmd_uninstall(dry_run):
     """Undoes setup: the guard, the tools, the switch, the games' mappings to the tools and the
-    launch options an early version set. Game files, prefixes (compatdata) and SteamPlay's own folder stay."""
+    launch options an early version set, and the menu bar icon. Game files, prefixes (compatdata) and
+    SteamPlay's own folder stay."""
     if not dry_run and steam_running():
         stop("Quit Steam first, then try again.")
     # a Steam that never started has no settings to undo; the rest is still taken out
@@ -595,6 +600,7 @@ def cmd_uninstall(dry_run):
         print("(a copy of a Steam folder: the guard, which is this user's, is left alone)")
     elif not os.environ.get("STEAMPLAY_KEEP_GUARD"):    # set by the guard's own job, which ends itself
         cmd_guard_remove()
+    set_menu(None)      # the menu bar icon and its login job go too
     for tool in present:
         shutil.rmtree(os.path.join(TOOLS_DIR, tool))
         print("Removed %s." % os.path.join(TOOLS_DIR, tool))
@@ -1813,6 +1819,8 @@ STEAM_ROOT=%(steam_root)s
 TOOLS_DIR=%(tools_dir)s
 PLIST=%(plist)s
 LABEL=%(label)s
+MENU_PLIST=%(menu_plist)s
+MENU_LABEL=%(menu_label)s
 GONE_WAIT=${STEAMPLAY_GONE_WAIT:-600}
 STEP=${STEAMPLAY_GONE_STEP:-30}
 
@@ -1859,6 +1867,9 @@ if /usr/bin/xcode-select -p >/dev/null 2>&1 && [ -x /usr/bin/python3 ]; then
     fi
 fi
 if [ -z "$STEAMPLAY_FAKE_STEAM" ]; then
+    # the menu bar icon's login job would start an app that is gone
+    /bin/rm -f "$MENU_PLIST"
+    /bin/launchctl bootout "gui/$(/usr/bin/id -u)/$MENU_LABEL" 2>/dev/null
     /bin/rm -f "$PLIST"
     /bin/launchctl bootout "gui/$(/usr/bin/id -u)/$LABEL"      # ends this script: the last thing it does
 fi
@@ -1869,7 +1880,8 @@ exit 0
 def write_guard_wrapper(python, script):
     contents = app_contents()
     values = {"python": python, "script": script, "app": os.path.dirname(contents) if contents else "",
-              "home": HOME_DIR, "steam_root": STEAM_ROOT, "tools_dir": TOOLS_DIR, "plist": GUARD_PLIST, "label": GUARD_LABEL}
+              "home": HOME_DIR, "steam_root": STEAM_ROOT, "tools_dir": TOOLS_DIR, "plist": GUARD_PLIST, "label": GUARD_LABEL,
+              "menu_plist": MENU_PLIST, "menu_label": MENU_LABEL}
     write_file(GUARD_WRAPPER, GUARD_WRAPPER_TEXT % {k: shlex.quote(v) for k, v in values.items()})
     os.chmod(GUARD_WRAPPER, 0o755)
 
@@ -1908,14 +1920,20 @@ def guard_job_plist():
 def guard_job_is_old():
     """Whether launchd's job for the guard is one to write again: from before the wrapper (it
     starts the app's Python itself, and so cannot do anything once the app is gone), or from
-    before it said which app it belongs to."""
+    before it said which app it belongs to, or with a wrapper from before the menu bar icon,
+    which does not take that icon's job away when the app is deleted."""
     try:
         with open(GUARD_PLIST, "rb") as f:
             job = plistlib.load(f)
     except (OSError, ValueError):
         return False
+    try:
+        with open(GUARD_WRAPPER) as f:
+            wrapper_is_old = "MENU_LABEL=" not in f.read()
+    except OSError:
+        wrapper_is_old = False
     bundle = app_bundle_id()
-    return job.get("ProgramArguments", [""])[0] != "/bin/sh" \
+    return job.get("ProgramArguments", [""])[0] != "/bin/sh" or wrapper_is_old \
         or bool(bundle and bundle not in job.get("AssociatedBundleIdentifiers", []))
 
 
@@ -1968,6 +1986,91 @@ def cmd_guard_remove():
         if os.path.exists(path):
             os.remove(path)
     print("Protium's background helper has been removed.")
+
+
+# The menu bar icon. Protium.app shows it while "menu" is on, and stays open for it without its
+# window. This job starts the app at login for the icon alone ("--menu": no window). It is
+# started once and not kept alive: Quit in the menu means quit, until the next login. The app
+# itself refuses to be a second one (see app.lock in macos/app/Protium.swift), so starting the
+# job while Protium is open does nothing.
+
+def menu_wanted():
+    """True, False, or None while the player never chose."""
+    value = json_file(SETTINGS, {}).get("menu")
+    return value if isinstance(value, bool) else None
+
+
+def menu_job_plist(binary):
+    plist = {"Label": MENU_LABEL, "ProgramArguments": [binary, "--menu"], "RunAtLoad": True,
+             "LimitLoadToSessionType": "Aqua", "ProcessType": "Interactive"}
+    bundle = app_bundle_id()
+    if bundle:
+        plist["AssociatedBundleIdentifiers"] = [bundle]
+    return plist
+
+
+def job_state(label):
+    """(launchd has the job, its process runs)"""
+    r = subprocess.run(["/bin/launchctl", "print", "gui/%d/%s" % (os.getuid(), label)], stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL, universal_newlines=True, errors="replace")
+    return r.returncode == 0, bool(re.search(r"^\s*pid = \d+", r.stdout, re.M))
+
+
+def menu_job_install():
+    """Writes the job and has launchd take it, which starts it at once. False from a checkout,
+    which has no app to start, and for a copy of a Steam folder. A job whose process runs is the
+    icon the player sees, perhaps the very app that asked: it is left as it is, and the new file
+    counts from the next login."""
+    contents = app_contents()
+    if not contents or os.environ.get("STEAMPLAY_FAKE_STEAM"):
+        return False
+    os.makedirs(os.path.dirname(MENU_PLIST), exist_ok=True)
+    with open(MENU_PLIST, "wb") as f:
+        plistlib.dump(menu_job_plist(os.path.join(contents, "MacOS", "Protium")), f)
+    domain = "gui/%d" % os.getuid()
+    loaded, running = job_state(MENU_LABEL)
+    if running:
+        return True
+    if loaded:
+        subprocess.run(["/bin/launchctl", "bootout", "%s/%s" % (domain, MENU_LABEL)], stderr=subprocess.DEVNULL)
+    for attempt in range(10):       # as for the guard: launchd may still be taking the old job down
+        if not subprocess.run(["/bin/launchctl", "bootstrap", domain, MENU_PLIST], stderr=subprocess.DEVNULL).returncode:
+            return True
+        time.sleep(1)
+    return False
+
+
+def menu_job_remove():
+    """Takes the job's file away, and the job out of launchd unless its process runs: that
+    process is the icon, and ends when the player quits it or the app sees the setting."""
+    if os.environ.get("STEAMPLAY_FAKE_STEAM"):
+        return
+    if os.path.exists(MENU_PLIST):
+        os.remove(MENU_PLIST)
+    loaded, running = job_state(MENU_LABEL)
+    if loaded and not running:
+        subprocess.run(["/bin/launchctl", "bootout", "gui/%d/%s" % (os.getuid(), MENU_LABEL)], stderr=subprocess.DEVNULL)
+
+
+def set_menu(wanted):
+    """wanted: True, False, or None for "the player never chose" (what uninstall leaves)."""
+    settings = json_file(SETTINGS, {})
+    settings.pop("menu", None)
+    if wanted is not None:
+        settings["menu"] = wanted
+    os.makedirs(HOME_DIR, exist_ok=True)
+    write_file(SETTINGS, json.dumps(settings, indent=1))
+    if wanted:
+        menu_job_install()
+    else:
+        menu_job_remove()
+
+
+def cmd_menu(choice):
+    if choice:
+        set_menu(choice == "on")
+    print("Protium in the menu bar: %s" % ("on" if menu_wanted() else "off"))
+    return 0
 
 
 def cmd_map(choices, dry_run=False, quiet=False, silent=False):
@@ -2260,6 +2363,7 @@ def window_state():
     newer = cached_newer_release()
     state = {"version": protium_version(), "steam_running": steam_running(), "games": [], "running": [],
              "set_up": tools_installed() and switch_state() == ["linux", "linux"],
+             "menu": menu_wanted(), "hires": hires_setting(), "hud": os.path.exists(HUD_FLAG),
              "update": {"version": newer["version"], "page": newer.get("page", ""), "download": bool(newer.get("download"))} if newer else None}
     names = {}
     if steam_ready() is None:
@@ -3860,6 +3964,8 @@ def main(argv):
         sys.exit(cmd_game(int(argv[1]), argv[2:]))
     elif argv == ["app-state"]:
         sys.exit(cmd_app_state())
+    elif argv in (["menu"], ["menu", "on"], ["menu", "off"]):
+        sys.exit(cmd_menu(argv[1] if len(argv) > 1 else None))
     elif argv in (["hud"], ["hud", "on"], ["hud", "off"]):
         cmd_hud(argv[1] if len(argv) > 1 else None)
     elif len(argv) >= 1 and argv[0] == "links" and all(a.isdigit() for a in argv[1:]):
