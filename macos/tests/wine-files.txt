@@ -17,6 +17,7 @@ dlls/ntdll/unix/fsync.c
 dlls/ntdll/unix/loader.c
 dlls/ntdll/unix/server.c
 dlls/ntdll/unix/signal_arm64.c
+dlls/ntdll/unix/socket.c
 dlls/ntdll/unix/sync.c
 dlls/ntdll/unix/system.c
 dlls/ntdll/unix/thread.c

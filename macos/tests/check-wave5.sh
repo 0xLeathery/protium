@@ -134,6 +134,12 @@
 #      millisecond and all of them under two seconds; with WINESERVER_PRIORITY=0, the default
 #      priority it had before, the same run is shown beside it (7.5 and 36 s when this was
 #      written). The Last of Us Part II building its shaders was the case
+#  30  a large upload on a non-blocking socket: sock_upload_test.exe, x86_64 and i386, sends
+#      2.5 MB in pieces of a TLS record's size to a server that reads slowly
+#      (slow_upload_server.py), with select() when send() would block, and gets the server's
+#      answer. Wine sends in the background what did not fit into the socket's buffer, and the
+#      thread that sent used to end in ntdll when that was done (a status block at an address
+#      that is not aligned): the Rockstar launcher's, uploading a Red Dead Redemption 2 save
 # The build comes first ("build", which takes long and can be left out with CHECK_ITEMS); the test
 # programs are compiled on every run.
 #
@@ -191,7 +197,7 @@ mkdir -p "$EVIDENCE_DIR"
 RESULTS=()
 FAILED=0
 TODO=0
-CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29"}
+CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30"}
 want() { case " $CHECK_ITEMS " in *" $1 "*) return 0 ;; esac; return 1; }
 pass() { RESULTS+=("PASS  item $1: $2"); echo "PASS  item $1: $2"; }
 fail() { RESULTS+=("FAIL  item $1: $2"); echo "FAIL  item $1: $2"; FAILED=1; }
@@ -286,6 +292,7 @@ if true; then
     cc x86_64 server_end_test.exe server_end_test.c
     cc x86_64 frame_cause_test.exe frame_cause_test.c -ld3d11 -ld3dcompiler -ldxguid -luuid -luser32
     cc x86_64 server_latency_test.exe server_latency_test.c
+    for a in x86_64 i686; do cc $a sock_upload_test_$a.exe sock_upload_test.c -lws2_32; done
     # one second of a single colour with a tone, as H.264/AAC and VP9/Opus
     "$FFMPEG_CLI" -loglevel error -y -f lavfi -i color=c=0x3366cc:s=320x240:r=30:d=1 -f lavfi -i sine=f=440:d=1 \
         -c:v libx264 -profile:v baseline -pix_fmt yuv420p -c:a aac -shortest "$T/h264_aac.mp4" >>"$T/build.log" 2>&1
@@ -296,8 +303,8 @@ if true; then
         -c:v wmv2 -c:a wmav2 -shortest "$T/wmv2_wma2.wmv" >>"$T/build.log" 2>&1
     # vk_pacing_test.exe is item 26's own, built there
     n=$(ls "$T"/*.exe 2>/dev/null | grep -v -c '/vk_pacing_test\.exe$')
-    [ "$n" -eq 40 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
-        && pass programs "40 test programs and 3 video files ($T)" || fail programs "$n of 40 test programs ($T/build.log)"
+    [ "$n" -eq 42 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
+        && pass programs "42 test programs and 3 video files ($T)" || fail programs "$n of 42 test programs ($T/build.log)"
 fi
 
 if [ ! -x "$WINE" ]; then
@@ -840,6 +847,22 @@ if want 29; then
     verdict=$(echo "$line" | perl -ne 'print(($1 < 1000 && $2 < 2) ? "ok" : "bad") if /99% ([\d.]+) us, worst [\d.]+ ms, ([\d.]+) s in all/')
     [ $s -eq 0 ] && [ "$verdict" = ok ] && pass 29 "'$line'; at the default priority: $before ($log.*)" \
         || fail 29 "'${line:-no line, exit $s}'; at the default priority: $before ($log.*)"
+fi
+
+if want 30; then
+    log=$EVIDENCE_DIR/item30
+    /usr/bin/python3 -I "$SCRIPT_DIR/slow_upload_server.py" 300000 300000 5 2500000 >"$log.port" 2>"$log.server" &
+    upload_server=$!
+    n=0; until [ -s "$log.port" ]; do n=$((n + 1)); [ $n -gt 50 ] && break; nap 0.1; done
+    lines=""; ok=yes
+    for a in x86_64 i686; do
+        winrun "$log-$a" "$T/sock_upload_test_$a.exe" "$(head -1 "$log.port")" 2500000 0
+        line=$(head -1 "$log-$a.out" | tr -d '\r')
+        case $line in "done mode 0: sent 2500000 "*"answer OK 2500000") ;; *) ok=no ;; esac
+        lines="$lines $a: '${line:-no line: the program ended while it sent}'"
+    done
+    kill $upload_server 2>/dev/null; wait $upload_server 2>/dev/null
+    [ $ok = yes ] && pass 30 "sock_upload_test$lines ($log-*)" || fail 30 "sock_upload_test$lines ($log-*)"
 fi
 
 if want 11; then
