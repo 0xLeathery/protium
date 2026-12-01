@@ -15,9 +15,24 @@
 #                  scaling asks for)
 #   compatibility  the newest compatibility profile context, 3.3 or newer (what games written
 #                  for old OpenGL that use newer parts of it ask for)
-# Prints PASS or FAIL per case; exit status 1 when one failed.
 #
-# Environment overrides: BUILD_ROOT, MESA_GL_DIST, MESA_DIST, VULKAN_DIST.
+# Then the same under Wine, when there is a Wine tree built with EGL ($EGL_BUILD_DIR, see
+# EGL_DIST in macos/build-wine.sh; its win32u.so and winemac.so are enough):
+#   WINE_ORIGIN=<wine with the EGL changes> SRC_DIR=$BUILD_ROOT/wine-egl-src \
+#   BUILD_DIR=$BUILD_ROOT/wine-arm64ec-egl PE_MODE=msvc WINE_ARCHS=arm64ec,aarch64,i386 \
+#   VULKAN_DIST=$BUILD_ROOT/vulkan-dist EGL_DIST=$BUILD_ROOT/mesa-gl-dist \
+#   MAKE_TARGETS="dlls/win32u/win32u.so dlls/winemac.drv/winemac.so" macos/build-wine.sh
+# The check copies the installed Wine ($INSTALL_DIR) to $EGL_RUNTIME, puts those two libraries
+# and the EGL libraries into the copy, and runs two Windows programs in a copy of Wave 5's
+# prefix, 64-bit and 32-bit, with WINE_USE_EGL=1. Neither shows a window.
+#   wine-apple     without WINE_USE_EGL the copy still gives macOS's own OpenGL
+#   wine-egl       opengl_test.exe: the context WGL gives by default is Zink's and draws rightly
+#   wine-profiles  opengl_profile_test.exe: a 3.3 core and a 4.5 compatibility context, each
+#                  with a GLSL 3.30 shader
+# Prints PASS, FAIL or SKIP per case; exit status 1 when one failed.
+#
+# Environment overrides: BUILD_ROOT, MESA_GL_DIST, MESA_DIST, VULKAN_DIST, EGL_BUILD_DIR,
+# INSTALL_DIR, EGL_RUNTIME, TOOLCHAIN_DIR.
 
 set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -26,6 +41,11 @@ GL_DIST=${MESA_GL_DIST:-$BUILD_ROOT/mesa-gl-dist}
 MESA_DIST=${MESA_DIST:-$BUILD_ROOT/mesa-dist}
 VULKAN_DIST=${VULKAN_DIST:-$BUILD_ROOT/vulkan-dist}
 ICD=$MESA_DIST/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json
+EGL_BUILD_DIR=${EGL_BUILD_DIR:-$BUILD_ROOT/wine-arm64ec-egl}
+INSTALL_DIR=${INSTALL_DIR:-$BUILD_ROOT/install-aarch64}
+EGL_RUNTIME=${EGL_RUNTIME:-$BUILD_ROOT/install-aarch64-egl}
+TOOLCHAIN_DIR=${TOOLCHAIN_DIR:-$HOME/projects/proton-macos-toolchain/llvm-mingw-20261020-ucrt-macos-universal}
+WAVE5_PREFIX=$BUILD_ROOT/evidence/wave5/prefix
 E=$BUILD_ROOT/evidence/zink
 
 FAILED=0
@@ -63,4 +83,70 @@ for kind in default core compatibility; do
         pass $kind "$said"
     fi
 done
+
+########################################################################
+# Under Wine
+########################################################################
+skip() { echo "SKIP  $1: $2"; }
+new_so=$EGL_BUILD_DIR/dlls/win32u/win32u.so
+if [ ! -f "$new_so" ] || [ ! -f "$EGL_BUILD_DIR/dlls/winemac.drv/winemac.so" ]; then
+    skip wine "no Wine built with EGL in $EGL_BUILD_DIR"
+    exit $FAILED
+fi
+grep -q '^#define SONAME_LIBEGL' "$EGL_BUILD_DIR/include/config.h" || die "$EGL_BUILD_DIR was configured without EGL"
+[ -x "$INSTALL_DIR/bin/wine" ] || { skip wine "no installed Wine in $INSTALL_DIR"; exit $FAILED; }
+[ -d "$WAVE5_PREFIX" ] || { skip wine "no prefix to copy in $WAVE5_PREFIX (macos/tests/check-wave5.sh makes it)"; exit $FAILED; }
+
+# The copy of the installed Wine, made again when the installed one is newer; the libraries go
+# into it every time.
+unixdir=$EGL_RUNTIME/lib/wine/aarch64-unix
+if [ ! -f "$EGL_RUNTIME/.check-zink" ] || [ "$INSTALL_DIR/lib/wine/aarch64-unix/ntdll.so" -nt "$EGL_RUNTIME/.check-zink" ]; then
+    case "$EGL_RUNTIME" in "$BUILD_ROOT"/?*) ;; *) die "EGL_RUNTIME ($EGL_RUNTIME) is not below $BUILD_ROOT" ;; esac
+    rm -rf "$EGL_RUNTIME" "$E/prefix"
+    cp -Rc "$INSTALL_DIR" "$EGL_RUNTIME" || die "could not copy $INSTALL_DIR"
+    touch "$EGL_RUNTIME/.check-zink"
+fi
+cp -f "$new_so" "$EGL_BUILD_DIR/dlls/winemac.drv/winemac.so" "$unixdir/" || die "could not put the new libraries into $unixdir"
+# as macos/bundle-wine.sh places a host library: in lib/external, with a link where win32u looks
+cp -f "$GL_DIST/lib/libEGL.1.dylib" "$GL_DIST"/lib/libgallium-*.dylib "$EGL_RUNTIME/lib/external/" || die "could not copy the EGL libraries"
+ln -sf ../../external/libEGL.1.dylib "$unixdir/libEGL.1.dylib"
+[ -d "$E/prefix" ] || cp -Rc "$WAVE5_PREFIX" "$E/prefix" || die "could not copy $WAVE5_PREFIX"
+
+T=$E/programs
+mkdir -p "$T"
+: >"$T/build.log"
+for a in x86_64 i686; do
+    for name in opengl_test opengl_profile_test; do
+        "$TOOLCHAIN_DIR/bin/$a-w64-mingw32-clang" -O2 -Wall -o "$T/${name}_$a.exe" "$SCRIPT_DIR/$name.c" -lopengl32 -lgdi32 -luser32 \
+            >>"$T/build.log" 2>&1 || die "$name.c did not compile for $a, see $T/build.log"
+    done
+done
+run_timeout() {
+    local t=$1; shift
+    perl -e 'my $t = shift; my $pid = fork; die "fork: $!" unless defined $pid;
+             if (!$pid) { exec @ARGV or die "exec: $!" }
+             $SIG{ALRM} = sub { kill "KILL", $pid }; alarm $t; waitpid $pid, 0;
+             exit((($? & 127) == 9) ? 142 : ($? & 127) ? 128 + ($? & 127) : $? >> 8)' "$t" "$@"
+}
+# winrun CASE EGL exe: the program's output to $E/CASE-<arch>.out
+winrun() {
+    local log=$E/$1-$4 egl=$2
+    WINEPREFIX=$E/prefix WINEDLLOVERRIDES="mscoree,mshtml=" WINE_USE_EGL=$egl \
+        run_timeout 120 "$EGL_RUNTIME/bin/wine" "$T/$3_$4.exe" >"$log.out" 2>"$log.err" </dev/null
+}
+unset VK_DRIVER_FILES VK_ICD_FILENAMES VK_ADD_DRIVER_FILES WINEDEBUG
+# two_arch CASE EGL program pattern
+two_arch() {
+    local a lines="" ok=yes
+    for a in x86_64 i686; do
+        winrun "$1" "$2" "$3" $a
+        grep -Eq "$4" "$E/$1-$a.out" || ok=no
+        lines="$lines $a: '$(tail -1 "$E/$1-$a.out")'"
+    done
+    [ $ok = yes ] && pass "$1" "$3$lines" || fail "$1" "$3$lines ($E/$1-*)"
+}
+two_arch wine-apple 0 opengl_test 'version "2\.1 .*pixel 3366cc'
+two_arch wine-egl 1 opengl_test 'renderer "zink .*version "4\.[0-9] \(Compatibility Profile\).*pixel 3366cc'
+two_arch wine-profiles 1 opengl_profile_test '^result: 2 of 2'
+WINEPREFIX=$E/prefix "$EGL_RUNTIME/bin/wineserver" -k >/dev/null 2>&1
 exit $FAILED

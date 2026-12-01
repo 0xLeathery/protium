@@ -27,6 +27,14 @@
 #   GST_DIST       output of macos/build-gstreamer.sh; when set, winegstreamer is built against its
 #                  GStreamer and winedmo against its FFmpeg (default: $BUILD_ROOT/gst-dist when it
 #                  is there, else none, and Wine is built without either and plays no video)
+#   EGL_DIST       output of "MESA_GL=1 macos/build-mesa.sh"; when set, win32u is built with its
+#                  EGL driver and finds the library's name there (default: none, and OpenGL is
+#                  macOS's own, through winemac). It changes config.h, so every file is compiled
+#                  again: give it a BUILD_DIR of its own while it is being tried.
+#   WINE_ORIGIN    the Wine source that is mirrored (default the wine submodule); another
+#                  working copy of it needs an SRC_DIR of its own as well
+#   MAKE_TARGETS   make only these (e.g. "dlls/win32u/win32u.so dlls/winemac.drv/winemac.so")
+#                  and stop there: no loader is signed, and the build is not a whole Wine
 #   JOBS           make parallelism (default 12)
 #   MIN_FREE_GB    abort if less free disk space than this (default 20)
 
@@ -38,7 +46,7 @@ export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-27.0}
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 PROTON_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
-WINE_ORIGIN=$PROTON_DIR/wine
+WINE_ORIGIN=${WINE_ORIGIN:-$PROTON_DIR/wine}
 BUILD_ROOT=${BUILD_ROOT:-$HOME/projects/proton-macos-build}
 SRC_DIR=${SRC_DIR:-$BUILD_ROOT/wine-src}
 BUILD_DIR=${BUILD_DIR:-$BUILD_ROOT/wine-aarch64}
@@ -47,6 +55,8 @@ WINE_ARCHS=${WINE_ARCHS:-aarch64}
 PE_MODE=${PE_MODE:-mingw}
 VULKAN_DIST=${VULKAN_DIST:-}
 GST_DIST=${GST_DIST-}
+EGL_DIST=${EGL_DIST:-}
+MAKE_TARGETS=${MAKE_TARGETS:-}
 # the GStreamer that macos/build-gstreamer.sh made, when there is one and none is named
 [ -n "${GST_DIST}" ] || [ ! -f "${BUILD_ROOT:-$HOME/projects/proton-macos-build}/gst-dist/lib/pkgconfig/gstreamer-1.0.pc" ] \
     || GST_DIST=${BUILD_ROOT:-$HOME/projects/proton-macos-build}/gst-dist
@@ -69,6 +79,9 @@ check_disk() {
 [ "$(uname -s)" = Darwin ] || die "this script builds on macOS only"
 [ "$(uname -m)" = arm64 ] || die "this script expects an arm64 (Apple Silicon) host"
 [ -f "$WINE_ORIGIN/configure.ac" ] || die "wine submodule not checked out at $WINE_ORIGIN"
+# one mirror holds one working copy: what the generators wrote in it belongs to that source
+[ "$WINE_ORIGIN" = "$PROTON_DIR/wine" ] || [ "$SRC_DIR" != "$BUILD_ROOT/wine-src" ] \
+    || die "WINE_ORIGIN names another working copy: give it an SRC_DIR of its own"
 command -v brew >/dev/null || die "Homebrew is required (bison, autoconf)"
 
 BISON_BIN=$(brew --prefix bison)/bin
@@ -175,6 +188,15 @@ else
     gst_args=(--without-gstreamer --without-ffmpeg --disable-winedmo)
 fi
 
+# configure links -lEGL to learn the library's file name, which win32u opens at run time when
+# WINE_USE_EGL=1 is set; the name it was built with is relative, so the linker is told where it is
+if [ -n "$EGL_DIST" ]; then
+    [ -f "$EGL_DIST/lib/libEGL.1.dylib" ] || die "no EGL library in $EGL_DIST (run MESA_GL=1 macos/build-mesa.sh)"
+    egl_args=(--with-opengl "EGL_CFLAGS=-I$EGL_DIST/include" "EGL_LIBS=-L$EGL_DIST/lib -lEGL")
+else
+    egl_args=(--without-opengl)
+fi
+
 CONFIGURE_ARGS=(
     --prefix="$BUILD_ROOT/install-aarch64"
     --enable-archs="$WINE_ARCHS"
@@ -192,7 +214,7 @@ CONFIGURE_ARGS=(
     # run time from lib/external (Homebrew's sdl2-compat, which opens SDL 3 beside it).
     --with-sdl
     # not available (or not wanted) on this host: disable explicitly instead of letting configure guess
-    --without-opengl --without-x --without-wayland --without-xcomposite --without-xcursor --without-xfixes
+    "${egl_args[@]}" --without-x --without-wayland --without-xcomposite --without-xcursor --without-xfixes
     --without-xinerama --without-xinput --without-xinput2 --without-xrandr --without-xrender
     --without-xshape --without-xshm --without-xxf86vm
     --without-alsa --without-oss --without-pulse
@@ -235,6 +257,13 @@ fi
 # 4. Build
 ########################################################################
 cd "$BUILD_DIR"
+if [ -n "$MAKE_TARGETS" ]; then
+    log "make -j$JOBS $MAKE_TARGETS"
+    # shellcheck disable=SC2086 # one word per target
+    make -j"$JOBS" $MAKE_TARGETS
+    log "done: $MAKE_TARGETS in $BUILD_DIR (not a whole Wine)"
+    exit 0
+fi
 log "make -j$JOBS"
 make -j"$JOBS"
 
