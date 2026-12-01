@@ -1,0 +1,51 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] zink: Take quads and fans as triangle lists on KosmicKrisp
+
+Where the Vulkan driver has triangle fans and geometry shaders, Zink draws
+GL_QUADS itself, with a geometry shader it generates, and passes a
+GL_TRIANGLE_FAN on as a fan. KosmicKrisp has both, but not for free: Metal
+has neither, so the driver runs the geometry shader, and unrolls a fan into
+an index buffer, in a compute pass ahead of the draw. The render pass ends
+before that pass and starts again after it, for every such draw.
+
+An old game draws each sprite as a quad or a fan of its own. The Red
+Solstice (OpenGL 3.3, immediate mode) ran at 10 frames a second in its
+first level on an M4 Pro at 1920x1080: its driver thread spent its time in
+kk_draw_flushed ending render encoders, starting compute encoders and
+starting render encoders again, and the game's thread waited for it in
+SwapBuffers.
+
+On KosmicKrisp Zink now says it has no fans, as it does for a driver whose
+portability subset lacks them. Quads and fans then reach Zink as triangle
+lists, which the code above it makes on the CPU.
+
+Protium's macos/tests/opengl_draw_bench.c, 500 draws of one small square a
+frame in a 1280x720 window, 32-bit under Wine on an M4 Pro, microseconds a
+draw:
+  triangles 17, strip 16, points 17    before and after
+  quads     93 before, 17 after
+  fan      102 before, 17 after
+
+Generated-by: LLM
+---
+diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+index f3471e24570..94a6f26c35f 100644
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -4029,6 +4029,13 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
+       screen->have_triangle_fans = (VK_TRUE == screen->info.portability_subset_feats.triangleFans);
+    }
+ #endif // VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME
++   /* KosmicKrisp unrolls a fan, and runs the geometry shader that draws quads
++    * where there are fans, in a compute pass ahead of the draw: the render pass
++    * ends and starts again around every such draw. Without fans, both arrive
++    * here as triangle lists.
++    */
++   if (zink_driverid(screen) == VK_DRIVER_ID_MESA_KOSMICKRISP)
++      screen->have_triangle_fans = false;
+ 
+    check_base_requirements(screen);
+    util_live_shader_cache_init(&screen->shaders, zink_create_gfx_shader_state, zink_delete_shader_state);

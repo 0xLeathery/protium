@@ -33,6 +33,11 @@
 #                  winemac makes on the window's Metal layer: 60 frames read back before each
 #                  swap, then the same in the window made larger. (With macOS's OpenGL a
 #                  hidden window has no surface, so this one has no counterpart there.)
+#   wine-draws     opengl_draw_bench.exe: many small draws of each kind of primitive, as an old
+#                  game draws sprites. Each kind reads back rightly, and a quad or a fan costs
+#                  no more than three times a triangle list: Zink hands both to the driver as
+#                  triangle lists (macos/patches/mesa/0006), where they cost six times as much
+#                  before.
 # Prints PASS, FAIL or SKIP per case; exit status 1 when one failed.
 #
 # Environment overrides: BUILD_ROOT, MESA_GL_DIST, MESA_DIST, VULKAN_DIST, EGL_BUILD_DIR,
@@ -110,9 +115,18 @@ if [ ! -f "$EGL_RUNTIME/.check-zink" ] || [ "$INSTALL_DIR/lib/wine/aarch64-unix/
     cp -Rc "$INSTALL_DIR" "$EGL_RUNTIME" || die "could not copy $INSTALL_DIR"
     touch "$EGL_RUNTIME/.check-zink"
 fi
-cp -f "$new_so" "$EGL_BUILD_DIR/dlls/winemac.drv/winemac.so" "$unixdir/" || die "could not put the new libraries into $unixdir"
+# put DIR FILE...: each file into DIR under its own name, by a rename, so that a game running from
+# the copy keeps the library it loaded; one that is there already and the same is left alone
+put() {
+    local dir=$1 f; shift
+    for f; do
+        cmp -s "$f" "$dir/${f##*/}" && continue
+        cp "$f" "$dir/${f##*/}.new" && mv -f "$dir/${f##*/}.new" "$dir/${f##*/}" || return 1
+    done
+}
+put "$unixdir" "$new_so" "$EGL_BUILD_DIR/dlls/winemac.drv/winemac.so" || die "could not put the new libraries into $unixdir"
 # as macos/bundle-wine.sh places a host library: in lib/external, with a link where win32u looks
-cp -f "$GL_DIST/lib/libEGL.1.dylib" "$GL_DIST"/lib/libgallium-*.dylib "$EGL_RUNTIME/lib/external/" || die "could not copy the EGL libraries"
+put "$EGL_RUNTIME/lib/external" "$GL_DIST/lib/libEGL.1.dylib" "$GL_DIST"/lib/libgallium-*.dylib || die "could not copy the EGL libraries"
 ln -sf ../../external/libEGL.1.dylib "$unixdir/libEGL.1.dylib"
 [ -d "$E/prefix" ] || cp -Rc "$WAVE5_PREFIX" "$E/prefix" || die "could not copy $WAVE5_PREFIX"
 
@@ -120,7 +134,7 @@ T=$E/programs
 mkdir -p "$T"
 : >"$T/build.log"
 for a in x86_64 i686; do
-    for name in opengl_test opengl_profile_test opengl_window_test; do
+    for name in opengl_test opengl_profile_test opengl_window_test opengl_draw_bench; do
         "$TOOLCHAIN_DIR/bin/$a-w64-mingw32-clang" -O2 -Wall -o "$T/${name}_$a.exe" "$SCRIPT_DIR/$name.c" -lopengl32 -lgdi32 -luser32 \
             >>"$T/build.log" 2>&1 || die "$name.c did not compile for $a, see $T/build.log"
     done
@@ -153,5 +167,15 @@ two_arch wine-apple 0 opengl_test 'version "2\.1 .*pixel 3366cc'
 two_arch wine-egl 1 opengl_test 'renderer "zink .*version "4\.[0-9] \(Compatibility Profile\).*pixel 3366cc'
 two_arch wine-profiles 1 opengl_profile_test '^result: 2 of 2'
 two_arch wine-window 1 opengl_window_test '^result: ok'
+# us a draw of quads and of a fan against triangles, per architecture
+draws_ok=yes draws_said=""
+for a in x86_64 i686; do
+    winrun wine-draws 1 opengl_draw_bench $a
+    said=$(awk '/^draw-bench [a-z]+: [0-9]+ frames/ { us[$2] = $(NF - 3) } /^result: ok/ { ok = 1 }
+                END { printf "triangles %s quads %s fan %s us a draw", us["triangles:"], us["quads:"], us["fan:"]
+                      exit !(ok && us["triangles:"] > 0 && us["quads:"] <= 3 * us["triangles:"] && us["fan:"] <= 3 * us["triangles:"]) }' "$E/wine-draws-$a.out") || draws_ok=no
+    draws_said="$draws_said $a: $said;"
+done
+[ $draws_ok = yes ] && pass wine-draws "opengl_draw_bench$draws_said" || fail wine-draws "opengl_draw_bench$draws_said ($E/wine-draws-*)"
 WINEPREFIX=$E/prefix "$EGL_RUNTIME/bin/wineserver" -k >/dev/null 2>&1
 exit $FAILED
