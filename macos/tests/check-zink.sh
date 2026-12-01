@@ -23,12 +23,16 @@
 #   VULKAN_DIST=$BUILD_ROOT/vulkan-dist EGL_DIST=$BUILD_ROOT/mesa-gl-dist \
 #   MAKE_TARGETS="dlls/win32u/win32u.so dlls/winemac.drv/winemac.so" macos/build-wine.sh
 # The check copies the installed Wine ($INSTALL_DIR) to $EGL_RUNTIME, puts those two libraries
-# and the EGL libraries into the copy, and runs two Windows programs in a copy of Wave 5's
-# prefix, 64-bit and 32-bit, with WINE_USE_EGL=1. Neither shows a window.
+# and the EGL libraries into the copy, and runs three Windows programs in a copy of Wave 5's
+# prefix, 64-bit and 32-bit, with WINE_USE_EGL=1. None shows a window.
 #   wine-apple     without WINE_USE_EGL the copy still gives macOS's own OpenGL
 #   wine-egl       opengl_test.exe: the context WGL gives by default is Zink's and draws rightly
 #   wine-profiles  opengl_profile_test.exe: a 3.3 core and a 4.5 compatibility context, each
 #                  with a GLSL 3.30 shader
+#   wine-window    opengl_window_test.exe: the window's own buffers, through the EGL surface
+#                  winemac makes on the window's Metal layer: 60 frames read back before each
+#                  swap, then the same in the window made larger. (With macOS's OpenGL a
+#                  hidden window has no surface, so this one has no counterpart there.)
 # Prints PASS, FAIL or SKIP per case; exit status 1 when one failed.
 #
 # Environment overrides: BUILD_ROOT, MESA_GL_DIST, MESA_DIST, VULKAN_DIST, EGL_BUILD_DIR,
@@ -116,7 +120,7 @@ T=$E/programs
 mkdir -p "$T"
 : >"$T/build.log"
 for a in x86_64 i686; do
-    for name in opengl_test opengl_profile_test; do
+    for name in opengl_test opengl_profile_test opengl_window_test; do
         "$TOOLCHAIN_DIR/bin/$a-w64-mingw32-clang" -O2 -Wall -o "$T/${name}_$a.exe" "$SCRIPT_DIR/$name.c" -lopengl32 -lgdi32 -luser32 \
             >>"$T/build.log" 2>&1 || die "$name.c did not compile for $a, see $T/build.log"
     done
@@ -148,5 +152,6 @@ two_arch() {
 two_arch wine-apple 0 opengl_test 'version "2\.1 .*pixel 3366cc'
 two_arch wine-egl 1 opengl_test 'renderer "zink .*version "4\.[0-9] \(Compatibility Profile\).*pixel 3366cc'
 two_arch wine-profiles 1 opengl_profile_test '^result: 2 of 2'
+two_arch wine-window 1 opengl_window_test '^result: ok'
 WINEPREFIX=$E/prefix "$EGL_RUNTIME/bin/wineserver" -k >/dev/null 2>&1
 exit $FAILED
