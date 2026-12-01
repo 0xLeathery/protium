@@ -101,7 +101,8 @@ loader = importlib.machinery.SourceFileLoader("steamplay", sys.argv[1])
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("steamplay", loader))
 loader.exec_module(m)
 values = {"python": sys.argv[3], "script": os.path.join(m.HOME_DIR, "steamplay"), "app": sys.argv[2], "home": m.HOME_DIR,
-          "steam_root": m.STEAM_ROOT, "tools_dir": m.TOOLS_DIR, "plist": "/nonexistent/guard.plist", "label": "none.test"}
+          "steam_root": m.STEAM_ROOT, "tools_dir": m.TOOLS_DIR, "plist": "/nonexistent/guard.plist", "label": "none.test",
+          "menu_plist": "/nonexistent/menu.plist", "menu_label": "none.test.menu"}
 with open(m.GUARD_WRAPPER, "w") as f:
     f.write(m.GUARD_WRAPPER_TEXT % {k: shlex.quote(v) for k, v in values.items()})
 PY
