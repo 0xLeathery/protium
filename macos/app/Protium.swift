@@ -248,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var debugCheckbox: NSButton!
     var fsyncCheckbox: NSButton!
     var fexCheckbox: NSButton!
+    var x87Checkbox: NSButton!
     var tsoPopup: NSPopUpButton!
     // the sheet with the folders nothing uses any more
     var leftoverSheet: NSWindow?
@@ -648,7 +649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
         sheet.isReleasedWhenClosed = false
         troubleTitle = label("", size: 15, weight: .semibold)
-        let hint = label("Things to try when a game doesn't start, hangs or crashes. Each counts from the game's next start. Turn off again what didn't help.",
+        let hint = label("Things to try when a game doesn't start, hangs, crashes or runs very slowly. Each counts from the game's next start. Turn off again what didn't help.",
                          size: 12, color: .secondaryLabelColor, wraps: true)
         debugCheckbox = NSButton(checkboxWithTitle: "Write a detailed log at its next start", target: self, action: #selector(troubleChanged))
         debugCheckbox.toolTip = "For one start. The log then also says which errors the game ran into and which programs it started. Attach it to a report."
@@ -656,6 +657,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         fsyncCheckbox.toolTip = "Protium lets a game's threads wait for each other without asking Wine's server each time, as Proton does on Linux. With this on they ask it: slower, and worth a try when a game hangs or freezes."
         fexCheckbox = NSButton(checkboxWithTitle: "Translate its code afresh at every start", target: self, action: #selector(troubleChanged))
         fexCheckbox.toolTip = "Protium keeps a game's translated code from one start to the next, which shortens its starts and loads. With this on it doesn't: worth a try when a game that worked crashes after an update of the game or of Protium."
+        x87Checkbox = NSButton(checkboxWithTitle: "Do its older kind of maths the quicker, less exact way", target: self, action: #selector(troubleChanged))
+        x87Checkbox.toolTip = "Some older games do their sums in a way only Intel processors have, and Protium then works each one out step by step. With this on it uses the Mac's own, slightly less exact sums: worth a try when an older game loads or runs very slowly. Turn it off again if the game then looks or behaves wrongly."
         tsoPopup = popup(["In every call out of its code (Protium's choice)", "In system calls only", "In Wine's own calls only", "Never"], #selector(troubleChanged))
         tsoPopup.toolTip = "A game's code expects the memory ordering of an Intel processor. Protium gives it up while a thread is in the Mac's own code, which is faster there but costs a little at each such call. Change it when you are asked to, or to see whether a game runs smoother."
         let order = NSStackView(views: [label("Give up Intel's memory ordering"), tsoPopup])
@@ -672,7 +675,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         gap.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         let closing = NSStackView(views: [gap, done])
         closing.orientation = .horizontal
-        let all = NSStackView(views: [troubleTitle, hint, debugCheckbox, fsyncCheckbox, fexCheckbox, order, steps, closing])
+        let all = NSStackView(views: [troubleTitle, hint, debugCheckbox, fsyncCheckbox, fexCheckbox, x87Checkbox, order, steps, closing])
         all.orientation = .vertical
         all.alignment = .leading
         all.spacing = 10
@@ -703,6 +706,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         debugCheckbox.state = game.settings["debuglog"] == nil ? .off : .on
         fsyncCheckbox.state = game.settings["fsync"] == nil ? .off : .on
         fexCheckbox.state = game.settings["fexcache"] == nil ? .off : .on
+        x87Checkbox.state = game.settings["x87"] == nil ? .off : .on
         tsoPopup.selectItem(at: ["syscall": 1, "unix": 2, "none": 3][game.settings["tso"] as? String ?? ""] ?? 0)
     }
 
@@ -723,6 +727,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if sender === debugCheckbox { setGame(["set", "debuglog", debugCheckbox.state == .on ? "once" : "default"]) }
         if sender === fsyncCheckbox { setGame(["set", "fsync", fsyncCheckbox.state == .on ? "off" : "default"]) }
         if sender === fexCheckbox { setGame(["set", "fexcache", fexCheckbox.state == .on ? "off" : "default"]) }
+        if sender === x87Checkbox { setGame(["set", "x87", x87Checkbox.state == .on ? "fast" : "default"]) }
         if sender === tsoPopup { setGame(["set", "tso", ["default", "syscall", "unix", "none"][tsoPopup.indexOfSelectedItem]]) }
     }
 

@@ -1211,7 +1211,7 @@ class GameSettings(unittest.TestCase):
         import subprocess
         lines, _ = said(sp.cmd_game, appid, ["--env"])
         names = "PROTIUM_OVERLAY MTL_HUD_ENABLED PROTON_DISABLE_HIDRAW PROTON_NO_SDL PROTON_NO_FSYNC FEX_DISKCACHE " \
-                "FEX_HARDWARE_TSO_OFF WINEDEBUG WINE_MAC_RETINA MINE"
+                "FEX_HARDWARE_TSO_OFF FEX_X87REDUCEDPRECISION WINEDEBUG WINE_MAC_RETINA MINE"
         show = 'eval "$1"; for n in %s; do [ -n "${!n+x}" ] && printf "%%s=%%s\\n" "$n" "${!n}"; done; true' % names
         r = subprocess.run(["/bin/bash", "-c", show, "bash", lines], env=before, stdout=subprocess.PIPE, universal_newlines=True)
         return dict(line.split("=", 1) for line in r.stdout.splitlines())
@@ -1226,6 +1226,12 @@ class GameSettings(unittest.TestCase):
         said(sp.cmd_game, 20, ["reset"])
         self.assertEqual(sp.game_settings(), {10: {"controller": "playstation"}})
         self.assertEqual(self.env(30), {"WINE_MAC_RETINA": "auto"})     # a game nobody set anything for
+
+    def test_the_quicker_maths_of_an_old_game_is_one_variable(self):
+        said(sp.cmd_game, 10, ["set", "x87", "fast"])
+        self.assertEqual(self.env(10), {"FEX_X87REDUCEDPRECISION": "1", "WINE_MAC_RETINA": "auto"})
+        said(sp.cmd_game, 10, ["set", "x87", "default"])
+        self.assertEqual(self.env(10), {"WINE_MAC_RETINA": "auto"})
 
     def test_what_is_not_a_setting_is_refused_and_nothing_is_written(self):
         said(sp.cmd_game, 10, ["set", "hud", "on"])

@@ -55,7 +55,7 @@
     macos/steamplay game <app id> [set <name> <value> | reset | --json | --env]
                                       one game's own settings, which the app's Games page
                                       writes: overlay, hud, controller, fsync, fexcache, tso,
-                                      debuglog, and extra (NAME=value lines); "default" as the
+                                      x87, debuglog, and extra (NAME=value lines); "default" as the
                                       value takes one out. --env is what steamplay-run.sh reads
     macos/steamplay game <app id> fresh
                                       a new Windows folder (prefix) at the game's next start;
@@ -2216,6 +2216,7 @@ GAME_CHOICES = {
     "fsync": {"off": [("PROTON_NO_FSYNC", "1")]},
     "fexcache": {"off": [("FEX_DISKCACHE", "0")]},
     "tso": {v: [("FEX_HARDWARE_TSO_OFF", v)] for v in ("syscall", "unix", "none")},
+    "x87": {"fast": [("FEX_X87REDUCEDPRECISION", "1")]},
     "debuglog": {"once": [("WINEDEBUG", DETAILED_LOG)]},
 }
 GAME_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)")

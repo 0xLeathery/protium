@@ -54,7 +54,18 @@
 #                   x86 memory ordering: "all" (the default), "syscall", "unix" or "none".
 #                   Giving it up costs two kernel traps for each such call; keeping it makes
 #                   the native code of that call slower where it mostly writes memory.
-#                   macos/tests/cpu-bench.sh measures both.
+#                   macos/tests/cpu-bench.sh measures both. With WINE_USE_EGL=1 (below) the
+#                   default is "none".
+#   WINE_USE_EGL    1 to have Wine give the game OpenGL through Mesa's EGL (Zink on KosmicKrisp,
+#                   OpenGL 4.6) in place of macOS's own, which stops at 2.1. A trial: it needs a
+#                   Wine built with EGL, which Protium's is not yet, named by WINE_INSTALL in the
+#                   game's env.<app id> file (macos/tests/check-zink.sh says how one is made).
+#   FEX_X87REDUCEDPRECISION  1 to have FEX do the x87 maths of old 32-bit code with the Mac's
+#                   64-bit numbers. By default it does them as an Intel processor does, with
+#                   80-bit numbers, which the Mac has none of: each sum is then worked out in
+#                   software, and a game that does many crawls (The Red Solstice took minutes to
+#                   load a level, and seconds with this). Less exact, so a game may draw or
+#                   behave differently: for one game, when it is slow.
 #   WINE_MAC_RETINA auto, 1 or 0: whether the game is told a HiDPI screen's pixels (see "hires"
 #                   in macos/steamplay, which sets it when it is not set)
 #   MTL_HUD_ENABLED 1 to have macOS draw its Metal performance HUD over the game: frames per
@@ -273,6 +284,11 @@ export PROTON_DISABLE_HIDRAW="${PROTON_DISABLE_HIDRAW:-1}"
 # one game delete each other's files, as each takes the other's for stale.
 export FEX_DISKCACHE="${FEX_DISKCACHE:-1}"
 export FEX_DISKCACHEPRUNESTALEENTRIES="${FEX_DISKCACHEPRUNESTALEENTRIES:-0}"
+# A game on the OpenGL trial (WINE_USE_EGL=1 in its settings, with a Wine built with EGL) keeps
+# the processor's x86 memory ordering in native code unless it says otherwise: an old OpenGL game
+# makes a call into native code for every vertex, about two million a second in The Red Solstice,
+# and the two kernel traps of giving the ordering up at each were a third of its main thread.
+[ "${WINE_USE_EGL:-}" != 1 ] || export FEX_HARDWARE_TSO_OFF="${FEX_HARDWARE_TSO_OFF:-none}"
 unset VK_DRIVER_FILES VK_ICD_FILENAMES VK_ADD_DRIVER_FILES PROTON_DISABLE_LSTEAMCLIENT
 
 if [ ! -f "$prefix/system.reg" ]; then
