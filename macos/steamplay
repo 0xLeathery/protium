@@ -2938,7 +2938,10 @@ def add_result(entry):
 #   DXGI: slow frame (<program>, HH:MM:SS.s): what it waited for
 #   Vulkan: slow frame (<program>, HH:MM:SS.s): what the program's threads spent in the driver
 #   during it (win32u)
-RECORDER_LINE = re.compile(r"^(?:info:  )?(DXGI|Vulkan): (frame times|the last 30 s|a frame of the last 30 s|"
+# An OpenGL game has the three lines too, from a Wine that writes them (win32u, with the OpenGL
+# trial): a frame there is the time from one swap of a window's buffers to the next, and a frame
+# of the last 30 s says how long the swap itself took.
+RECORDER_LINE = re.compile(r"^(?:info:  )?(DXGI|Vulkan|OpenGL): (frame times|the last 30 s|a frame of the last 30 s|"
                            r"compiles of the last \d+ s|the GPU in the last \d+ s|slow frame)"
                            r"(?: \((.+?)(?:, (\d\d:\d\d:\d\d(?:\.\d)?))?\))?: (.*)$", re.M)
 _N = r"([\d.,]+)"
@@ -2956,6 +2959,7 @@ RECORDER_FIELDS = {
         re.compile(r"%s submits of %s command buffers, %s ms in the driver's submit, %s acquires %s ms, "
                    r"present %s ms \(the driver's %s ms\)" % ((_N,) * 7)),
         ("submits", "buffers", "submit_ms", "acquires", "acquire_ms", "present_ms", "driver_present_ms")),
+    ("OpenGL", "a frame of the last 30 s"): (re.compile(r"swap %s ms" % _N), ("swap_ms",)),
 }
 RECORDER_MORE = {
     "compiles": (
@@ -2991,7 +2995,7 @@ def _number(text):
 
 def recorder_rows(log):
     """The frame recorder's lines of a run's log, as one row for each program and half minute:
-    {"api": "dxgi"|"vulkan", "program", "at" (HH:MM:SS, or None in older logs), "log_line",
+    {"api": "dxgi"|"vulkan"|"opengl", "program", "at" (HH:MM:SS, or None in older logs), "log_line",
     "run": {count, seconds, median, p95, p99, worst, slow}, "window": {frames, slow, slow_at:
     [[seconds into the half minute, ms], ...]}, "waits" (DXGI) or "calls" (Vulkan): {...},
     "compiles": {shaders, shader_ms, cached, ..., total_shaders, ...} and "gpu": {busy_s, seconds,

@@ -33,6 +33,9 @@
 #                  winemac makes on the window's Metal layer: 60 frames read back before each
 #                  swap, then the same in the window made larger. (With macOS's OpenGL a
 #                  hidden window has no surface, so this one has no counterpart there.)
+#   wine-log       what Wine wrote in the log of that program: what draws for it ("OpenGL: draws
+#                  with") and its frame times ("OpenGL: frame times"), which a game's log is read
+#                  for afterwards
 #   wine-draws     opengl_draw_bench.exe: many small draws of each kind of primitive, as an old
 #                  game draws sprites. Each kind reads back rightly, and a quad or a fan costs
 #                  no more than three times a triangle list: Zink hands both to the driver as
@@ -167,6 +170,14 @@ two_arch wine-apple 0 opengl_test 'version "2\.1 .*pixel 3366cc'
 two_arch wine-egl 1 opengl_test 'renderer "zink .*version "4\.[0-9] \(Compatibility Profile\).*pixel 3366cc'
 two_arch wine-profiles 1 opengl_profile_test '^result: 2 of 2'
 two_arch wine-window 1 opengl_window_test '^result: ok'
+# what Wine says in the log of an OpenGL program: what draws for it, and its frames
+log_ok=yes
+for a in x86_64 i686; do
+    grep -q '^OpenGL: draws with (opengl_window_test.*): zink .*OpenGL 4\.' "$E/wine-window-$a.err" \
+        && grep -q '^OpenGL: frame times (opengl_window_test.*): 1[0-9][0-9] frames in ' "$E/wine-window-$a.err" || log_ok=no
+done
+[ $log_ok = yes ] && pass wine-log "$(grep -h '^OpenGL: frame times' "$E/wine-window-i686.err" | tail -1)" \
+    || fail wine-log "no \"OpenGL: draws with\" or \"OpenGL: frame times\" line of opengl_window_test ($E/wine-window-*.err)"
 # us a draw of quads and of a fan against triangles, per architecture
 draws_ok=yes draws_said=""
 for a in x86_64 i686; do

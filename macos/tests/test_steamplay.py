@@ -431,6 +431,18 @@ class FrameTimes(unittest.TestCase):
                                                "p99": 60.0, "worst": 900.0, "slow": 5,
                                                "api": "vulkan", "program": "RDR2.exe"})
 
+    def test_an_opengl_games_frames_are_read_like_the_others(self):
+        # The Red Solstice on the OpenGL trial, as win32u wrote it
+        log = ("OpenGL: context (Game.exe, 15:30:00): the program asked for OpenGL 3.3, compatibility profile: made\n"
+               "OpenGL: frame times (Game.exe, 15:30:30): 1800 frames in 30 s, median 16.5 ms, 95% 17.0 ms, 99% 21.0 ms, "
+               "worst 48.0 ms, 0 over 50 ms\n"
+               "OpenGL: the last 30 s (Game.exe, 15:30:30): 1800 frames, 0 over 50 ms\n"
+               "OpenGL: a frame of the last 30 s (Game.exe, 15:30:30): swap 0.42 ms\n")
+        self.assertEqual(sp.frame_times(log), {"count": 1800, "seconds": 30, "median": 16.5, "p95": 17.0, "p99": 21.0,
+                                               "worst": 48.0, "slow": 0, "api": "opengl", "program": "Game.exe"})
+        row, = sp.recorder_rows(log)
+        self.assertEqual((row["window"]["frames"], row["calls"]), (1800, {"swap_ms": 0.42}))
+
     def test_of_two_vulkan_programs_the_one_that_drew_most_frames_is_the_game(self):
         log = (self.VULKAN % ("Game.exe", 1500, 60, 5) + self.VULKAN % ("Helper.exe", 40, 60, 0)
                + self.VULKAN % ("Helper.exe", 45, 70, 0))
