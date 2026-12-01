@@ -471,6 +471,34 @@ class PreferNative(unittest.TestCase):
         self.assertEqual(choices[50300], "proton")
 
 
+class WantedMapping(unittest.TestCase):
+    """Which games get an entry of their own in Steam's list of tools."""
+    CACHE = {379720: {"name": "DOOM", "type": "game", "oslist": ["windows"], "osextended": []},
+             203160: {"name": "Tomb Raider", "type": "game", "oslist": ["windows", "macos"], "osextended": ["macos64"]},
+             730: {"name": "Counter-Strike 2", "type": "game", "oslist": ["windows", "linux"], "osextended": []},
+             228980: {"name": "Steamworks Common Redistributables", "type": "tool", "oslist": ["windows"], "osextended": []},
+             1234: {"name": "A game without a list of systems", "type": "game", "oslist": [], "osextended": []}}
+
+    def wanted(self, choices=None):
+        with mock.patch.object(sp, "app_cache", return_value=self.CACHE), \
+                mock.patch.object(sp, "read_choices", return_value=choices or {}):
+            return sp.wanted_mapping()
+
+    def test_a_windows_only_game_has_an_entry_of_its_own(self):
+        # issue 16: Steam greyed out Install for one such game while only the default named the tool
+        self.assertEqual(self.wanted()[379720], (sp.PROTON, "Windows only"))
+
+    def test_the_default_and_the_games_with_other_builds_are_there_as_before(self):
+        wanted = self.wanted()
+        self.assertEqual((wanted[0][0], wanted[203160][0], wanted[730][0]), (sp.PROTON, sp.NATIVE, sp.PROTON))
+
+    def test_what_is_not_a_game_or_names_no_system_has_none(self):
+        self.assertEqual(sorted(self.wanted()), [0, 730, 203160, 379720])
+
+    def test_the_players_choice_wins(self):
+        self.assertEqual(self.wanted({203160: "proton"})[203160], (sp.PROTON, "your choice"))
+
+
 class FrameCauses(unittest.TestCase):
     """DXMT's lines about compiles, the GPU and each slow frame (patches 0013 to 0015), as
     macos/tests/frame_cause_test.c got them on 28 November."""

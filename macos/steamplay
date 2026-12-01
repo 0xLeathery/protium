@@ -547,7 +547,11 @@ def current_mapping():
 
 
 def wanted_mapping():
-    """{app id: (tool, why)} for the default and every cached game that needs its own entry."""
+    """{app id: (tool, why)} for the default and every game in Steam's cache. A Windows-only game
+    gets an entry of its own as well, though the default names the same tool for it: a player
+    found Install greyed out for one such game until it had its own entry (issue 16; why Steam
+    passed over the default for it is not known). An entry of our own, at priority 250, is the
+    one Steam's compatibility log shows winning over every other."""
     choices = read_choices()
     out = {0: (PROTON, "the default, for games Steam's cache does not have yet")}
     for appid, app in app_cache().items():
@@ -556,8 +560,7 @@ def wanted_mapping():
         tool, why = rule(app)
         if appid in choices:
             tool, why = (NATIVE if choices[appid] == "native" else PROTON), "your choice"
-        if tool == NATIVE or app["oslist"] != ["windows"] or appid in choices:
-            out[appid] = (tool, why)
+        out[appid] = (tool, why)
     return out
 
 
@@ -569,10 +572,11 @@ def cmd_setup(dry_run):
     wanted = wanted_mapping()
     have = current_mapping()
     changes = {a: t for a, (t, _) in wanted.items() if have.get(a) != t}
-    native = sum(1 for t, _ in wanted.values() if t == NATIVE)
-    print("%d games will use their Mac version. %d games that have a Mac or Linux version will use their Windows "
-          "version instead. All other games use their Windows version." % (native, len(wanted) - native - 1))
     cache = app_cache()
+    native = sum(1 for t, _ in wanted.values() if t == NATIVE)
+    others = sum(1 for a, (t, _) in wanted.items() if a and t == PROTON and cache[a]["oslist"] != ["windows"])
+    print("%d games will use their Mac version. %d games that have a Mac or Linux version will use their Windows "
+          "version instead. All other games use their Windows version." % (native, others))
     names = {a: cache[a]["name"] for a in cache}
     for appid, _, lib, _ in installed_apps():
         if appid in cache and cache[appid]["type"] in ("game", "demo", "application", "beta"):
@@ -710,8 +714,13 @@ def cmd_status():
     print("Default tool for games not listed below: %s" % (have.get(0) or "none"))
     if have.get(0) != PROTON:
         problems.append("Steam has no default tool set for Windows games.")
-    stale = sum(1 for a, (t, _) in wanted.items() if have.get(a) != t)
-    print("Games assigned to Protium's tools: %d (%d still to update)" % (sum(1 for t in have.values() if t in TOOLS), stale))
+    # a game without its entry that the default gives the right tool meanwhile is no problem: the
+    # background helper writes its entry the next time Steam is closed
+    missing = [a for a, (t, _) in wanted.items() if have.get(a) != t]
+    stale = sum(1 for a in missing if (have.get(a) or have.get(0)) != wanted[a][0])
+    print("Games assigned to Protium's tools: %d (%d still to update%s)"
+          % (sum(1 for t in have.values() if t in TOOLS), stale,
+             "; %d more use the default until Steam is next closed" % (len(missing) - stale) if len(missing) > stale else ""))
     if stale:
         problems.append("%d game(s) haven't been assigned a tool yet. They may be new." % stale)
     for appid, name, lib, depots in installed_apps():

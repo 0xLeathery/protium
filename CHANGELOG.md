@@ -10,6 +10,14 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Fixed
+
+- A Windows game whose Install button was greyed out in Steam, with "Available for Windows"
+  next to it, should now install. Protium gives every Windows game its own setting in Steam
+  where most of them used to share one default, which Steam passed over for at least one
+  game (Final Fantasy Resonance). The settings are written the next time Steam is closed
+  after the update.
+
 ## [0.6.2] - 2026-11-30
 
 Two fixes. Red Dead Redemption 2 signs in to Rockstar's services again, and the menu bar icon
