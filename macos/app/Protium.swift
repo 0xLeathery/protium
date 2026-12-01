@@ -232,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var gameGrid: NSGridView!
     var versionPopup: NSPopUpButton!
     var overlayCheckbox: NSButton!
+    var openglCheckbox: NSButton!
     var hudPopup: NSPopUpButton!
     var controllerPopup: NSPopUpButton!
     /// what only a game that runs through Protium has (a Mac version runs without it)
@@ -471,6 +472,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         versionPopup = popup(["Let Protium choose", "Its Windows version", "Its Mac version"], #selector(versionChanged))
         overlayCheckbox = NSButton(checkboxWithTitle: "Open Steam's overlay in this game with Shift+Tab", target: self, action: #selector(overlayChanged))
         overlayCheckbox.toolTip = "Friends and chat, guides, the web browser and the game's Steam pages, over the game. It is new and has been played in few games; turn it off if a game misbehaves with it."
+        openglCheckbox = NSButton(checkboxWithTitle: "Give this game a newer OpenGL (up to 4.6)", target: self, action: #selector(openglChanged))
+        openglCheckbox.toolTip = "The Mac's own OpenGL stops at version 2.1 for most Windows games, and a game that needs a newer one doesn't start or shows nothing. With this on Protium gives the game an OpenGL of its own, up to 4.6. It is new and has been played in one game; turn it off if a game misbehaves with it. A game that doesn't draw with OpenGL takes no notice."
         hudPopup = popup(["As in every game", "On", "Off"], #selector(hudChoiceChanged))
         controllerPopup = popup(["With an Xbox controller's layout, which most games expect", "A PlayStation controller as itself", "As macOS reports it"],
                                 #selector(controllerChanged))
@@ -480,6 +483,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         gameGrid = NSGridView(views: [[label("Steam runs"), versionPopup],
                                       [label("Steam overlay"), overlayCheckbox],
                                       [label("Frame rate"), hudPopup],
+                                      [label("OpenGL"), openglCheckbox],
                                       [label("Controllers come"), controllerPopup],
                                       [label("How it runs"), verdictPopup]])
         gameGrid.column(at: 0).xPlacement = .trailing
@@ -626,6 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         versionPopup.item(at: 2)?.isEnabled = game.macBuild
         overlayCheckbox.state = game.settings["overlay"] == nil ? .off : .on
         hudPopup.selectItem(at: ["on": 1, "off": 2][game.settings["hud"] as? String ?? ""] ?? 0)
+        openglCheckbox.state = game.settings["opengl"] == nil ? .off : .on
         controllerPopup.selectItem(at: ["playstation": 1, "plain": 2][game.settings["controller"] as? String ?? ""] ?? 0)
         for row in 1..<gameGrid.numberOfRows { gameGrid.row(at: row).isHidden = native }
         protonOnly.forEach { $0.isHidden = native }
@@ -927,6 +932,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func overlayChanged() { setGame(["set", "overlay", overlayCheckbox.state == .on ? "on" : "default"]) }
+    @objc func openglChanged() { setGame(["set", "opengl", openglCheckbox.state == .on ? "new" : "default"]) }
     @objc func hudChoiceChanged() { setGame(["set", "hud", ["default", "on", "off"][hudPopup.indexOfSelectedItem]]) }
     @objc func controllerChanged() { setGame(["set", "controller", ["default", "playstation", "plain"][controllerPopup.indexOfSelectedItem]]) }
     @objc func saveExtra() { setGame(["set", "extra", extraText.string]) }

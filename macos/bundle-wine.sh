@@ -74,6 +74,12 @@
 #   MESA_DIST       output of build-mesa.sh (default $BUILD_ROOT/mesa-dist); when it and the
 #                   loader are there, its Vulkan driver, KosmicKrisp, is installed, with its
 #                   manifest in share/vulkan/icd.d, the directory ntdll names to the loader
+#   MESA_GL_DIST    output of "MESA_GL=1 macos/build-mesa.sh" (default $BUILD_ROOT/mesa-gl-dist):
+#                   Mesa's EGL and the Gallium library that holds Zink, OpenGL 4.6 on the Vulkan
+#                   driver. Installed when Wine was built with EGL (EGL_DIST in build-wine.sh),
+#                   which then must find them: win32u.so opens libEGL for a game that is
+#                   started with WINE_USE_EGL=1, and macOS's own OpenGL, up to 2.1, stays what
+#                   every other game gets.
 #   MIN_FREE_GB     abort if less free disk space than this (default 10)
 
 set -euo pipefail
@@ -97,6 +103,7 @@ HOST_DYLIBS=${HOST_DYLIBS:-libfreetype.6.dylib libgnutls.30.dylib libgmp.10.dyli
 WOW64=${WOW64:-auto}
 VULKAN_DIST=${VULKAN_DIST:-$BUILD_ROOT/vulkan-dist}
 MESA_DIST=${MESA_DIST:-$BUILD_ROOT/mesa-dist}
+MESA_GL_DIST=${MESA_GL_DIST:-$BUILD_ROOT/mesa-gl-dist}
 VULKAN_DRIVER=libvulkan_kosmickrisp.dylib
 VULKAN_ICD_JSON=kosmickrisp_mesa_icd.aarch64.json
 MIN_FREE_GB=${MIN_FREE_GB:-10}
@@ -405,6 +412,26 @@ if [ -f "$VULKAN_DIST/lib/libvulkan.1.dylib" ] && [ -f "$MESA_DIST/lib/$VULKAN_D
     log "installed the Vulkan driver KosmicKrisp (Mesa $(cat "$MESA_DIST/DESCRIBE" 2>/dev/null)) with its manifest in share/vulkan/icd.d"
 else
     log "no Vulkan driver in $MESA_DIST (macos/build-mesa.sh builds it), or no loader: Vulkan has no device"
+fi
+# OpenGL above macOS's 2.1, for a game started with WINE_USE_EGL=1: Mesa's EGL, which win32u.so
+# opens by its bare name when Wine was built with it, and the Gallium library it loads, which
+# holds Zink. Zink opens the Vulkan loader as @rpath/libvulkan.1.dylib and the Gallium library's
+# only rpath is its own folder, lib/external, where the loader is; the loader finds KosmicKrisp
+# by the manifest above.
+if grep -q '^#define SONAME_LIBEGL "libEGL.1.dylib"' "$BUILD_DIR/include/config.h"; then
+    [ -f "$MESA_GL_DIST/lib/libEGL.1.dylib" ] \
+        || die "Wine was built with EGL and there is no libEGL.1.dylib in $MESA_GL_DIST (run MESA_GL=1 macos/build-mesa.sh)"
+    [ -f "$extdir/libvulkan.1.dylib" ] && [ -f "$extdir/$VULKAN_DRIVER" ] \
+        || die "Wine was built with EGL, whose OpenGL draws with Vulkan, and there is no Vulkan loader or driver in lib/external"
+    copy_host_dylib "$MESA_GL_DIST/lib/libEGL.1.dylib"
+    ln -sf "../../external/libEGL.1.dylib" "$unixdir/libEGL.1.dylib"
+    gallium=$(cd "$extdir" && echo libgallium-*.dylib)
+    [ -f "$extdir/$gallium" ] || die "libEGL.1.dylib brought no single libgallium-*.dylib into lib/external: $gallium"
+    [ "$(otool -l "$extdir/$gallium" | awk '/LC_RPATH/ { r = 1 } r && $1 == "path" { print $2; r = 0 }')" = @loader_path ] \
+        || die "$gallium does not look for the Vulkan loader in its own folder only"
+    log "installed OpenGL on Vulkan (Zink and EGL of Mesa $(cat "$MESA_GL_DIST/DESCRIBE" 2>/dev/null)), for games started with WINE_USE_EGL=1"
+else
+    log "Wine was built without EGL: OpenGL is macOS's own, up to 2.1"
 fi
 log "host libraries in lib/external: $(ls "$extdir" | tr '\n' ' ')"
 

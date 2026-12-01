@@ -351,9 +351,9 @@ class Docs(unittest.TestCase):
         self.assertEqual(sp.parity_problems(parity(), CAPS), [])
         for row in ({"status": "done"}, {"status": "works", "here": ""},
                     {"status": "works", "readme_missing": "the feature"},
-                    {"status": "works", "capability": "opengl"}, {"capability": "no-such-feature"}):
+                    {"status": "works", "capability": "dotnet"}, {"capability": "no-such-feature"}):
             self.assertEqual(len(sp.parity_problems(parity(**row), CAPS)), 1, row)
-        self.assertEqual(sp.parity_problems(parity(status="missing", capability="opengl", readme_missing="it"), CAPS), [])
+        self.assertEqual(sp.parity_problems(parity(status="missing", capability="dotnet", readme_missing="it"), CAPS), [])
 
     def test_the_missing_list_ends_with_a_full_stop(self):
         data = parity(status="missing", readme_missing="one thing")
@@ -1223,7 +1223,7 @@ class GameSettings(unittest.TestCase):
         import subprocess
         lines, _ = said(sp.cmd_game, appid, ["--env"])
         names = "PROTIUM_OVERLAY MTL_HUD_ENABLED PROTON_DISABLE_HIDRAW PROTON_NO_SDL PROTON_NO_FSYNC FEX_DISKCACHE " \
-                "FEX_HARDWARE_TSO_OFF FEX_X87REDUCEDPRECISION WINEDEBUG WINE_MAC_RETINA MINE"
+                "FEX_HARDWARE_TSO_OFF FEX_X87REDUCEDPRECISION WINE_USE_EGL WINEDEBUG WINE_MAC_RETINA MINE"
         show = 'eval "$1"; for n in %s; do [ -n "${!n+x}" ] && printf "%%s=%%s\\n" "$n" "${!n}"; done; true' % names
         r = subprocess.run(["/bin/bash", "-c", show, "bash", lines], env=before, stdout=subprocess.PIPE, universal_newlines=True)
         return dict(line.split("=", 1) for line in r.stdout.splitlines())
@@ -1238,6 +1238,12 @@ class GameSettings(unittest.TestCase):
         said(sp.cmd_game, 20, ["reset"])
         self.assertEqual(sp.game_settings(), {10: {"controller": "playstation"}})
         self.assertEqual(self.env(30), {"WINE_MAC_RETINA": "auto"})     # a game nobody set anything for
+
+    def test_the_newer_opengl_of_a_game_is_one_variable(self):
+        said(sp.cmd_game, 10, ["set", "opengl", "new"])
+        self.assertEqual(self.env(10), {"WINE_USE_EGL": "1", "WINE_MAC_RETINA": "auto"})
+        with self.assertRaises(SystemExit):
+            said(sp.cmd_game, 10, ["set", "opengl", "on"])
 
     def test_the_quicker_maths_of_an_old_game_is_one_variable(self):
         said(sp.cmd_game, 10, ["set", "x87", "fast"])

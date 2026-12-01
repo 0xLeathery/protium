@@ -57,9 +57,10 @@
 #                   macos/tests/cpu-bench.sh measures both. With WINE_USE_EGL=1 (below) the
 #                   default is "none".
 #   WINE_USE_EGL    1 to have Wine give the game OpenGL through Mesa's EGL (Zink on KosmicKrisp,
-#                   OpenGL 4.6) in place of macOS's own, which stops at 2.1. A trial: it needs a
-#                   Wine built with EGL, which Protium's is not yet, named by WINE_INSTALL in the
-#                   game's env.<app id> file (macos/tests/check-zink.sh says how one is made).
+#                   OpenGL 4.6) in place of macOS's own, which stops at 2.1 for a game that
+#                   needs the old functions. New, and played in one game: off unless a game's
+#                   settings turn it on ("opengl" = "new", a checkbox on the game's page).
+#                   Anything else, or not set: macOS's OpenGL.
 #   FEX_X87REDUCEDPRECISION  1 to have FEX do the x87 maths of old 32-bit code with the Mac's
 #                   64-bit numbers. By default it does them as an Intel processor does, with
 #                   80-bit numbers, which the Mac has none of: each sum is then worked out in
@@ -284,7 +285,7 @@ export PROTON_DISABLE_HIDRAW="${PROTON_DISABLE_HIDRAW:-1}"
 # one game delete each other's files, as each takes the other's for stale.
 export FEX_DISKCACHE="${FEX_DISKCACHE:-1}"
 export FEX_DISKCACHEPRUNESTALEENTRIES="${FEX_DISKCACHEPRUNESTALEENTRIES:-0}"
-# A game on the OpenGL trial (WINE_USE_EGL=1 in its settings, with a Wine built with EGL) keeps
+# A game on Protium's own OpenGL (WINE_USE_EGL=1 in its settings) keeps
 # the processor's x86 memory ordering in native code unless it says otherwise: an old OpenGL game
 # makes a call into native code for every vertex, about two million a second in The Red Solstice,
 # and the two kernel traps of giving the ordering up at each were a third of its main thread.

@@ -54,8 +54,8 @@
                                       frame times) over every Windows game, from its next start
     macos/steamplay game <app id> [set <name> <value> | reset | --json | --env]
                                       one game's own settings, which the app's Games page
-                                      writes: overlay, hud, controller, fsync, fexcache, tso,
-                                      x87, debuglog, and extra (NAME=value lines); "default" as the
+                                      writes: overlay, hud, opengl, controller, fsync, fexcache,
+                                      tso, x87, debuglog, and extra (NAME=value lines); "default" as the
                                       value takes one out. --env is what steamplay-run.sh reads
     macos/steamplay game <app id> fresh
                                       a new Windows folder (prefix) at the game's next start;
@@ -2212,6 +2212,7 @@ DETAILED_LOG = "+loaddll,+msgbox,+seh,+process"
 GAME_CHOICES = {
     "overlay": {"on": [("PROTIUM_OVERLAY", "1")], "all": [("PROTIUM_OVERLAY", "all")]},
     "hud": {"on": [("MTL_HUD_ENABLED", "1")], "off": [("MTL_HUD_ENABLED", "0")]},
+    "opengl": {"new": [("WINE_USE_EGL", "1")]},
     "controller": {"playstation": [("PROTON_DISABLE_HIDRAW", "0")], "plain": [("PROTON_NO_SDL", "1")]},
     "fsync": {"off": [("PROTON_NO_FSYNC", "1")]},
     "fexcache": {"off": [("FEX_DISKCACHE", "0")]},

@@ -16,17 +16,21 @@
 #   compatibility  the newest compatibility profile context, 3.3 or newer (what games written
 #                  for old OpenGL that use newer parts of it ask for)
 #
-# Then the same under Wine, when there is a Wine tree built with EGL ($EGL_BUILD_DIR, see
-# EGL_DIST in macos/build-wine.sh; its win32u.so and winemac.so are enough, and its ntdll.so is
-# taken too when it has one):
-#   WINE_ORIGIN=<wine with the EGL changes> SRC_DIR=$BUILD_ROOT/wine-egl-src \
+# Then the same under Wine. The installed Wine ($INSTALL_DIR, what macos/bundle-wine.sh made) is
+# checked as it is when it carries Mesa's EGL, which it does when Wine was built with EGL_DIST
+# (macos/build-wine.sh). The check runs Windows programs in a copy of Wave 5's prefix, 64-bit
+# and 32-bit, with WINE_USE_EGL=1, the switch a game's page in Protium's window sets. None shows
+# a window.
+# A change to Wine can be tried before it is installed: EGL_BUILD_DIR names a Wine tree built
+# with EGL (its win32u.so and winemac.so are enough, and its ntdll.so is taken too when it has
+# one), e.g.
+#   WINE_ORIGIN=<a working copy of Wine> SRC_DIR=$BUILD_ROOT/wine-egl-src \
 #   BUILD_DIR=$BUILD_ROOT/wine-arm64ec-egl PE_MODE=msvc WINE_ARCHS=arm64ec,aarch64,i386 \
 #   VULKAN_DIST=$BUILD_ROOT/vulkan-dist EGL_DIST=$BUILD_ROOT/mesa-gl-dist \
 #   MAKE_TARGETS="dlls/win32u/win32u.so dlls/winemac.drv/winemac.so" macos/build-wine.sh
-# The check copies the installed Wine ($INSTALL_DIR) to $EGL_RUNTIME, puts those two libraries
-# and the EGL libraries into the copy, and runs three Windows programs in a copy of Wave 5's
-# prefix, 64-bit and 32-bit, with WINE_USE_EGL=1. None shows a window.
-#   wine-apple     without WINE_USE_EGL the copy still gives macOS's own OpenGL
+# The check then copies the installed Wine to $EGL_RUNTIME, puts those libraries and the EGL
+# libraries into the copy, and runs the programs with the copy.
+#   wine-apple     without WINE_USE_EGL it still gives macOS's own OpenGL
 #   wine-egl       opengl_test.exe: the context WGL gives by default is Zink's and draws rightly
 #   wine-profiles  opengl_profile_test.exe: a 3.3 core and a 4.5 compatibility context, each
 #                  with a GLSL 3.30 shader
@@ -54,9 +58,9 @@ GL_DIST=${MESA_GL_DIST:-$BUILD_ROOT/mesa-gl-dist}
 MESA_DIST=${MESA_DIST:-$BUILD_ROOT/mesa-dist}
 VULKAN_DIST=${VULKAN_DIST:-$BUILD_ROOT/vulkan-dist}
 ICD=$MESA_DIST/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json
-EGL_BUILD_DIR=${EGL_BUILD_DIR:-$BUILD_ROOT/wine-arm64ec-egl}
+EGL_BUILD_DIR=${EGL_BUILD_DIR:-}
 INSTALL_DIR=${INSTALL_DIR:-$BUILD_ROOT/install-aarch64}
-EGL_RUNTIME=${EGL_RUNTIME:-$BUILD_ROOT/install-aarch64-egl}
+EGL_RUNTIME=${EGL_RUNTIME:-$BUILD_ROOT/install-aarch64-egl}     # only with EGL_BUILD_DIR
 TOOLCHAIN_DIR=${TOOLCHAIN_DIR:-$HOME/projects/proton-macos-toolchain/llvm-mingw-20261020-ucrt-macos-universal}
 WAVE5_PREFIX=$BUILD_ROOT/evidence/wave5/prefix
 E=$BUILD_ROOT/evidence/zink
@@ -101,41 +105,46 @@ done
 # Under Wine
 ########################################################################
 skip() { echo "SKIP  $1: $2"; }
-new_so=$EGL_BUILD_DIR/dlls/win32u/win32u.so
-if [ ! -f "$new_so" ] || [ ! -f "$EGL_BUILD_DIR/dlls/winemac.drv/winemac.so" ]; then
-    skip wine "no Wine built with EGL in $EGL_BUILD_DIR"
-    exit $FAILED
-fi
-grep -q '^#define SONAME_LIBEGL' "$EGL_BUILD_DIR/include/config.h" || die "$EGL_BUILD_DIR was configured without EGL"
 [ -x "$INSTALL_DIR/bin/wine" ] || { skip wine "no installed Wine in $INSTALL_DIR"; exit $FAILED; }
 [ -d "$WAVE5_PREFIX" ] || { skip wine "no prefix to copy in $WAVE5_PREFIX (macos/tests/check-wave5.sh makes it)"; exit $FAILED; }
+if [ -z "$EGL_BUILD_DIR" ]; then
+    # the installed Wine itself
+    [ -e "$INSTALL_DIR/lib/wine/aarch64-unix/libEGL.1.dylib" ] \
+        || { skip wine "the Wine in $INSTALL_DIR was built without EGL, and EGL_BUILD_DIR names no tree that was"; exit $FAILED; }
+    EGL_RUNTIME=$INSTALL_DIR
+else
+    new_so=$EGL_BUILD_DIR/dlls/win32u/win32u.so
+    [ -f "$new_so" ] && [ -f "$EGL_BUILD_DIR/dlls/winemac.drv/winemac.so" ] || die "no win32u.so and winemac.so in $EGL_BUILD_DIR"
+    grep -q '^#define SONAME_LIBEGL' "$EGL_BUILD_DIR/include/config.h" || die "$EGL_BUILD_DIR was configured without EGL"
+    [ "$EGL_RUNTIME" != "$INSTALL_DIR" ] || die "EGL_RUNTIME is the installed Wine: with EGL_BUILD_DIR the check needs a copy to put libraries into"
 
-# The copy of the installed Wine, made again when the installed one is newer; the libraries go
-# into it every time.
-unixdir=$EGL_RUNTIME/lib/wine/aarch64-unix
-if [ ! -f "$EGL_RUNTIME/.check-zink" ] || [ "$INSTALL_DIR/lib/wine/aarch64-unix/ntdll.so" -nt "$EGL_RUNTIME/.check-zink" ]; then
-    case "$EGL_RUNTIME" in "$BUILD_ROOT"/?*) ;; *) die "EGL_RUNTIME ($EGL_RUNTIME) is not below $BUILD_ROOT" ;; esac
-    rm -rf "$EGL_RUNTIME" "$E/prefix"
-    cp -Rc "$INSTALL_DIR" "$EGL_RUNTIME" || die "could not copy $INSTALL_DIR"
-    touch "$EGL_RUNTIME/.check-zink"
+    # The copy of the installed Wine, made again when the installed one is newer; the libraries go
+    # into it every time.
+    unixdir=$EGL_RUNTIME/lib/wine/aarch64-unix
+    if [ ! -f "$EGL_RUNTIME/.check-zink" ] || [ "$INSTALL_DIR/lib/wine/aarch64-unix/ntdll.so" -nt "$EGL_RUNTIME/.check-zink" ]; then
+        case "$EGL_RUNTIME" in "$BUILD_ROOT"/?*) ;; *) die "EGL_RUNTIME ($EGL_RUNTIME) is not below $BUILD_ROOT" ;; esac
+        rm -rf "$EGL_RUNTIME" "$E/prefix"
+        cp -Rc "$INSTALL_DIR" "$EGL_RUNTIME" || die "could not copy $INSTALL_DIR"
+        touch "$EGL_RUNTIME/.check-zink"
+    fi
+    # put DIR FILE...: each file into DIR under its own name, by a rename, so that a game running from
+    # the copy keeps the library it loaded; one that is there already and the same is left alone
+    put() {
+        local dir=$1 f; shift
+        for f; do
+            cmp -s "$f" "$dir/${f##*/}" && continue
+            cp "$f" "$dir/${f##*/}.new" && mv -f "$dir/${f##*/}.new" "$dir/${f##*/}" || return 1
+        done
+    }
+    put "$unixdir" "$new_so" "$EGL_BUILD_DIR/dlls/winemac.drv/winemac.so" || die "could not put the new libraries into $unixdir"
+    [ ! -f "$EGL_BUILD_DIR/dlls/ntdll/ntdll.so" ] || put "$unixdir" "$EGL_BUILD_DIR/dlls/ntdll/ntdll.so" || die "could not put ntdll.so into $unixdir"
+    # as macos/bundle-wine.sh places a host library: in lib/external, with a link where win32u looks
+    put "$EGL_RUNTIME/lib/external" "$GL_DIST/lib/libEGL.1.dylib" "$GL_DIST"/lib/libgallium-*.dylib || die "could not copy the EGL libraries"
+    ln -sf ../../external/libEGL.1.dylib "$unixdir/libEGL.1.dylib"
 fi
-# put DIR FILE...: each file into DIR under its own name, by a rename, so that a game running from
-# the copy keeps the library it loaded; one that is there already and the same is left alone
-put() {
-    local dir=$1 f; shift
-    for f; do
-        cmp -s "$f" "$dir/${f##*/}" && continue
-        cp "$f" "$dir/${f##*/}.new" && mv -f "$dir/${f##*/}.new" "$dir/${f##*/}" || return 1
-    done
-}
-put "$unixdir" "$new_so" "$EGL_BUILD_DIR/dlls/winemac.drv/winemac.so" || die "could not put the new libraries into $unixdir"
-# ntdll.so as well when that tree has built one (MAKE_TARGETS with dlls/ntdll/ntdll.so): the
-# branch may carry changes to the lines Wine writes about a process
-[ ! -f "$EGL_BUILD_DIR/dlls/ntdll/ntdll.so" ] || put "$unixdir" "$EGL_BUILD_DIR/dlls/ntdll/ntdll.so" || die "could not put ntdll.so into $unixdir"
-# as macos/bundle-wine.sh places a host library: in lib/external, with a link where win32u looks
-put "$EGL_RUNTIME/lib/external" "$GL_DIST/lib/libEGL.1.dylib" "$GL_DIST"/lib/libgallium-*.dylib || die "could not copy the EGL libraries"
-ln -sf ../../external/libEGL.1.dylib "$unixdir/libEGL.1.dylib"
-[ -d "$E/prefix" ] || cp -Rc "$WAVE5_PREFIX" "$E/prefix" || die "could not copy $WAVE5_PREFIX"
+# a prefix that another Wine ran in last is made again
+[ "$(cat "$E/prefix/.check-zink-runtime" 2>/dev/null)" = "$EGL_RUNTIME" ] || rm -rf "$E/prefix"
+[ -d "$E/prefix" ] || { cp -Rc "$WAVE5_PREFIX" "$E/prefix" && echo "$EGL_RUNTIME" >"$E/prefix/.check-zink-runtime"; } || die "could not copy $WAVE5_PREFIX"
 
 T=$E/programs
 mkdir -p "$T"

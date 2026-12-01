@@ -39,6 +39,7 @@ and what its Diagnostics file holds.
 | IRON NEST: Heavy Turret Simulator | Direct3D 11 and Direct3D 12 | Works | Plays from its Steam library entry, with stats and cloud saves | 2026-11 |
 | Just Die Already | Direct3D 11 | Works | Plays from Steam | 2026-11 |
 | Left 4 Dead | Direct3D 9, 32-bit | Works | Stats and Steam Cloud work | 2026-11 |
+| The Red Solstice | OpenGL 3.3, 32-bit | Works | A steady 60 frames a second, its own limit. Needs two ticks on its page: the newer OpenGL and, in Troubleshooting, the quicker maths | 2026-12-01 |
 | Call of Duty: WWII | Direct3D 11 | Plays, with problems | Loads a mission, but stutters | 2026-11 |
 | DOOM | Vulkan | Plays, with problems | Plays into its missions on Vulkan: set the launch option +r_renderAPI 1 | 2026-11-28 |
 | Red Dead Redemption 2 | Vulkan | Plays, with problems | Reaches gameplay. Its frame rate is limited by CPU time | 2026-11 |
@@ -56,7 +57,7 @@ Steam Play itself works on Mac Steam:
 Missing so far:
 <!-- missing: written by "macos/steamplay docs" from macos/compat/parity.json -->
 - the Steam overlay, unless it is turned on for a game (since 0.6.0, see the changelog);
-- OpenGL above 2.1;
+- OpenGL above 2.1, unless the newer OpenGL is turned on for a game (since 0.7.0, see the changelog);
 - .NET programs (wine-mono);
 - embedded web views in launchers (wine-gecko).
 <!-- missing end -->
@@ -183,9 +184,9 @@ cd protium
 macos/build-vulkan.sh          # the Vulkan loader
 macos/build-gstreamer.sh       # GStreamer, for Media Foundation audio and video
 B=~/projects/proton-macos-build
-PE_MODE=msvc WINE_ARCHS=arm64ec,aarch64,i386 VULKAN_DIST=$B/vulkan-dist BUILD_DIR=$B/wine-arm64ec \
-    macos/build-wine.sh        # Wine, native arm64, with the x86 sides games need (needs the two above)
-macos/build-mesa.sh            # KosmicKrisp
+MESA_GL=1 macos/build-mesa.sh  # KosmicKrisp, the Vulkan driver, and OpenGL on it (Zink and Mesa's EGL)
+PE_MODE=msvc WINE_ARCHS=arm64ec,aarch64,i386 VULKAN_DIST=$B/vulkan-dist EGL_DIST=$B/mesa-gl-dist \
+    BUILD_DIR=$B/wine-arm64ec macos/build-wine.sh   # Wine, native arm64, with the x86 sides games need (needs the three above)
 macos/build-fex.sh             # FEX, as Wine's ARM64EC and WoW64 emulator
 macos/build-llvm15.sh          # static LLVM 15, for DXMT's shader compiler
 macos/build-dxmt.sh            # Direct3D 10 and 11
