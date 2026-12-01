@@ -18,6 +18,8 @@
 # Environment overrides:
 #   WINE_INSTALL    the bundle (default: Protium.app's Contents/SharedSupport/runtime when this
 #                   script is the app's copy, else ~/projects/proton-macos-build/install-aarch64)
+#                   Set in a game's env.<app id> file (below), it is the Wine that one game
+#                   starts with: how a trial build is tried on one game.
 #   PROTIUM_PYTHON  the Python that runs macos/steamplay (default: Protium.app's own when this
 #                   script is the app's copy, else python3 from PATH)
 #   STEAM_ROOT      Mac Steam's data folder (default ~/Library/Application Support/Steam)
@@ -204,9 +206,6 @@ export WINE_MAC_RETINA="${WINE_MAC_RETINA:-auto}"
 if [ -z "${MTL_HUD_ENABLED:-}" ] && [ -e "${STEAMPLAY_HOME:-$HOME/Library/Application Support/SteamPlay}/hud" ]; then
     export MTL_HUD_ENABLED=1
 fi
-# GLib in lib/external would load GIO modules from Homebrew's folder, which on a player's Mac
-# holds modules for whatever GLib Homebrew has; it gets a folder of the bundle's own instead
-export GIO_MODULE_DIR=${GIO_MODULE_DIR:-$WINE_INSTALL/lib/external/gio/modules}
 # One game's own settings, from env.<app id> next to that file (see the head of this file)
 game_env="${STEAMPLAY_HOME:-$HOME/Library/Application Support/SteamPlay}/env.$appid"
 # its text goes with the record of the run (not exported, so the game never sees it): telling
@@ -215,10 +214,20 @@ game_env_text=$game_set_text
 if [ -f "$game_env" ]; then
     game_env_text="${game_set_text:+$game_set_text
 }$(cat "$game_env")"
+    wine_before=$WINE_INSTALL
     set -a
     . "$game_env"
     set +a
+    # the file may name another Wine for this game (a trial build): everything of Wine's starts
+    # after this, so it is the one that runs
+    if [ "$WINE_INSTALL" != "$wine_before" ]; then
+        [ -x "$WINE_INSTALL/bin/wine" ] || die "no Wine in $WINE_INSTALL, which $game_env names"
+        log "this game's Wine is $WINE_INSTALL, as $game_env says (not $wine_before)"
+    fi
 fi
+# GLib in lib/external would load GIO modules from Homebrew's folder, which on a player's Mac
+# holds modules for whatever GLib Homebrew has; it gets a folder of the bundle's own instead
+export GIO_MODULE_DIR=${GIO_MODULE_DIR:-$WINE_INSTALL/lib/external/gio/modules}
 # "off" for one game while the HUD is on for every game: the variable is not passed on at all
 if [ "${MTL_HUD_ENABLED:-}" = 0 ]; then
     unset MTL_HUD_ENABLED
