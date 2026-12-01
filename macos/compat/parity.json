@@ -192,7 +192,7 @@
      "linux": "native driver",
      "status": "partial",
      "here": "up to 2.1 (check-wave5 item 7)",
-     "takes": "Zink (OpenGL on Vulkan, from Mesa) over KosmicKrisp",
+     "takes": "Zink (OpenGL on Vulkan, from Mesa) over KosmicKrisp. It is built (`MESA_GL=1 macos/build-mesa.sh`) and gives OpenGL 4.6, core and compatibility profile, to a native test program that draws without a window (check-zink.sh). Left: Wine built with EGL, then the Mac driver showing what it draws",
      "readme_missing": "OpenGL above 2.1"
     },
     {

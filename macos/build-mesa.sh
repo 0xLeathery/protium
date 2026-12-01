@@ -8,8 +8,15 @@
 #
 # under $MESA_DIST. Windows code reaches the driver through Wine's vulkan-1.dll and winevulkan,
 # win32u.so and the Vulkan loader (macos/build-vulkan.sh), which finds a driver by its manifest.
-# vkd3d-proton (Direct3D 12) is what needs it. Only the Vulkan driver is built: OpenGL on it
-# (Zink and Mesa's EGL) is not.
+# vkd3d-proton (Direct3D 12) is what needs it. Only the Vulkan driver is built, unless MESA_GL=1
+# asks for OpenGL on it as well: Zink, which turns OpenGL into Vulkan, and Mesa's EGL, through
+# which a program gets an OpenGL context. They go into a folder of their own, $MESA_GL_DIST:
+#
+#   lib/libEGL.1.dylib, lib/libgallium-<version>.dylib      arm64
+#   include/EGL, include/KHR                                what a program that uses EGL compiles with
+#
+# Nothing of that is in Protium yet: macOS's own OpenGL stops at 2.1 for the games that need the
+# old functions, and this is the way past it (macos/tests/check-zink.sh says what it gives).
 #
 # The build has two stages, the way github.com/athei/mach9 builds it. KosmicKrisp compiles its
 # OpenCL C kernels at build time with three tools of Mesa's (mesa_clc, vtn_bindgen2, kk_clc),
@@ -32,6 +39,8 @@
 #   MESA_COMMIT    (default 7bbfd48b2e7490a2091716087647d7ddf8f7c408, macos-patched on 2026-11-15)
 #   MESA_SRC       (default $BUILD_ROOT/mesa-src), cloned when missing
 #   MESA_DIST      (default $BUILD_ROOT/mesa-dist)
+#   MESA_GL        1 builds Zink and Mesa's EGL as well (default 0)
+#   MESA_GL_DIST   (default $BUILD_ROOT/mesa-gl-dist)
 #   PYTHON         the Python that the environment below is made from; Mesa's build needs
 #                  3.10 or newer, which the Python of Xcode is not (default Homebrew's python3)
 #   MESA_VENV      Python environment that gets meson and the modules Mesa's build scripts
@@ -75,6 +84,16 @@ DRIVER_OPTIONS="-Dmesa-clc=system -Dprecomp-compiler=system -Dllvm=disabled -Dsp
     -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Dgbm=disabled
     -Ddisplay-info=disabled -Dexpat=disabled -Dxmlconfig=disabled -Dvalgrind=disabled
     -Dlibunwind=disabled -Dlmsensors=disabled -Dglvnd=disabled -Dgallium-va=disabled"
+# MESA_GL=1: Zink and Mesa's EGL, in a build tree of their own. Zink needs none of the tools of
+# stage 1 and no LLVM. "surfaceless" is the display EGL gives when asked for none: no window system.
+GL=${MESA_GL:-0}
+GL_DIST=${MESA_GL_DIST:-$BUILD_ROOT/mesa-gl-dist}
+GL_BLD=$BUILD_ROOT/mesa-gl-build
+GL_PREFIX=$GL_BLD/install
+GL_OPTIONS="--buildtype=release -Dplatforms=macos -Dvulkan-drivers= -Dgallium-drivers=zink -Dopengl=true -Dzstd=disabled
+    -Degl=enabled -Degl-native-platform=surfaceless -Dgles1=disabled -Dgles2=enabled -Dglx=disabled -Dgbm=disabled
+    -Dllvm=disabled -Dspirv-tools=disabled -Ddisplay-info=disabled -Dexpat=disabled -Dxmlconfig=disabled
+    -Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled -Dglvnd=disabled -Dgallium-va=disabled"
 
 log() { echo ":: $*" >&2; }
 die() { echo "build-mesa.sh: error: $*" >&2; exit 1; }
@@ -122,9 +141,18 @@ for patch in ${PATCHES[@]+"${PATCHES[@]}"}; do
 done
 [ ${#PATCHES[@]} -eq 0 ] || patch_key=$(cat "${PATCHES[@]}" | shasum | cut -c1-12)
 dist_key="$key patches=$patch_key"
+# shellcheck disable=SC2086 # one word per option
+gl_key="$key gl=[$(echo $GL_OPTIONS)]"
+gl_dist_key="$gl_key patches=$patch_key"
+driver_current=
 if [ -f "$MESA_DIST/lib/$DRIVER" ] && [ -f "$MESA_DIST/share/vulkan/icd.d/$ICD_JSON" ] && [ "$(cat "$MESA_DIST/KEY" 2>/dev/null)" = "$dist_key" ]; then
     log "Mesa $(cat "$MESA_DIST/DESCRIBE" 2>/dev/null): KosmicKrisp built already in $MESA_DIST"
-    exit 0
+    [ "$GL" = 1 ] || exit 0
+    if [ -f "$GL_DIST/lib/libEGL.1.dylib" ] && [ "$(cat "$GL_DIST/KEY" 2>/dev/null)" = "$gl_dist_key" ]; then
+        log "Mesa $(cat "$GL_DIST/DESCRIBE" 2>/dev/null): Zink and EGL built already in $GL_DIST"
+        exit 0
+    fi
+    driver_current=1
 fi
 
 mkdir -p "$BUILD_ROOT"
@@ -185,6 +213,7 @@ log "Mesa $describe"
 ########################################################################
 # 3. Build: fresh trees whenever what they are built from changes
 ########################################################################
+build_driver() {
 if [ "$(cat "$BLD/.build-mesa-key" 2>/dev/null)" != "$key" ]; then
     rm -rf "$BLD"
     mkdir -p "$BLD"
@@ -300,3 +329,90 @@ mv "$part" "$MESA_DIST"
 log "done: $MESA_DIST (Mesa $describe)"
 ls -l "$MESA_DIST/lib" "$MESA_DIST/share/vulkan/icd.d" >&2
 cat "$MESA_DIST/share/vulkan/icd.d/$ICD_JSON" >&2
+}
+[ -n "$driver_current" ] || build_driver
+[ "$GL" = 1 ] || exit 0
+
+########################################################################
+# 5. OpenGL on the driver: Zink and Mesa's EGL (MESA_GL=1)
+########################################################################
+if [ "$(cat "$GL_BLD/.build-mesa-key" 2>/dev/null)" != "$gl_key" ]; then
+    rm -rf "$GL_BLD"
+    mkdir -p "$GL_BLD"
+fi
+cat >"$GL_BLD/native.ini" <<EOF
+[binaries]
+c = '/usr/bin/clang'
+cpp = '/usr/bin/clang++'
+objc = '/usr/bin/clang'
+objcpp = '/usr/bin/clang++'
+bison = '$BISON'
+flex = '$FLEX'
+cmake = 'false'
+
+[built-in options]
+c_link_args = ['-framework', 'CoreGraphics']
+cpp_link_args = ['-framework', 'CoreGraphics']
+objc_link_args = ['-framework', 'CoreGraphics']
+EOF
+(
+    export PKG_CONFIG_LIBDIR=
+    export NINJA
+    export PATH="$VENV/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    if [ ! -f "$GL_BLD/build/build.ninja" ]; then
+        log "configuring Zink and EGL"
+        # shellcheck disable=SC2086 # one word per option
+        "$MESON" setup "$GL_BLD/build" "$MESA_SRC" --native-file "$GL_BLD/native.ini" --prefix="$GL_PREFIX" \
+            $GL_OPTIONS >"$BUILD_ROOT/mesa-build.gl-setup.log" 2>&1 \
+            || die "meson setup of Zink and EGL failed, see $BUILD_ROOT/mesa-build.gl-setup.log"
+    fi
+    log "building Zink and EGL"
+    "$NINJA" -C "$GL_BLD/build" -j"$JOBS" >"$BUILD_ROOT/mesa-build.gl-ninja.log" 2>&1 \
+        || die "building Zink and EGL failed, see $BUILD_ROOT/mesa-build.gl-ninja.log"
+    rm -rf "$GL_PREFIX"
+    "$NINJA" -C "$GL_BLD/build" install >>"$BUILD_ROOT/mesa-build.gl-ninja.log" 2>&1 \
+        || die "installing Zink and EGL failed, see $BUILD_ROOT/mesa-build.gl-ninja.log"
+)
+echo "$gl_key" >"$GL_BLD/.build-mesa-key"
+
+# Staged as the driver is. libEGL names the Gallium library, which holds Zink, by its path in
+# the install prefix: both get names relative to themselves. Zink opens the Vulkan loader as
+# @rpath/libvulkan.1.dylib, so the Gallium library looks next to itself, where a bundle can put
+# the loader; a program can name another place with a search path of its own.
+EGL=libEGL.1.dylib
+gallium=$(cd "$GL_PREFIX/lib" && echo libgallium-*.dylib)
+[ -f "$GL_PREFIX/lib/$gallium" ] || die "the build installed no single libgallium-*.dylib: $gallium"
+part=$GL_DIST.part
+rm -rf "$part"
+mkdir -p "$part/lib" "$part/include"
+cp -L "$GL_PREFIX/lib/$EGL" "$GL_PREFIX/lib/$gallium" "$part/lib/"
+cp -R "$GL_PREFIX/include/EGL" "$GL_PREFIX/include/KHR" "$part/include/"
+chmod u+w "$part/lib/$EGL" "$part/lib/$gallium"
+ln -s "$EGL" "$part/lib/libEGL.dylib"
+install_name_tool -id "@loader_path/$EGL" -change "$GL_PREFIX/lib/$gallium" "@loader_path/$gallium" "$part/lib/$EGL" 2>/dev/null \
+    || die "install_name_tool failed for $EGL"
+otool -L "$part/lib/$EGL" | grep -qF "@loader_path/$gallium" || die "$EGL does not name $gallium next to itself"
+install_name_tool -id "@loader_path/$gallium" "$part/lib/$gallium" 2>/dev/null || die "install_name_tool -id failed for $gallium"
+otool -l "$part/lib/$gallium" | awk '/LC_RPATH/ { r = 1 } r && $1 == "path" { sub(/^ *path /, ""); sub(/ \(offset.*/, ""); print; r = 0 }' \
+    | while IFS= read -r rpath; do install_name_tool -delete_rpath "$rpath" "$part/lib/$gallium" 2>/dev/null || exit 1; done \
+    || die "install_name_tool -delete_rpath failed for $gallium"
+install_name_tool -add_rpath @loader_path "$part/lib/$gallium" 2>/dev/null || die "install_name_tool -add_rpath failed for $gallium"
+for f in "$EGL" "$gallium"; do
+    lib=$part/lib/$f
+    codesign --force --sign - "$lib" 2>/dev/null || die "codesign failed for $f"
+    [ "$(lipo -archs "$lib")" = arm64 ] || die "$f is not an arm64-only Mach-O"
+    deps=$(otool -L "$lib" | tail -n +3 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/|@loader_path/)' || true)
+    [ -z "$deps" ] || die "$f loads libraries outside the system:
+$deps"
+    flat=$(nm -m -u "$lib" | grep 'dynamically looked up' | grep -v 'weak external' || true)
+    [ -z "$flat" ] || die "$f has flat-namespace imports:
+$flat"
+done
+nm -gU "$part/lib/$EGL" | awk '{print $NF}' | grep -qxF _eglGetProcAddress || die "$EGL does not export eglGetProcAddress"
+
+echo "$describe" >"$part/DESCRIBE"
+echo "$gl_dist_key" >"$part/KEY"
+rm -rf "$GL_DIST"
+mv "$part" "$GL_DIST"
+log "done: $GL_DIST (Mesa $describe, Zink and EGL)"
+ls -l "$GL_DIST/lib" >&2
