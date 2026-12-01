@@ -10,6 +10,27 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-01
+
+A newer OpenGL for the games that need one, turned on per game. The Mac's own OpenGL stops at
+version 2.1 for most Windows games; Protium now has one of its own, up to 4.6.
+
+### Added
+
+- A newer OpenGL, up to version 4.6, that you turn on for a game: "Give this game a newer
+  OpenGL" on the game's page in Protium's window. A game that needs more than the Mac's own
+  2.1 didn't start, or started and showed nothing. It is off unless you turn it on, and a
+  game that doesn't draw with OpenGL takes no notice of it. Played in one game so far, The
+  Red Solstice, which runs at a steady 60 frames a second, its own limit.
+- "Do its older kind of maths the quicker, less exact way" in a game's Troubleshooting, for
+  an older game that loads or runs very slowly. The Red Solstice took minutes to load its
+  first level without it and seconds with it. Turn it off again if a game then looks or
+  behaves wrongly.
+- A game's log now says which OpenGL the game asked for and whether it got one, what draws
+  for it, and every half minute how long its frames took, as it already does for Direct3D
+  and Vulkan games. A log attached to a report then shows whether a game needs the newer
+  OpenGL.
+
 ### Fixed
 
 - A Windows game whose Install button was greyed out in Steam, with "Available for Windows"
@@ -17,6 +38,28 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   where most of them used to share one default, which Steam passed over for at least one
   game (Final Fantasy Resonance). The settings are written the next time Steam is closed
   after the update.
+
+### Known problems
+
+- The newer OpenGL has been played in one game, on one Mac, in one session, and that was
+  on a trial build of the same code: the build in this release has run test programs only.
+  Not tried yet: a game with its V-Sync turned on, a game that needs OpenGL only up to 2.1
+  (it may run better or worse with the switch), and games that draw part of their window
+  without OpenGL. Smooth (anti-aliased) lines are drawn as plain lines. If a game runs worse
+  with the switch, untick it.
+- The quicker maths has been played in the same one game.
+- The Install button fix has been tried with the settings Steam keeps, not by installing
+  the game it was reported for.
+- 0.6.1's window and menu bar icon have still been used on one Mac only, and "Start fresh"
+  and "Clean up" have not been used on a real game's folder there yet. Both are careful:
+  Start fresh keeps the old folder, and Clean up moves folders to the Trash.
+- The Steam overlay is still new and little tried: Direct3D 9 games not at all, Vulkan and
+  Direct3D 12 games with test programs only. If a game runs worse with it, untick it.
+- A Vulkan game that changes its resolution many times keeps some memory each time. Restart
+  the game if it has grown slow.
+- The controller support (from 0.4.2) has still not been tried with a controller. If a
+  controller worked before and does not now, choose "As macOS reports it" for "Controllers
+  come" on the game's page, and tell us.
 
 ## [0.6.2] - 2026-11-30
 
@@ -459,7 +502,8 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
 - `steamplay discover` ranks the games in your library by how likely they are to work, and says
   why.
 
-[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.6.2...macos-port
+[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.0...macos-port
+[0.7.0]: https://github.com/0xLeathery/protium/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/0xLeathery/protium/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/0xLeathery/protium/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/0xLeathery/protium/compare/v0.5.3...v0.6.0
