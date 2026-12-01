@@ -851,6 +851,9 @@ fi
 
 if want 30; then
     log=$EVIDENCE_DIR/item30
+    # the port of a run before must not be taken for this server's, which writes its own a moment
+    # after it is started
+    rm -f "$log.port"
     /usr/bin/python3 -I "$SCRIPT_DIR/slow_upload_server.py" 300000 300000 5 2500000 >"$log.port" 2>"$log.server" &
     upload_server=$!
     n=0; until [ -s "$log.port" ]; do n=$((n + 1)); [ $n -gt 50 ] && break; nap 0.1; done

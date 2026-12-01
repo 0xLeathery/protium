@@ -53,6 +53,7 @@ dlls/winemac.drv/macdrv.h
 dlls/winemac.drv/macdrv_cocoa.h
 dlls/winemac.drv/macdrv_main.c
 dlls/winemac.drv/mouse.c
+dlls/winemac.drv/opengl.c
 dlls/winemac.drv/window.c
 include/ddk/wdm.h
 include/minwindef.h
