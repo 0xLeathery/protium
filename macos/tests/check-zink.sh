@@ -17,7 +17,8 @@
 #                  for old OpenGL that use newer parts of it ask for)
 #
 # Then the same under Wine, when there is a Wine tree built with EGL ($EGL_BUILD_DIR, see
-# EGL_DIST in macos/build-wine.sh; its win32u.so and winemac.so are enough):
+# EGL_DIST in macos/build-wine.sh; its win32u.so and winemac.so are enough, and its ntdll.so is
+# taken too when it has one):
 #   WINE_ORIGIN=<wine with the EGL changes> SRC_DIR=$BUILD_ROOT/wine-egl-src \
 #   BUILD_DIR=$BUILD_ROOT/wine-arm64ec-egl PE_MODE=msvc WINE_ARCHS=arm64ec,aarch64,i386 \
 #   VULKAN_DIST=$BUILD_ROOT/vulkan-dist EGL_DIST=$BUILD_ROOT/mesa-gl-dist \
@@ -128,6 +129,9 @@ put() {
     done
 }
 put "$unixdir" "$new_so" "$EGL_BUILD_DIR/dlls/winemac.drv/winemac.so" || die "could not put the new libraries into $unixdir"
+# ntdll.so as well when that tree has built one (MAKE_TARGETS with dlls/ntdll/ntdll.so): the
+# branch may carry changes to the lines Wine writes about a process
+[ ! -f "$EGL_BUILD_DIR/dlls/ntdll/ntdll.so" ] || put "$unixdir" "$EGL_BUILD_DIR/dlls/ntdll/ntdll.so" || die "could not put ntdll.so into $unixdir"
 # as macos/bundle-wine.sh places a host library: in lib/external, with a link where win32u looks
 put "$EGL_RUNTIME/lib/external" "$GL_DIST/lib/libEGL.1.dylib" "$GL_DIST"/lib/libgallium-*.dylib || die "could not copy the EGL libraries"
 ln -sf ../../external/libEGL.1.dylib "$unixdir/libEGL.1.dylib"
