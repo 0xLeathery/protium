@@ -86,7 +86,20 @@ if [ ! -d "$FEX_SRC/.git" ]; then
     git clone -q --filter=blob:none --no-checkout "$FEX_REPO" "$FEX_SRC"
 fi
 git -C "$FEX_SRC" cat-file -e "$FEX_COMMIT^{commit}" 2>/dev/null || git -C "$FEX_SRC" fetch -q origin "$FEX_COMMIT"
-[ "$(git -C "$FEX_SRC" rev-parse HEAD 2>/dev/null)" = "$FEX_COMMIT" ] || git -C "$FEX_SRC" checkout -q --detach "$FEX_COMMIT"
+if [ "$(git -C "$FEX_SRC" rev-parse HEAD 2>/dev/null)" != "$FEX_COMMIT" ]; then
+    # a new pin: the tree still has the patches of the build before, which git will not carry
+    # across a checkout. They come off with what git knows of the files they touched; anything
+    # else that differs stops the build, as below.
+    if [ -n "$(git -C "$FEX_SRC" status --porcelain --untracked-files=no --ignore-submodules=all | head -1)" ]; then
+        for ((i = ${#PATCHES[@]} - 1; i >= 0; i--)); do
+            git -C "$FEX_SRC" apply -R "${PATCHES[i]}" 2>/dev/null || true
+        done
+    fi
+    dirty=$(git -C "$FEX_SRC" status --porcelain --untracked-files=no --ignore-submodules=all | head -5)
+    [ -z "$dirty" ] || die "$FEX_SRC has changes that are not the patches in $PATCH_DIR; moving it to $FEX_COMMIT would lose them:
+$dirty"
+    git -C "$FEX_SRC" checkout -q --detach "$FEX_COMMIT"
+fi
 # shellcheck disable=SC2086
 git -C "$FEX_SRC" submodule update -q --init --depth 1 -- $FEX_SUBMODULES
 # A tree that already is the commit with these patches is left alone, so that the build after
