@@ -51,11 +51,10 @@
 #                   (1) it keeps the translated code in the prefix and reads it back the next
 #                   time, which shortens starts and loads after the first.
 #   FEX_HARDWARE_TSO_OFF  for which calls into native code a thread gives up the processor's
-#                   x86 memory ordering: "all" (the default), "syscall", "unix" or "none".
+#                   x86 memory ordering: "none" (the default), "syscall", "unix" or "all".
 #                   Giving it up costs two kernel traps for each such call; keeping it makes
 #                   the native code of that call slower where it mostly writes memory.
-#                   macos/tests/cpu-bench.sh measures both. With WINE_USE_EGL=1 (below) the
-#                   default is "none".
+#                   macos/tests/cpu-bench.sh measures both. FEX's own default is "all".
 #   WINE_USE_EGL    1 to have Wine give the game OpenGL through Mesa's EGL (Zink on KosmicKrisp,
 #                   OpenGL 4.6) in place of macOS's own, which stops at 2.1 for a game that
 #                   needs the old functions. New, and played in one game: off unless a game's
@@ -285,11 +284,12 @@ export PROTON_DISABLE_HIDRAW="${PROTON_DISABLE_HIDRAW:-1}"
 # one game delete each other's files, as each takes the other's for stale.
 export FEX_DISKCACHE="${FEX_DISKCACHE:-1}"
 export FEX_DISKCACHEPRUNESTALEENTRIES="${FEX_DISKCACHEPRUNESTALEENTRIES:-0}"
-# A game on Protium's own OpenGL (WINE_USE_EGL=1 in its settings) keeps
-# the processor's x86 memory ordering in native code unless it says otherwise: an old OpenGL game
-# makes a call into native code for every vertex, about two million a second in The Red Solstice,
-# and the two kernel traps of giving the ordering up at each were a third of its main thread.
-[ "${WINE_USE_EGL:-}" != 1 ] || export FEX_HARDWARE_TSO_OFF="${FEX_HARDWARE_TSO_OFF:-none}"
+# A game keeps the processor's x86 memory ordering in native code too, unless it says otherwise.
+# Giving it up and taking it back is two kernel traps (about 190 ns) at every call into Wine's
+# native side or the graphics driver: a quarter of The Last of Us Part II's processor time, a
+# third of The Red Solstice's main thread (an old OpenGL game calls out for every vertex). Kept,
+# native code is slower only where it mostly writes memory (macos/tests/cpu-bench.sh).
+export FEX_HARDWARE_TSO_OFF="${FEX_HARDWARE_TSO_OFF:-none}"
 unset VK_DRIVER_FILES VK_ICD_FILENAMES VK_ADD_DRIVER_FILES PROTON_DISABLE_LSTEAMCLIENT
 
 if [ ! -f "$prefix/system.reg" ]; then

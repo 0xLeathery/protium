@@ -916,6 +916,21 @@ class RunScriptLog(unittest.TestCase):
         self.assertEqual(entry["settings"]["env"], ["MTL_HUD_ENABLED=0", "PROTON_NO_FSYNC=1", "MY_EXTRA='a b'\"'\"'s'", "BY_HAND=1"])
         self.assertEqual(os.listdir(os.path.join(home, "running")), [])     # its "running" file is gone again
 
+    def test_a_game_keeps_the_memory_ordering_unless_its_settings_say_otherwise(self):
+        for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
+            open(os.path.join(self.dir, "dlls", dll), "w").close()
+        home = os.path.join(self.dir, "home")
+        with open(os.path.join(self.dir, "wine/bin/wine"), "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = wineboot ] && exit 0\necho "GAME tso=${FEX_HARDWARE_TSO_OFF:-unset}"\n')
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1")
+        self.assertEqual(status, 0)
+        self.assertIn("GAME tso=none\n", log)
+        with open(os.path.join(home, "game-settings.json"), "w") as f:
+            json.dump({"123": {"tso": "all"}}, f)
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1")
+        self.assertEqual(status, 0)
+        self.assertIn("GAME tso=all\n", log)
+
 
 class DiagnoseGames(unittest.TestCase):
     """What Diagnostics says of the last games, from Steam's gameprocess_log as Steam writes it

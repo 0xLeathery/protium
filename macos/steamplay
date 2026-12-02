@@ -2216,7 +2216,8 @@ GAME_CHOICES = {
     "controller": {"playstation": [("PROTON_DISABLE_HIDRAW", "0")], "plain": [("PROTON_NO_SDL", "1")]},
     "fsync": {"off": [("PROTON_NO_FSYNC", "1")]},
     "fexcache": {"off": [("FEX_DISKCACHE", "0")]},
-    "tso": {v: [("FEX_HARDWARE_TSO_OFF", v)] for v in ("syscall", "unix", "none")},
+    # "none" is steamplay-run.sh's default since 2026-12-02, kept so that a game set to it stays valid
+    "tso": {v: [("FEX_HARDWARE_TSO_OFF", v)] for v in ("all", "syscall", "unix", "none")},
     "x87": {"fast": [("FEX_X87REDUCEDPRECISION", "1")]},
     "debuglog": {"once": [("WINEDEBUG", DETAILED_LOG)]},
 }

@@ -72,7 +72,7 @@ names the check or game behind each.
 | Layer | Component | On macOS |
 |---|---|---|
 | Windows API | Proton 11's Wine (the `wine` submodule, branch `macos-arm64`) | A native arm64 Mach-O program |
-| x86 code | [FEX](https://github.com/FEX-Emu/FEX) | Wine's ARM64EC (x86-64) and WoW64 (32-bit x86) emulator, with hardware TSO while x86 code runs |
+| x86 code | [FEX](https://github.com/FEX-Emu/FEX) | Wine's ARM64EC (x86-64) and WoW64 (32-bit x86) emulator, with hardware TSO kept on for the whole game, so calls out of its code cost no switch |
 | Direct3D 9 | [mtld3d](https://github.com/athei/mtld3d) | Direct to Metal |
 | Direct3D 10 and 11 | [DXMT](https://github.com/3Shain/dxmt) | Direct to Metal |
 | Direct3D 12 | [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) | On Vulkan |
