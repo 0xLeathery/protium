@@ -931,6 +931,30 @@ class RunScriptLog(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("GAME tso=all\n", log)
 
+    def test_the_steam_overlay_is_on_unless_a_game_turns_it_off(self):
+        for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
+            open(os.path.join(self.dir, "dlls", dll), "w").close()
+        library = os.path.join(self.dir, "steam", "gameoverlayrenderer.dylib")
+        open(library, "w").close()
+        with open(os.path.join(self.dir, "wine/bin/wine"), "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = wineboot ] && exit 0\n'
+                    'echo "GAME overlay=${WINE_STEAM_OVERLAY:-none} dir=${WINE_STEAM_OVERLAY_DIR:+set}"\n')
+        steam_list = "/usr/lib/other.dylib:" + library
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", STEAM_DYLD_INSERT_LIBRARIES=steam_list)
+        self.assertEqual(status, 0)
+        self.assertIn("GAME overlay=%s dir=set\n" % library, log)
+        with open(os.path.join(self.dir, "home", "game-settings.json"), "w") as f:
+            json.dump({"123": {"overlay": "off"}}, f)
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", STEAM_DYLD_INSERT_LIBRARIES=steam_list)
+        self.assertEqual(status, 0)
+        self.assertIn("GAME overlay=none dir=\n", log)
+        self.assertNotIn("Steam passed no overlay library", log)
+        # no overlay library in Steam's list: nothing loaded, and nothing to say about it
+        os.remove(os.path.join(self.dir, "home", "game-settings.json"))
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", STEAM_DYLD_INSERT_LIBRARIES="/usr/lib/other.dylib")
+        self.assertIn("GAME overlay=none dir=\n", log)
+        self.assertNotIn("Steam passed no overlay library", log)
+
     def test_fex_keeps_its_code_cache_and_prunes_stale_ones(self):
         for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
             open(os.path.join(self.dir, "dlls", dll), "w").close()
@@ -1263,6 +1287,11 @@ class GameSettings(unittest.TestCase):
         said(sp.cmd_game, 20, ["reset"])
         self.assertEqual(sp.game_settings(), {10: {"controller": "playstation"}})
         self.assertEqual(self.env(30), {"WINE_MAC_RETINA": "auto"})     # a game nobody set anything for
+
+    def test_a_game_can_turn_the_steam_overlay_off(self):
+        said(sp.cmd_game, 10, ["set", "overlay", "off"])
+        self.assertEqual(sp.game_settings(), {10: {"overlay": "off"}})
+        self.assertEqual(self.env(10), {"PROTIUM_OVERLAY": "0", "WINE_MAC_RETINA": "auto"})
 
     def test_the_newer_opengl_of_a_game_is_one_variable(self):
         said(sp.cmd_game, 10, ["set", "opengl", "new"])

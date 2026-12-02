@@ -10,6 +10,13 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Changed
+
+- Steam's overlay (Shift+Tab) is now on in every game. Until now you turned it on game by
+  game. If a game misbehaves with it, untick "Open Steam's overlay in this game with
+  Shift+Tab" on the game's page in Protium's window, or in the game's entry in the menu bar
+  menu.
+
 ## [0.7.0] - 2026-12-01
 
 A newer OpenGL for the games that need one, turned on per game. The Mac's own OpenGL stops at

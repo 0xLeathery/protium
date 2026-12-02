@@ -2210,7 +2210,8 @@ GAME_SETTINGS = os.path.join(HOME_DIR, "game-settings.json")
 DETAILED_LOG = "+loaddll,+msgbox,+seh,+process"
 # name: {value: the variables it sets}. "default" for any of them takes the name out.
 GAME_CHOICES = {
-    "overlay": {"on": [("PROTIUM_OVERLAY", "1")], "all": [("PROTIUM_OVERLAY", "all")]},
+    # on is steamplay-run.sh's default since 2026-12-02; "on" stays valid for games set to it
+    "overlay": {"on": [("PROTIUM_OVERLAY", "1")], "all": [("PROTIUM_OVERLAY", "all")], "off": [("PROTIUM_OVERLAY", "0")]},
     "hud": {"on": [("MTL_HUD_ENABLED", "1")], "off": [("MTL_HUD_ENABLED", "0")]},
     "opengl": {"new": [("WINE_USE_EGL", "1")]},
     "controller": {"playstation": [("PROTON_DISABLE_HIDRAW", "0")], "plain": [("PROTON_NO_SDL", "1")]},

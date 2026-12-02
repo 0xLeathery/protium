@@ -158,7 +158,7 @@ func menuEntries(_ s: Shown) -> [Entry] {
         out.append(Entry(title: "Recent games", children: recent.map { game in
             var items: [Entry] = []
             if game.runsAs != "mac" {       // a Mac version runs without Protium: nothing of this is its
-                let overlay = game.settings["overlay"] != nil
+                let overlay = (game.settings["overlay"] as? String) != "off"
                 let own = game.settings["hud"] as? String
                 let frames = own == "on" || (own == nil && s.hud)
                 items = [Entry(title: "Steam overlay (Shift+Tab)", act: .overlay(game.app, !overlay), checked: overlay),
@@ -471,7 +471,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         gameSays = label("", size: 12, color: .secondaryLabelColor, wraps: true)
         versionPopup = popup(["Let Protium choose", "Its Windows version", "Its Mac version"], #selector(versionChanged))
         overlayCheckbox = NSButton(checkboxWithTitle: "Open Steam's overlay in this game with Shift+Tab", target: self, action: #selector(overlayChanged))
-        overlayCheckbox.toolTip = "Friends and chat, guides, the web browser and the game's Steam pages, over the game. It is new and has been played in few games; turn it off if a game misbehaves with it."
+        overlayCheckbox.toolTip = "Friends and chat, guides, the web browser and the game's Steam pages, over the game. On for every game unless you turn it off here; turn it off if a game misbehaves with it."
         openglCheckbox = NSButton(checkboxWithTitle: "Give this game a newer OpenGL (up to 4.6)", target: self, action: #selector(openglChanged))
         openglCheckbox.toolTip = "The Mac's own OpenGL stops at version 2.1 for most Windows games, and a game that needs a newer one doesn't start or shows nothing. With this on Protium gives the game an OpenGL of its own, up to 4.6. It is new and has been played in one game; turn it off if a game misbehaves with it. A game that doesn't draw with OpenGL takes no notice."
         hudPopup = popup(["As in every game", "On", "Off"], #selector(hudChoiceChanged))
@@ -628,7 +628,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         versionPopup.selectItem(at: ["proton": 1, "native": 2][game.choice] ?? 0)
         versionPopup.item(at: 1)?.isEnabled = game.windowsBuild
         versionPopup.item(at: 2)?.isEnabled = game.macBuild
-        overlayCheckbox.state = game.settings["overlay"] == nil ? .off : .on
+        overlayCheckbox.state = (game.settings["overlay"] as? String) == "off" ? .off : .on
         hudPopup.selectItem(at: ["on": 1, "off": 2][game.settings["hud"] as? String ?? ""] ?? 0)
         openglCheckbox.state = game.settings["opengl"] == nil ? .off : .on
         controllerPopup.selectItem(at: ["playstation": 1, "plain": 2][game.settings["controller"] as? String ?? ""] ?? 0)
@@ -931,7 +931,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    @objc func overlayChanged() { setGame(["set", "overlay", overlayCheckbox.state == .on ? "on" : "default"]) }
+    @objc func overlayChanged() { setGame(["set", "overlay", overlayCheckbox.state == .on ? "default" : "off"]) }
     @objc func openglChanged() { setGame(["set", "opengl", openglCheckbox.state == .on ? "new" : "default"]) }
     @objc func hudChoiceChanged() { setGame(["set", "hud", ["default", "on", "off"][hudPopup.indexOfSelectedItem]]) }
     @objc func controllerChanged() { setGame(["set", "controller", ["default", "playstation", "plain"][controllerPopup.indexOfSelectedItem]]) }
@@ -1325,7 +1325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .quit:
             NSApp.terminate(nil)
         case .overlay(let app, let on):
-            runQuiet(["game", String(app), "set", "overlay", on ? "on" : "default"]) { _, _ in self.refreshState() }
+            runQuiet(["game", String(app), "set", "overlay", on ? "default" : "off"]) { _, _ in self.refreshState() }
         case .gameHud(let app, let on):
             runQuiet(["game", String(app), "set", "hud", on ? "on" : "off"]) { _, _ in self.refreshState() }
         case .settings(let app):

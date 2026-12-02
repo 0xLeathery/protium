@@ -12,8 +12,8 @@
 # <library>/steamapps/compatdata/<app id>/pfx as Proton does, does what the game's install
 # scripts ask for, puts Valve's Windows client DLLs where steam_api looks for them, and starts
 # the game through Proton's steam.exe, so that lsteamclient connects it to the running Mac
-# Steam (login, ownership, stats and playtime). Steam's overlay is a trial, off unless
-# PROTIUM_OVERLAY turns it on for a game (below).
+# Steam (login, ownership, stats and playtime). Steam's overlay is on unless PROTIUM_OVERLAY
+# turns it off for a game (below).
 #
 # Environment overrides:
 #   WINE_INSTALL    the bundle (default: Protium.app's Contents/SharedSupport/runtime when this
@@ -71,12 +71,11 @@
 #   MTL_HUD_ENABLED 1 to have macOS draw its Metal performance HUD over the game: frames per
 #                   second and frame times, with lines DXMT adds. "macos/steamplay hud on" sets
 #                   it for every game.
-#   PROTIUM_OVERLAY 1 to have the game carry Steam's overlay (Shift+Tab), a trial: Wine's Mac
-#                   driver then loads Valve's overlay library, which Steam passes to this tool,
-#                   into the programs in the game's folder. "all" loads it into every program
-#                   of the session that shows windows (for a game whose programs are elsewhere).
-#                   Played in a Direct3D 11 game; Direct3D 9, Vulkan and Direct3D 12 games have
-#                   had test programs at most. Anything else, or not set: off.
+#   PROTIUM_OVERLAY whether the game carries Steam's overlay (Shift+Tab). 1 (the default, also
+#                   when not set): Wine's Mac driver loads Valve's overlay library, which Steam
+#                   passes to this tool, into the programs in the game's folder. "all" loads it
+#                   into every program of the session that shows windows (for a game whose
+#                   programs are elsewhere). 0 (or anything else): off.
 #
 # For one game, Protium's window sets these on the game's page ("macos/steamplay game <app id>
 # set ...", kept in game-settings.json; its "Extra settings" take any VAR=value line). A file
@@ -263,8 +262,9 @@ overlay_library() {    # the overlay library in the list Steam passed, when the 
 }
 unset WINE_STEAM_OVERLAY WINE_STEAM_OVERLAY_DIR
 overlay_lib=
-case ${PROTIUM_OVERLAY:-} in
-    1|all) overlay_lib=$(overlay_library) || echo "steamplay-run: PROTIUM_OVERLAY is set, but Steam passed no overlay library" >&2 ;;
+PROTIUM_OVERLAY=${PROTIUM_OVERLAY:-1}
+case $PROTIUM_OVERLAY in
+    1|all) overlay_lib=$(overlay_library) || true ;;     # none when Steam passed no library
 esac
 # fsync: the wineserver decides as it starts and the game's processes follow it, so this is set
 # before anything of Wine's runs here. A server that an earlier run left in the prefix keeps
