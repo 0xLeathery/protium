@@ -16,7 +16,7 @@ failed call to grow leaves the size as it was, on every system, so that the
 thread goes without counters instead.
 
 LOCAL TO THIS PORT, NOT FOR FEX. Applied by macos/build-fex.sh to
-github.com/athei/FEX at 8425ea974e072821c75969723efe49cca605200c. Written
+github.com/athei/FEX at 83d5b75d4cb50a739dfa4e72e51ba36605fcac8c. Written
 with an AI assistant (Claude). FEX takes no AI-generated code contributions
 (its CLAUDE.md, AGENTS.md and CONTRIBUTING.md), so this patch must not be
 sent to it as a pull request. What was found may be reported to its

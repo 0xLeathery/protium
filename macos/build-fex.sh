@@ -33,7 +33,7 @@
 #   BUILD_ROOT     (default ~/projects/proton-macos-build)
 #   TOOLCHAIN_DIR  (default ~/projects/proton-macos-toolchain/llvm-mingw-20261020-ucrt-macos-universal)
 #   FEX_REPO       (default https://github.com/athei/FEX)
-#   FEX_COMMIT     (default 8425ea974e072821c75969723efe49cca605200c, macos-patched on 2026-11-15)
+#   FEX_COMMIT     (default 83d5b75d4cb50a739dfa4e72e51ba36605fcac8c, macos-patched on 2026-11-28, on FEX-2611.1)
 #   FEX_SRC        (default $BUILD_ROOT/fex-src), cloned when missing
 #   FEX_DIST       (default $BUILD_ROOT/fex-dist)
 #   JOBS           build parallelism (default 12)
@@ -49,7 +49,7 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 BUILD_ROOT=${BUILD_ROOT:-$HOME/projects/proton-macos-build}
 TOOLCHAIN_DIR=${TOOLCHAIN_DIR:-$HOME/projects/proton-macos-toolchain/llvm-mingw-20261020-ucrt-macos-universal}
 FEX_REPO=${FEX_REPO:-https://github.com/athei/FEX}
-FEX_COMMIT=${FEX_COMMIT:-8425ea974e072821c75969723efe49cca605200c}
+FEX_COMMIT=${FEX_COMMIT:-83d5b75d4cb50a739dfa4e72e51ba36605fcac8c}
 FEX_SRC=${FEX_SRC:-$BUILD_ROOT/fex-src}
 FEX_DIST=${FEX_DIST:-$BUILD_ROOT/fex-dist}
 JOBS=${JOBS:-12}
