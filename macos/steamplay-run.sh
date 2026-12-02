@@ -280,10 +280,9 @@ fi
 # others then, and there is none here. PROTON_DISABLE_HIDRAW=0 in a game's env file gives that
 # game the controller as itself, PROTON_NO_SDL=1 turns SDL off for it.
 export PROTON_DISABLE_HIDRAW="${PROTON_DISABLE_HIDRAW:-1}"
-# FEX's cache of translated code. Without the second setting a 32-bit and a 64-bit process of
-# one game delete each other's files, as each takes the other's for stale.
+# FEX's cache of translated code. FEX deletes the caches of other FEX versions as it starts; a
+# game's 32-bit and 64-bit processes share one (since FEX 2611.1), so neither deletes the other's.
 export FEX_DISKCACHE="${FEX_DISKCACHE:-1}"
-export FEX_DISKCACHEPRUNESTALEENTRIES="${FEX_DISKCACHEPRUNESTALEENTRIES:-0}"
 # A game keeps the processor's x86 memory ordering in native code too, unless it says otherwise.
 # Giving it up and taking it back is two kernel traps (about 190 ns) at every call into Wine's
 # native side or the graphics driver: a quarter of The Last of Us Part II's processor time, a

@@ -931,6 +931,16 @@ class RunScriptLog(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("GAME tso=all\n", log)
 
+    def test_fex_keeps_its_code_cache_and_prunes_stale_ones(self):
+        for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
+            open(os.path.join(self.dir, "dlls", dll), "w").close()
+        with open(os.path.join(self.dir, "wine/bin/wine"), "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = wineboot ] && exit 0\n'
+                    'echo "GAME cache=${FEX_DISKCACHE:-unset} prune=${FEX_DISKCACHEPRUNESTALEENTRIES:-unset}"\n')
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1")
+        self.assertEqual(status, 0)
+        self.assertIn("GAME cache=1 prune=unset\n", log)     # FEX's own default: pruning on
+
 
 class DiagnoseGames(unittest.TestCase):
     """What Diagnostics says of the last games, from Steam's gameprocess_log as Steam writes it
