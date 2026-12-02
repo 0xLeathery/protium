@@ -67,11 +67,12 @@
 #      adapter's dedicated video memory (half of the GPU's working set with unified memory;
 #      three quarters of the Mac's memory before, which Call of Duty: WWII filled until the Mac
 #      swapped), and DXMT_VIDEO_MEMORY_BUDGET_MB=6000 makes it 6000 MB
-#  20  FEX's code cache: with FEX_DISKCACHE=1 and FEX_DISKCACHEPRUNESTALEENTRIES=0, as
-#      steamplay-run.sh sets them for games, jit_x64.exe (x86_64 and i386), callback_x64.exe and
+#  20  FEX's code cache: with FEX_DISKCACHE=1 and FEX's pruning of stale caches on, as
+#      steamplay-run.sh starts games, jit_x64.exe (x86_64 and i386), callback_x64.exe and
 #      sync_test.exe (x86_64 and i386) give the same results with a cold cache and a warm one,
-#      and the 64-bit and the 32-bit caches are both still there at the end (with pruning on,
-#      each mode's FEX deletes the other's, as their host features differ)
+#      and at the end there is one cache folder with a database for each width: both widths
+#      share it, so neither's pruning deletes the other's (FEX before 2611.1 gave each width a
+#      folder of its own, and pruning on made each delete the other's)
 #  21  display modes: display_modes_test.exe, x86_64, gets the display's modes in every format
 #      a display can be driven in, as many for B8G8R8X8 and R10G10B10_XR_BIAS_A2, which Metal
 #      cannot present, as for R8G8B8A8 (DXMT listed none for them before
@@ -416,7 +417,8 @@ fi
 if want 20; then
     cache=$EVIDENCE_DIR/item20-fex-diskcache
     rm -rf "$cache"; mkdir -p "$cache"
-    export FEX_DISKCACHE=1 FEX_DISKCACHEPRUNESTALEENTRIES=0 FEX_DISKCACHEPATH="$(winpath "$cache")\\"
+    export FEX_DISKCACHE=1 FEX_DISKCACHEPATH="$(winpath "$cache")\\"
+    unset FEX_DISKCACHEPRUNESTALEENTRIES
     ok=yes; lines=""
     for round in cold warm; do
         out=""
@@ -432,11 +434,13 @@ if want 20; then
         done
         eval "result_$round=\$out"
     done
-    unset FEX_DISKCACHE FEX_DISKCACHEPRUNESTALEENTRIES FEX_DISKCACHEPATH
+    unset FEX_DISKCACHE FEX_DISKCACHEPATH
     buckets=$(find "$cache" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
+    # one database for each process kind (RWCacheDB_<hash>.foz, beside its _idx.foz)
+    dbs=$(find "$cache" -mindepth 2 -maxdepth 2 -name 'RWCacheDB_*.foz' ! -name '*_idx.foz' | wc -l | tr -d ' ')
     case $result_cold in *"sorted 1"*"16/16 passed"*"16/16 passed"*) ;; *) ok=no ;; esac
-    [ "$result_cold" = "$result_warm" ] && [ "$buckets" -eq 2 ] || ok=no
-    lines="cold:$result_cold; warm $([ "$result_cold" = "$result_warm" ] && echo same || echo "DIFFERENT:$result_warm"); $buckets cache buckets"
+    [ "$result_cold" = "$result_warm" ] && [ "$buckets" -eq 1 ] && [ "$dbs" -ge 2 ] || ok=no
+    lines="cold:$result_cold; warm $([ "$result_cold" = "$result_warm" ] && echo same || echo "DIFFERENT:$result_warm"); $buckets cache folder(s), $dbs database(s)"
     [ $ok = yes ] && pass 20 "FEX code cache: $lines ($cache)" || fail 20 "FEX code cache: $lines ($cache)"
 fi
 
