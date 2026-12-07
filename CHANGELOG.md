@@ -16,6 +16,7 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   game. If a game misbehaves with it, untick "Open Steam's overlay in this game with
   Shift+Tab" on the game's page in Protium's window, or in the game's entry in the menu bar
   menu.
+- The Protium menu bar icon now matches the color of the other macOS menu bar icons.
 
 ### Fixed
 
