@@ -1,0 +1,66 @@
+#version 450
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer Data {
+    uint count;
+    uint outer_count;
+    uint inner_count;
+    uint seed;
+    uint flag;
+    uint out_basic;
+    uint out_uninit_loop;
+    uint out_nested_if_loop;
+} buf;
+
+void main() {
+    uint count = buf.count;
+    uint outer_count = buf.outer_count;
+    uint inner_count = buf.inner_count;
+    uint seed = buf.seed;
+    uint flag = buf.flag;
+
+    /* Case 1: standard loop-carried accumulator initialized before the loop. */
+    uint acc = seed;
+    for (uint i = 0u; i < count; ++i) {
+        acc = acc * 3u + (i + 1u);
+    }
+    buf.out_basic = acc;
+
+    /* Case 2: loop-carried variable with no initialization before the loop.
+     * In NIR this becomes a decl_reg whose load_reg/store_reg uses all live
+     * inside the loop body; declaring it inside the loop would end its
+     * lifetime on every iteration.
+     */
+    uint carried;
+    uint sum = 0u;
+    for (uint i = 0u; i < count; ++i) {
+        if (i == 0u) {
+            carried = seed + 5u;
+        } else {
+            sum += carried;
+            carried = carried * 3u + i;
+        }
+    }
+    buf.out_uninit_loop = sum;
+
+    /* Case 3: loop-carried variable used only inside an if-block inside nested
+     * loops, with no initialization before either loop. Its declaration must
+     * be hoisted outside the outermost enclosing loop.
+     */
+    uint nested_carried;
+    uint nested_sum = 0u;
+    for (uint outer = 0u; outer < outer_count; ++outer) {
+        for (uint inner = 0u; inner < inner_count; ++inner) {
+            if (flag != 0u) {
+                if (outer == 0u && inner == 0u) {
+                    nested_carried = seed + 7u;
+                } else {
+                    nested_sum += nested_carried;
+                    nested_carried = nested_carried + outer * 17u + inner + 1u;
+                }
+            }
+        }
+    }
+    buf.out_nested_if_loop = nested_sum;
+}
