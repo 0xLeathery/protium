@@ -148,6 +148,9 @@ for size in 16 32 128 256 512; do
     "$icon_work/make-icon" "$((size * 2))" "$icon_work/Protium.iconset/icon_${size}x${size}@2x.png"
 done
 iconutil -c icns -o "$C/Resources/Protium.icns" "$icon_work/Protium.iconset" || die "iconutil failed"
+swiftc -swift-version 5 -O -o "$icon_work/make-menubar-icon" "$SCRIPT_DIR/app/make-menubar-icon.swift"
+"$icon_work/make-menubar-icon" 18 "$C/Resources/ProtiumMenuBar.png"
+"$icon_work/make-menubar-icon" 36 "$C/Resources/ProtiumMenuBar@2x.png"
 rm -rf "$icon_work"
 cat >"$C/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

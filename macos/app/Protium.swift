@@ -1227,8 +1227,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let wanted = mayShowIcon && shown.menu == true
         if wanted && statusItem == nil {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-            if let icon = NSImage(contentsOf: contents.appendingPathComponent("Resources/Protium.icns")) {
-                icon.size = NSSize(width: 18, height: 18)
+            let resources = contents.appendingPathComponent("Resources")
+            func menuIconRep(_ name: String) -> NSBitmapImageRep? {
+                guard let data = try? Data(contentsOf: resources.appendingPathComponent(name)) else { return nil }
+                return NSBitmapImageRep(data: data)
+            }
+            if let standard = menuIconRep("ProtiumMenuBar.png"),
+               let retina = menuIconRep("ProtiumMenuBar@2x.png") {
+                let size = NSSize(width: 18, height: 18)
+                let icon = NSImage(size: size)
+                for rep in [standard, retina] {
+                    rep.size = size
+                    icon.addRepresentation(rep)
+                }
+                icon.isTemplate = true
                 item.button?.image = icon
             } else {
                 item.button?.title = "P"    // the binary outside an app, as the checks run it

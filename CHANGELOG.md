@@ -10,6 +10,10 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Changed
+
+- The Protium menu bar icon now matches the color of the other macOS menu bar icons.
+
 ## [0.7.0] - 2026-12-01
 
 A newer OpenGL for the games that need one, turned on per game. The Mac's own OpenGL stops at
