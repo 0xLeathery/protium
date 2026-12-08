@@ -148,6 +148,13 @@
 #      registers may change. FEX's ARM64EC module as of 29 Nov 2026 changed r12 across fyl2x and
 #      rbx across fsin (49 of 112 checks; its i386 side was right), which crashed the Alone at
 #      Sea demo (Godot 4.7, mingw's x87 log()) at start
+#  32  Godot 4's light tiles at 4 samples: vk_helper_test.exe, x86_64, no window, runs Godot's
+#      cluster loop (subgroupBroadcastFirst, subgroupBallot, break, inside "if
+#      (!gl_HelperInvocation)") at 1 and 4 samples into a framebuffer with no attachments: each
+#      invocation must be in its own ballot, and an invocation that is not a helper must set
+#      exactly its element's bit for its pixel. Metal runs such a shader once a sample and the
+#      loop went wrong in that branch (109924 of 262144 invocations missing from their own
+#      ballot), until Mesa patch 0007; the Alone at Sea demo showed black and bright squares
 # The build comes first ("build", which takes long and can be left out with CHECK_ITEMS); the test
 # programs are compiled on every run.
 #
@@ -205,7 +212,7 @@ mkdir -p "$EVIDENCE_DIR"
 RESULTS=()
 FAILED=0
 TODO=0
-CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31"}
+CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32"}
 want() { case " $CHECK_ITEMS " in *" $1 "*) return 0 ;; esac; return 1; }
 pass() { RESULTS+=("PASS  item $1: $2"); echo "PASS  item $1: $2"; }
 fail() { RESULTS+=("FAIL  item $1: $2"); echo "FAIL  item $1: $2"; FAILED=1; }
@@ -310,8 +317,8 @@ if true; then
     # and one second of Windows Media Video 8 with WMA 2, in ASF
     "$FFMPEG_CLI" -loglevel error -y -f lavfi -i color=c=0x3366cc:s=320x240:r=30:d=1 -f lavfi -i sine=f=440:d=1 \
         -c:v wmv2 -c:a wmav2 -shortest "$T/wmv2_wma2.wmv" >>"$T/build.log" 2>&1
-    # vk_pacing_test.exe is item 26's own, built there
-    n=$(ls "$T"/*.exe 2>/dev/null | grep -v -c '/vk_pacing_test\.exe$')
+    # vk_pacing_test.exe and vk_helper_test.exe are items 26's and 32's own, built there
+    n=$(ls "$T"/*.exe 2>/dev/null | grep -E -v -c '/vk_(pacing|helper)_test\.exe$')
     [ "$n" -eq 44 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
         && pass programs "44 test programs and 3 video files ($T)" || fail programs "$n of 44 test programs ($T/build.log)"
 fi
@@ -881,6 +888,22 @@ if want 30; then
 fi
 
 want 31 && two_arch 31 x87_regs_test '^x87 regs: 112 checks, 0 wrong'
+
+if want 32; then
+    log=$EVIDENCE_DIR/item32
+    MESA_SRC=${MESA_SRC:-$BUILD_ROOT/mesa-src}
+    if ! "$MINGW_BIN/x86_64-w64-mingw32-clang" -O2 -Wall -I"$MESA_SRC/include" -o "$T/vk_helper_test.exe" \
+            "$SCRIPT_DIR/vk_helper_test.c" >"$log.build" 2>&1; then
+        fail 32 "vk_helper_test.c did not build: $(head -1 "$log.build" | cut -c1-120) ($log.build)"
+    else
+        winrun "$log" "$T/vk_helper_test.exe"; s=$?
+        line=$(tr -d '\r' <"$log.out" | grep '^vk helper: [0-9]* cases' | head -1)
+        bad=$(tr -d '\r' <"$log.out" | grep -E '^vk helper: (pixels|ballot)' | grep -v -E ' 0 wrong | 0 not in their own ballot, 0 led from another tile$' | head -1)
+        [ $s -eq 0 ] && [ "$line" = "vk helper: 8 cases, 0 wrong" ] \
+            && pass 32 "'$line' ($log.out)" \
+            || fail 32 "'${line:-no result, exit $s}' ${bad:+first wrong: '$bad' }($log.out)"
+    fi
+fi
 
 if want 11; then
     bad=""; n=0
