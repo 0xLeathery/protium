@@ -10,6 +10,11 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-08
+
+Fixes for games made with Godot, and Protium's own name and icon where macOS showed a blank
+"Wine". Steam's overlay is now on in every game.
+
 ### Changed
 
 - Steam's overlay (Shift+Tab) is now on in every game. Until now you turned it on game by
@@ -25,6 +30,16 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   using whenever it did certain maths.
 - A game showed up as "Wine" with a blank icon in the Dock after it quit, in Game Mode's
   notice and in Apple Games. It now shows as Protium, with Protium's icon.
+- In some games made with Godot, such as the Alone at Sea demo, large black and bright
+  squares covered the picture. The lights in parts of the screen went missing because of
+  how the Mac's graphics chip runs a step Godot uses to find them.
+
+### Known problems
+
+- The fix for the squares in Godot games was checked with a test program that runs Godot's
+  own step. It has not yet been played in a game.
+- A game shows as Protium, not under its own name, in the Dock, in Game Mode's notice and
+  in Apple Games. Apple Games may list Protium twice.
 
 ## [0.7.0] - 2026-12-01
 
@@ -518,7 +533,8 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
 - `steamplay discover` ranks the games in your library by how likely they are to work, and says
   why.
 
-[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.0...macos-port
+[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.1...macos-port
+[0.7.1]: https://github.com/0xLeathery/protium/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/0xLeathery/protium/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/0xLeathery/protium/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/0xLeathery/protium/compare/v0.6.0...v0.6.1
