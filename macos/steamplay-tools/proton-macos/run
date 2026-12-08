@@ -13,6 +13,9 @@ LOG=${STEAMPLAY_TOOL_LOG:-$HOME/projects/proton-macos-build/evidence/steamplay/p
   env | grep -E '^(STEAM_COMPAT|STEAM_DYLD|SteamAppId|SteamGameId)' | sort; } >> "$LOG" 2>/dev/null
 verb=${1:-}; shift || true
 case $verb in
-    waitforexitandrun|run) exec "$PROTON_DIR/steamplay-launch" "$@" ;;
+    # waitforexitandrun: Steam waits for the game's session, and a session the run before left
+    # behind (Steam's Stop ended steam.exe first) is then waited on before this one starts.
+    waitforexitandrun) STEAMPLAY_WAIT_FOR_EXIT=1 exec "$PROTON_DIR/steamplay-launch" "$@" ;;
+    run) exec "$PROTON_DIR/steamplay-launch" "$@" ;;
     *) exit 0 ;;    # getcompatpath, getnativepath and the like: nothing to translate
 esac

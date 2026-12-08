@@ -116,6 +116,21 @@ failed=
 trap 'failed="line $LINENO: $BASH_COMMAND"' ERR
 trap 'status=$?; [ $status -eq 0 ] || echo "steamplay-run.sh: error: the game was not started: a step failed (status $status${failed:+, $failed})" >&2' EXIT
 
+# Waits for this prefix's wineserver, but no longer than $1 seconds: macOS has no timeout(1), and a
+# session Steam's Stop left behind must not hold the next start for good. Returns 0 when the
+# server ended in time.
+wineserver_wait() {
+    local pid killer status=0
+    "$WINE_INSTALL/bin/wineserver" -w </dev/null >/dev/null 2>&1 3>&- &
+    pid=$!
+    ( sleep "$1"; kill -TERM "$pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 3>&- &
+    killer=$!
+    wait "$pid" 2>/dev/null || status=$?
+    kill "$killer" 2>/dev/null || true
+    wait "$killer" 2>/dev/null || true
+    return "$status"
+}
+
 # This run's log, in the game's compatibility data folder, which Steam names: the five runs before
 # keep theirs, the newest as .prev.log and the oldest as .prev5.log (the next start is often how a
 # crash gets looked at, and telling whether a change made a game run better takes more than one
@@ -291,6 +306,14 @@ export FEX_DISKCACHE="${FEX_DISKCACHE:-1}"
 export FEX_HARDWARE_TSO_OFF="${FEX_HARDWARE_TSO_OFF:-none}"
 unset VK_DRIVER_FILES VK_ICD_FILENAMES VK_ADD_DRIVER_FILES PROTON_DISABLE_LSTEAMCLIENT
 
+# Steam starts a game with "waitforexitandrun", after the run before it: when Steam's Stop ended
+# that run's steam.exe first, its game or wineserver may still be in the prefix. This start waits
+# a little for them to go before it touches the prefix (macOS has no timeout(1), so a session that
+# hangs on its way out does not hold the start for good).
+if [ "${STEAMPLAY_WAIT_FOR_EXIT:-}" = 1 ] && [ -x "$WINE_INSTALL/bin/wineserver" ]; then
+    wineserver_wait 15 || log "the previous session in $prefix has not ended after 15 s; starting anyway"
+fi
+
 if [ ! -f "$prefix/system.reg" ]; then
     log "creating the prefix in $prefix"
     "$WINE_INSTALL/bin/wine" wineboot -u >&3 2>&3 3>&- || die "wineboot failed in $prefix (what it said is above)"
@@ -415,7 +438,8 @@ rm -f "$hang".*.txt
 started=$(date +%s)
 # One notice when a newer Protium is out, once per version; the game does not wait for it
 ("$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" version --notify) </dev/null >/dev/null 2>&1 &
-STEAMPLAY_GAME_ENV=$game_env_text STEAMPLAY_LOG_INODE=$log_inode "$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" \
+STEAMPLAY_GAME_ENV=$game_env_text STEAMPLAY_LOG_INODE=$log_inode STEAMPLAY_WINE_INSTALL=$WINE_INSTALL \
+    "$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" \
     record --after $$ "$appid" "$started" "$logfile" </dev/null >/dev/null 2>&1 &
 cd "$(dirname "$exe")"
 # steam.exe starts the game by its full Windows path (Wine's Z: drive is the host's /). It is
