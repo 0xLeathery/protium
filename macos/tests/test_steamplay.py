@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for the parts of macos/steamplay that work on text and numbers alone: Steam's VDF
 files as it reads and writes them, version numbers, what a game's runs say, the judgement of
-"discover", and the guard's limit. Nothing here touches Steam, its folder or the network.
+"discover", the guard's limit, and the clean-up of a game's Wine session (with stand-ins for
+wine). Nothing here touches Steam, its folder or the network.
 
     /usr/bin/python3 -B -m unittest macos/tests/test_steamplay.py
 
@@ -1516,6 +1517,165 @@ class RunningGames(unittest.TestCase):
 
     def test_no_folder_is_no_game(self):
         self.assertEqual(sp.running_games(), [])
+
+
+class SessionStop(unittest.TestCase):
+    """What "record --after" does when a game's steam.exe has ended before the rest of its Wine
+    session: the game itself and the wineserver are left behind in the prefix (Steam's Stop), and
+    the clean-up has to end them, but only that session's own prefix and only while it is still
+    the game that runs. The wineserver and wine it runs are stand-ins here; nothing of Wine or
+    Steam is touched."""
+
+    # A stand-in for wineserver, recording each call in the scene's state folder. "wineserver -w"
+    # waits for a session that the scene says is over: at once when it ended by itself, never when
+    # it is left behind. "-k" makes the server gone, as the real one would.
+    WINESERVER = """#!/bin/bash
+set -u
+state=${STEAMPLAY_STOP_TEST:?}
+printf 'wineserver %s prefix=%s\\n' "$*" "$WINEPREFIX" >> "$state/calls"
+case ${1:-} in
+    -k) : > "$state/gone" ;;
+    -w)
+        [ -e "$state/gone" ] && exit 0
+        if [ "$(cat "$state/scene")" = ended ]; then
+            : > "$state/gone"
+        else
+            exec sleep 30
+        fi ;;
+esac
+exit 0
+"""
+
+    # A stand-in for wine: "wineboot --end-session --shutdown" ends a session that was only slow
+    # (the scene "residual") and cannot end one that hangs (the scene "hang").
+    WINE = """#!/bin/bash
+set -u
+state=${STEAMPLAY_STOP_TEST:?}
+printf 'wine %s prefix=%s debug=%s\\n' "$*" "$WINEPREFIX" "${WINEDEBUG:-}" >> "$state/calls"
+case "$(cat "$state/scene")" in
+    residual) : > "$state/gone" ;;
+    hang) exec sleep 30 ;;
+esac
+exit 0
+"""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(dir=TEMP)
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.prefix = os.path.join(self.root, "pfx")
+        self.other = os.path.join(self.root, "other-pfx")
+        self.install = os.path.join(self.root, "wine")
+        self.state = os.path.join(self.root, "state")
+        self.logfile = os.path.join(self.root, "steamplay-run.log")
+        self.pid = 4242
+        for path in (self.prefix, self.other, self.state, os.path.join(self.install, "bin")):
+            os.makedirs(path, exist_ok=True)
+        self.stand_in("wineserver", self.WINESERVER)
+        self.stand_in("wine", self.WINE)
+        self.scene("ended")
+        with open(self.logfile, "w") as f:
+            f.write("fsync: up and running.\n")
+        patch = mock.patch.object(sp, "RUNNING_DIR", os.path.join(self.root, "running"))
+        patch.start()
+        self.addCleanup(patch.stop)
+        # the waiter's environment, as steamplay-run.sh gives it to "record --after"
+        patch = mock.patch.dict(os.environ, {
+            "STEAMPLAY_STOP_TEST": self.state, "WINEPREFIX": self.prefix,
+            "STEAMPLAY_WINE_INSTALL": self.install,
+            "STEAMPLAY_STOP_GRACE_SECONDS": "0.4", "STEAMPLAY_STOP_ENDSESSION_SECONDS": "0.4"})
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("WINE_INSTALL", None)
+        os.environ.pop("STEAMPLAY_LOG_INODE", None)
+        # this run's mark: the clean-up must not act when a later start has replaced it
+        self.mark(self.pid)
+
+    def stand_in(self, name, text):
+        path = os.path.join(self.install, "bin", name)
+        with open(path, "w") as f:
+            f.write(text)
+        os.chmod(path, 0o755)
+
+    def scene(self, name):
+        with open(os.path.join(self.state, "scene"), "w") as f:
+            f.write(name)
+
+    def mark(self, pid):
+        os.makedirs(sp.RUNNING_DIR, exist_ok=True)
+        with open(os.path.join(sp.RUNNING_DIR, "42.json"), "w") as f:
+            json.dump({"app": 42, "pid": pid, "start": 100, "log": self.logfile}, f)
+
+    def calls(self):
+        try:
+            with open(os.path.join(self.state, "calls")) as f:
+                return f.read().splitlines()
+        except OSError:
+            return []
+
+    def log_lines(self):
+        with open(self.logfile) as f:
+            return [line for line in f.read().splitlines() if line.startswith(":: steamplay:")]
+
+    def finish(self):
+        sp.finish_wine_session(42, self.pid, self.logfile)
+        return self.calls()
+
+    def test_a_session_that_ended_by_itself_is_left_alone(self):
+        calls = self.finish()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].startswith("wineserver -w "))
+        self.assertFalse(any("wineboot" in c for c in calls))
+        self.assertFalse(any("wineserver -k" in c for c in calls))
+        self.assertEqual(self.log_lines(), [])
+
+    def test_a_session_that_is_slow_to_go_is_asked_to_end(self):
+        self.scene("residual")
+        calls = self.finish()
+        self.assertEqual([c.split(" prefix=")[0] for c in calls],
+                         ["wineserver -w", "wine wineboot --end-session --shutdown", "wineserver -w"])
+        self.assertEqual([c for c in calls if "wineserver -k" in c], [])
+        line, = self.log_lines()
+        self.assertIn("wineboot --end-session --shutdown", line)
+        self.assertIn(self.prefix, line)
+
+    def test_a_session_that_hangs_is_ended_by_the_wineserver(self):
+        self.scene("hang")
+        started = time.time()
+        calls = self.finish()
+        self.assertLess(time.time() - started, 8)
+        self.assertEqual([c.split(" prefix=")[0] for c in calls],
+                         ["wineserver -w", "wine wineboot --end-session --shutdown", "wineserver -w",
+                          "wineserver -k", "wineserver -w"])
+        line, = self.log_lines()
+        self.assertIn("wineserver was stopped with -k", line)
+        self.assertIn(self.prefix, line)
+
+    def test_a_later_start_of_the_game_is_not_disturbed(self):
+        self.scene("hang")
+        self.mark(self.pid + 1)
+        self.assertEqual(self.finish(), [])
+        self.assertEqual(self.log_lines(), [])
+
+    def test_only_its_own_prefix_is_given_to_wine(self):
+        self.scene("residual")
+        calls = self.finish()
+        self.assertTrue(calls)
+        for line in calls:
+            self.assertIn("prefix=%s" % self.prefix, line)
+            self.assertNotIn(self.other, line)
+        self.assertEqual(os.environ["WINEPREFIX"], self.prefix)
+
+    def test_without_a_prefix_it_does_nothing(self):
+        os.environ.pop("WINEPREFIX")
+        self.assertEqual(self.finish(), [])
+
+    def test_without_a_wine_install_it_does_nothing(self):
+        os.environ.pop("STEAMPLAY_WINE_INSTALL")
+        self.assertEqual(self.finish(), [])
+
+    def test_without_a_wineserver_it_does_nothing(self):
+        os.remove(os.path.join(self.install, "bin", "wineserver"))
+        self.assertEqual(self.finish(), [])
 
 
 class AppState(unittest.TestCase):

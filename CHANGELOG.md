@@ -10,6 +10,12 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicking Stop in Steam could leave a game's process running in the background, keeping Steam
+  stuck on "Stopping" and the game in the Dock. Protium now waits briefly for the game to finish
+  shutting down and then ends the rest of that game's session.
+
 ## [0.7.1] - 2026-12-08
 
 Fixes for games made with Godot, and Protium's own name and icon where macOS showed a blank
