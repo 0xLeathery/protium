@@ -22,6 +22,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 - Some games made with Godot, such as the Alone at Sea demo, crashed a couple of seconds
   after starting. The x86 translator that runs Windows games mixed up a value the game was
   using whenever it did certain maths.
+- A game showed up as "Wine" with a blank icon in the Dock after it quit, in Game Mode's
+  notice and in Apple Games. It now shows as Protium, with Protium's icon.
 
 ## [0.7.0] - 2026-12-01
 

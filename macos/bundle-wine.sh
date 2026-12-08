@@ -438,8 +438,19 @@ log "host libraries in lib/external: $(ls "$extdir" | tr '\n' ' ')"
 ########################################################################
 # 4. The bundle
 ########################################################################
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 mv "$unixdir/wine" "$app/Contents/MacOS/wine"
+# Protium's icon, drawn by the same program as the app's (make-release.sh). The Dock, Game Mode's
+# notice and Apple Games show the bundle's name and icon for a game once it has quit, and every
+# game runs from this one bundle: its id is the one the loader's provisioning profile names.
+swiftc -swift-version 5 -O -o "$TMP_DIR/make-icon" "$SCRIPT_DIR/app/make-icon.swift" \
+    || die "could not build app/make-icon.swift"
+mkdir "$TMP_DIR/Protium.iconset"
+for size in 16 32 128 256 512; do
+    "$TMP_DIR/make-icon" "$size" "$TMP_DIR/Protium.iconset/icon_${size}x${size}.png"
+    "$TMP_DIR/make-icon" "$((size * 2))" "$TMP_DIR/Protium.iconset/icon_${size}x${size}@2x.png"
+done
+iconutil -c icns -o "$app/Contents/Resources/Protium.icns" "$TMP_DIR/Protium.iconset" || die "iconutil failed"
 [ -z "$LOADER_PROFILE" ] || cp "$LOADER_PROFILE" "$app/Contents/embedded.provisionprofile"
 # The keys of loader/wine_info.plist.in, which the loader also carries in its __info_plist
 # section; in a bundle this file is the one the system reads.
@@ -459,7 +470,11 @@ cat >"$app/Contents/Info.plist" <<EOF
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Wine</string>
+    <string>Protium</string>
+    <key>CFBundleDisplayName</key>
+    <string>Protium</string>
+    <key>CFBundleIconFile</key>
+    <string>Protium</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

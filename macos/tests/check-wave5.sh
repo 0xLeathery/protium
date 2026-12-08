@@ -155,6 +155,11 @@
 #      exactly its element's bit for its pixel. Metal runs such a shader once a sample and the
 #      loop went wrong in that branch (109924 of 262144 invocations missing from their own
 #      ballot), until Mesa patch 0007; the Alone at Sea demo showed black and bright squares
+#  33  the loader bundle a game runs from (wine.app) is shown as Protium: LaunchServices, which the
+#      Dock, Game Mode's notice and Apple Games read, registers it under the name Protium with an
+#      icon of at least 512 pixels, and its id is still the one the loader's provisioning profile
+#      names, with a valid signature. It was "Wine" without an icon (issue 19). LOADER_APP names
+#      another wine.app to look at
 # The build comes first ("build", which takes long and can be left out with CHECK_ITEMS); the test
 # programs are compiled on every run.
 #
@@ -212,7 +217,7 @@ mkdir -p "$EVIDENCE_DIR"
 RESULTS=()
 FAILED=0
 TODO=0
-CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32"}
+CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33"}
 want() { case " $CHECK_ITEMS " in *" $1 "*) return 0 ;; esac; return 1; }
 pass() { RESULTS+=("PASS  item $1: $2"); echo "PASS  item $1: $2"; }
 fail() { RESULTS+=("FAIL  item $1: $2"); echo "FAIL  item $1: $2"; FAILED=1; }
@@ -936,6 +941,34 @@ if want 11; then
     done
     [ -z "$bad" ] && pass 11 "$n lines added in $WAVE_FILES since $WINE_WAVE_BASE and the two lsteamclient files, all gone with __APPLE__ and WINE_MACOS_AARCH64 undefined (configure.ac: only the define)" \
         || fail 11 "$bad"
+fi
+
+if want 33; then
+    app=${LOADER_APP:-$INSTALL_DIR/lib/wine/aarch64-unix/wine.app}
+    # LaunchServices keeps the path with links resolved (~/projects can be a link to a disk)
+    app=$(cd "$app" && pwd -P)
+    lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    out=$EVIDENCE_DIR/item33-launchservices.txt
+    "$lsregister" -f "$app"
+    # the record of this path that LaunchServices made last (the highest unit number)
+    "$lsregister" -dump 2>/dev/null | awk -v path="$app" '
+        /^-{20,}/ { if (keep) last = rec; rec = ""; keep = 0; next }
+        { rec = rec $0 "\n" }
+        $1 == "path:" && index($0, path " (") { keep = 1 }
+        END { if (keep) last = rec; printf "%s", last }' >"$out"
+    name=$(sed -n 's/^name: *//p' "$out" | head -1)
+    shown=$(sed -n 's/^displayName: *//p' "$out" | head -1)
+    id=$(sed -n 's/^identifier: *//p' "$out" | head -1)
+    icon=$(sed -n 's/^icons: *//p' "$out" | head -1)
+    width=0
+    [ -n "$icon" ] && [ -f "$app/$icon" ] && width=$(sips -g pixelWidth "$app/$icon" 2>/dev/null | awk '/pixelWidth/ { print $2 }')
+    signed=$(codesign --verify --strict "$app" 2>&1 && echo valid)
+    if [ "$name" = Protium ] && [ "$shown" = Protium ] && [ "${width:-0}" -ge 512 ] \
+       && [ "$id" = com.redshot.proton.wine ] && [ "$signed" = valid ]; then
+        pass 33 "LaunchServices: name $name, display name $shown, icon $icon (${width} px), id $id, signature valid ($out)"
+    else
+        fail 33 "LaunchServices: name '${name}', display name '${shown}', icon '${icon:-none}' (${width:-0} px), id '${id}', signature: ${signed:-none} ($out)"
+    fi
 fi
 
 if want 12 && needs_unlocked 12; then
