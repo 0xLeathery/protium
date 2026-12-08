@@ -1,5 +1,5 @@
-# Protium's own checks that need no Mac: the unit tests of macos/steamplay, which also fail when
-# the README or macos/PARITY.md is not what macos/compat/games.json and parity.json say.
+# Run the macos/steamplay tests, including checks that the README and macos/PARITY.md
+# match macos/compat/games.json and parity.json.
 name: Protium checks
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   steamplay:
-    runs-on: ubuntu-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - name: Unit tests, and the documents against their data
