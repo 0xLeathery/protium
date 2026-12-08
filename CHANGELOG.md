@@ -17,6 +17,12 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   Shift+Tab" on the game's page in Protium's window, or in the game's entry in the menu bar
   menu.
 
+### Fixed
+
+- Some games made with Godot, such as the Alone at Sea demo, crashed a couple of seconds
+  after starting. The x86 translator that runs Windows games mixed up a value the game was
+  using whenever it did certain maths.
+
 ## [0.7.0] - 2026-12-01
 
 A newer OpenGL for the games that need one, turned on per game. The Mac's own OpenGL stops at
