@@ -32,6 +32,8 @@
 # Environment overrides:
 #   BUILD_ROOT      (default ~/projects/proton-macos-build)
 #   INSTALL_DIR     the Wine install to ship (default $BUILD_ROOT/install-aarch64)
+#   FEX_DIST        build-fex.sh's output (default $BUILD_ROOT/fex-dist); the install's FEX
+#                   modules must be the same files, or the release stops
 #   RELEASE_DIR     (default $BUILD_ROOT/release)
 #   VERSION         (default: macos/app/VERSION)
 #   SIGN_IDENTITY   (default: the first "Developer ID Application" identity in the keychain)
@@ -76,6 +78,19 @@ die() { echo "make-release.sh: error: $*" >&2; exit 1; }
 [ -x "$INSTALL_DIR/bin/wine" ] || die "no Wine install in $INSTALL_DIR (run macos/bundle-wine.sh)"
 loader_app=$INSTALL_DIR/lib/wine/aarch64-unix/wine.app
 [ -d "$loader_app" ] || die "no loader app in $INSTALL_DIR (bundle-wine.sh signs one with a profile)"
+# FEX: the install must carry what build-fex.sh built at its pin, which SOURCE.txt names. On
+# 2 Dec 2026 a bundle stopped before its FEX step and the install kept an older FEX whose
+# ARM64EC module broke registers across x87 maths (check-wave5 item 31).
+FEX_DIST=${FEX_DIST:-$BUILD_ROOT/fex-dist}
+fex_pin=$(sed -n 's/^FEX_COMMIT=\${FEX_COMMIT:-\([0-9a-f]*\)}$/\1/p' "$SCRIPT_DIR/build-fex.sh")
+[ -n "$fex_pin" ] || die "could not read FEX_COMMIT's default from macos/build-fex.sh"
+fex_head=$(git -C "$BUILD_ROOT/fex-src" rev-parse HEAD 2>/dev/null || true)
+[ "$fex_head" = "$fex_pin" ] || die "$BUILD_ROOT/fex-src is at ${fex_head:-nothing}, build-fex.sh pins $fex_pin: run macos/build-fex.sh"
+for f in aarch64-windows/libarm64ecfex.dll aarch64-unix/libarm64ecfex.so aarch64-windows/libwow64fex.dll aarch64-unix/libwow64fex.so; do
+    [ -f "$FEX_DIST/lib/wine/$f" ] || die "no $FEX_DIST/lib/wine/$f: run macos/build-fex.sh"
+    cmp -s "$FEX_DIST/lib/wine/$f" "$INSTALL_DIR/lib/wine/$f" \
+        || die "$INSTALL_DIR/lib/wine/$f is not the one in $FEX_DIST (FEX $fex_pin): run macos/bundle-wine.sh"
+done
 [ -x "$TOOLCHAIN_DIR/bin/llvm-strip" ] || die "no llvm-strip in $TOOLCHAIN_DIR/bin"
 [ -f "$PYTHON_TARBALL" ] || die "no $PYTHON_TARBALL: download $PYTHON_BUILD from github.com/astral-sh/python-build-standalone release 20261123"
 [ "$(shasum -a 256 "$PYTHON_TARBALL" | cut -d' ' -f1)" = "$PYTHON_SHA256" ] || die "$PYTHON_TARBALL does not have the pinned SHA-256"

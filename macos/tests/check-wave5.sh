@@ -141,12 +141,13 @@
 #      answer. Wine sends in the background what did not fit into the socket's buffer, and the
 #      thread that sent used to end in ntdll when that was done (a status block at an address
 #      that is not aligned): the Rockstar launcher's, uploading a Red Dead Redemption 2 save
-#  31  x87 maths keeps the caller's registers: x87_regs_test.exe, x86_64, puts a known value in
-#      each of rbx, rbp, rsi, rdi and r12-r15, runs fyl2x, fsin, fprem and the other x87
-#      instructions FEX does in C, and calls msvcrt's and ucrtbase's _errno, on one thread and
-#      then on six at once: none of the eight registers may change. FEX as of 29 Nov 2026
-#      changed r12 across fyl2x and rbx across fsin (49 of 112 checks), which crashed the Alone
-#      at Sea demo (Godot 4.7, mingw's x87 log()) at start
+#  31  x87 maths keeps the caller's registers: x87_regs_test.exe, x86_64 and i386, puts a known
+#      value in each callee-saved register (rbx, rbp, rsi, rdi, r12-r15; ebx, ebp, esi, edi),
+#      runs fyl2x, fsin, fprem and the other x87 instructions FEX does in C, and calls
+#      msvcrt's and ucrtbase's _errno, on one thread and then on six at once: none of those
+#      registers may change. FEX's ARM64EC module as of 29 Nov 2026 changed r12 across fyl2x and
+#      rbx across fsin (49 of 112 checks; its i386 side was right), which crashed the Alone at
+#      Sea demo (Godot 4.7, mingw's x87 log()) at start
 # The build comes first ("build", which takes long and can be left out with CHECK_ITEMS); the test
 # programs are compiled on every run.
 #
@@ -299,7 +300,7 @@ if true; then
     cc x86_64 server_end_test.exe server_end_test.c
     cc x86_64 frame_cause_test.exe frame_cause_test.c -ld3d11 -ld3dcompiler -ldxguid -luuid -luser32
     cc x86_64 server_latency_test.exe server_latency_test.c
-    cc x86_64 x87_regs_test.exe x87_regs_test.c
+    for a in x86_64 i686; do cc $a x87_regs_test_$a.exe x87_regs_test.c; done
     for a in x86_64 i686; do cc $a sock_upload_test_$a.exe sock_upload_test.c -lws2_32; done
     # one second of a single colour with a tone, as H.264/AAC and VP9/Opus
     "$FFMPEG_CLI" -loglevel error -y -f lavfi -i color=c=0x3366cc:s=320x240:r=30:d=1 -f lavfi -i sine=f=440:d=1 \
@@ -311,8 +312,8 @@ if true; then
         -c:v wmv2 -c:a wmav2 -shortest "$T/wmv2_wma2.wmv" >>"$T/build.log" 2>&1
     # vk_pacing_test.exe is item 26's own, built there
     n=$(ls "$T"/*.exe 2>/dev/null | grep -v -c '/vk_pacing_test\.exe$')
-    [ "$n" -eq 43 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
-        && pass programs "43 test programs and 3 video files ($T)" || fail programs "$n of 43 test programs ($T/build.log)"
+    [ "$n" -eq 44 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
+        && pass programs "44 test programs and 3 video files ($T)" || fail programs "$n of 44 test programs ($T/build.log)"
 fi
 
 if [ ! -x "$WINE" ]; then
@@ -879,13 +880,7 @@ if want 30; then
     [ $ok = yes ] && pass 30 "sock_upload_test$lines ($log-*)" || fail 30 "sock_upload_test$lines ($log-*)"
 fi
 
-if want 31; then
-    log=$EVIDENCE_DIR/item31
-    winrun "$log" "$T/x87_regs_test.exe"; s=$?
-    line=$(tail -1 "$log.out" | tr -d '\r')
-    [ $s -eq 0 ] && [ "$line" = "x87 regs: 112 checks, 0 wrong" ] && pass 31 "x87_regs_test: '$line' ($log.*)" \
-        || fail 31 "x87_regs_test: '${line:-no line, exit $s}'$(grep -a 'want' "$log.out" | head -2 | tr -d '\r' | sed 's/^/ [/; s/$/]/' | tr -d '\n') ($log.*)"
-fi
+want 31 && two_arch 31 x87_regs_test '^x87 regs: 112 checks, 0 wrong'
 
 if want 11; then
     bad=""; n=0
