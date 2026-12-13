@@ -24,6 +24,15 @@ jobs:
             echo "=== $f"; grep -vE '^\s*(//|$)' "$h/$f" | grep -vE '^\s*\*|/\*\*' | head -120 || true
           done
           grep -n 'newArchiveWithURL\|newPipelineDataSetSerializer' "$h/MTLDevice.h" || true
+      - name: Ways to keep a compiled library (SDK)
+        run: |
+          h=$(xcrun --show-sdk-path)/System/Library/Frameworks/Metal.framework/Headers
+          grep -n -i 'serializ\|URL\|NSData\|dispatch_data' "$h/MTLLibrary.h" "$h/MTLDynamicLibrary.h" "$h/MTL4LibraryDescriptor.h" \
+            "$h/MTL4BinaryFunction.h" "$h/MTL4BinaryFunctionDescriptor.h" "$h/MTLBinaryArchive.h" "$h/MTL4Compiler.h" || true
+          grep -n 'newLibraryWith\|newDynamicLibrary\|newBinaryArchive' "$h/MTLDevice.h" || true
+          grep -n -B2 -A12 'interface MTL4BinaryFunctionDescriptor' "$h/MTL4BinaryFunctionDescriptor.h" || true
+          grep -n -B2 -A20 'protocol MTLDynamicLibrary' "$h/MTLDynamicLibrary.h" || true
+          grep -n -A6 'MTLLibraryType\b' "$h/MTLLibrary.h" | head -40 || true
       - name: Archive probe (skipped without Metal 4)
         run: bash macos/tests/check-metal-archive.sh 16
       - name: Steamplay unit tests
