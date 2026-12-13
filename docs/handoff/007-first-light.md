@@ -36,3 +36,26 @@ With 0009, launch 1 wrote each pipeline's MSL to `~/.cache/mesa_shader_cache` (M
 1. Parse the cache blobs properly (`info` size, then the length-prefixed MSL), and time `xcrun metal -c` on each fragment and vertex source to rank them. Alternatively, run launch 2 with `KK_SLOW_DUMP` and get the slow pipelines directly.
 2. Read the 20 to 27 s shaders for what makes Metal slow. Candidates [Guessing]: very large unrolled loops, huge switch or bounds-check code from robustness, or big constant arrays.
 3. Fix the slow MSL pattern in KosmicKrisp's NIR → MSL. Separately, consider the per-game Metal binary archive (shader-cache thread) so that the pre-load is paid once.
+
+## Slow shaders, measured offline (13 Dec, after launch 1)
+
+`tools/extract.py` pulled every Metal source that launch 1 wrote to Mesa's disk cache: 2996 distinct sources (1680 fragment, 668 vertex, 648 compute), **3.5 GB of MSL in all**. 639 are over 1 MB and 104 are over 10 MB. The largest is a 17 MB fragment shader with 330,000 lines. `msl-sizes.txt` lists them all. The sources themselves stay on the Mac in `proton-macos-build/evidence/007-first-light/msl/`.
+
+`tools/mtlc.m` compiles one source through `newLibraryWithSource` with the same options KosmicKrisp uses (MSL 4.1, fast math). It adds a nonce comment so that Metal's cache can't answer. Results on an M4 Pro, one compile at a time:
+
+| shader | size | as generated | declarations moved to first assignment |
+|---|---|---|---|
+| 00646.frag | 17.2 MB | 59.7 s | 20.5 s |
+| 00868.frag | 14.5 MB | 35.8 s | 14.5 s |
+| 02444.frag | ~1 MB | 3.2 s | 2.3 s |
+| 01402.kern | | 0.5 s | |
+| 01855.frag | | 0.36 s | |
+
+**Finding [Certain for these three]:** `nir_to_msl` declares every SSA value at the top of the function. 00646.frag has 133,783 locals, 114,000 lines of declarations at depth 1. When each value is declared where it is first assigned (`tools/inline_decls.py`: one assignment, all uses later and inside the same block), Metal compiles the big shaders **2.5 to 2.9 times faster** and the mid-size one 1.35 times faster. Output is the same program, since only declaration placement changes.
+
+Removing the 8,000 `#pragma METAL fp math_mode(safe)` blocks did not help (35.8 → 39.5 s).
+
+Shape of the big shaders [Likely]: fully unrolled min/max sampling loops (about 2,700 `sample` calls, each wrapped in `if (descriptor ok) sample else 0`), plus 20,000 selects. The unrolling looks like it is in the game's DXIL itself (KosmicKrisp's `max_unroll_iterations` is 0). This is not proven without the DXIL.
+
+### Fix to make
+In `src/kosmickrisp/compiler/nir_to_msl.c`, emit an SSA def as `T tN = expr;` at its definition when it dominates all its uses in structured scope (same block, or nested inside it, later). Keep the top-of-function declaration only for values used across sibling blocks, such as phis or values defined inside an if and used after it. This is a KosmicKrisp change, so it gets a Mesa patch in our series (0012 or later, after the archive work) and should be checked with the vk tests in check-wave5 plus a 007 launch.
