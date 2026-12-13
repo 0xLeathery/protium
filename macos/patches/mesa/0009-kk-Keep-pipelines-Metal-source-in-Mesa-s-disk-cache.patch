@@ -1,0 +1,125 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] kk: Keep pipelines' Metal source in Mesa's disk cache
+
+KosmicKrisp never opened Mesa's disk cache, so every start of a game
+translated each pipeline from SPIR-V through NIR to Metal source again.
+vkd3d-proton keeps only SPIR-V in its own cache and leaves the rest to the
+driver's ("we expect the driver cache deals with PSO blobs"), so for D3D12
+games nothing kept that step between starts.
+
+The device now opens the disk cache as Asahi's and NVK's drivers do, and the
+Vulkan runtime keeps each shader's serialized Metal source there. A later
+start makes the Metal pipeline from that source, and Metal's own cache can
+then find the compiled code. The generated source also depends on the GPU
+family, the MSL version, the workarounds in use and the debug and
+experimental options, so all of them are part of the key.
+
+The device also gets the Vulkan runtime's own pipeline cache, as theirs have,
+for pipelines made without a VkPipelineCache; without it those never reached
+the disk cache.
+
+Generated-by: LLM
+
+---
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1044,7 +1044,42 @@
+    memcpy(pdev->vk.properties.shaderBinaryUUID, blake3, VK_UUID_SIZE);
+ }
+ 
++/* Mesa's disk cache keeps each pipeline's Metal source, so a later start
++ * skips SPIR-V to NIR to MSL; Metal's own cache then finds the compiled code.
++ * vkd3d-proton keeps SPIR-V alone and leaves the rest to the driver's cache.
++ * The source also depends on the GPU family, the MSL version, the workarounds
++ * in use and the debug and experimental options, so all of them are part of
++ * the key.
++ */
+ static void
++kk_physical_device_init_disk_cache(struct kk_physical_device *pdev)
++{
++#ifdef ENABLE_SHADER_CACHE
++   struct kk_instance *instance = kk_physical_device_instance(pdev);
++
++   char renderer[32];
++   snprintf(renderer, sizeof(renderer), "KK_A%u_MSL%u",
++            pdev->info.gpu_apple_family, (unsigned)pdev->info.msl_version);
++
++   char timestamp[2 * sizeof(instance->driver_build_sha) + 1];
++   for (unsigned i = 0; i < sizeof(instance->driver_build_sha); i++)
++      snprintf(&timestamp[2 * i], 3, "%02x", instance->driver_build_sha[i]);
++
++   const uint64_t options[] = {
++      pdev->settings.disabled_workarounds,
++      (uint64_t)kk_mesa_debug_flags,
++      (uint64_t)kk_mesa_experimental_flags,
++   };
++   blake3_hash hash;
++   _mesa_blake3_compute(options, sizeof(options), hash);
++   uint64_t driver_flags;
++   memcpy(&driver_flags, hash, sizeof(driver_flags));
++
++   pdev->vk.disk_cache = disk_cache_create(renderer, timestamp, driver_flags);
++#endif
++}
++
++static void
+ kk_physical_device_free_disk_cache(struct kk_physical_device *pdev)
+ {
+ #ifdef ENABLE_SHADER_CACHE
+@@ -1256,6 +1291,7 @@
+       goto fail_mtl_dev;
+ 
+    kk_physical_device_init_pipeline_cache(pdev);
++   kk_physical_device_init_disk_cache(pdev);
+ 
+    uint64_t sysmem_size_B = kk_get_sysmem_heap_size(pdev);
+    if (sysmem_size_B == 0) {
+@@ -1308,6 +1344,7 @@
+    return VK_SUCCESS;
+ 
+ fail_disk_cache:
++   kk_physical_device_free_disk_cache(pdev);
+    vk_physical_device_finish(&pdev->vk);
+ fail_mtl_dev:
+    mtl_release(pdev->mtl_dev_handle);
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -350,6 +350,17 @@
+       dev->has_queue = true;
+    }
+ 
++   /* Pipelines made without a VkPipelineCache go through this one, which
++    * reaches Mesa's disk cache */
++   struct vk_pipeline_cache_create_info cache_info = {
++      .weak_ref = true,
++   };
++   dev->vk.mem_cache = vk_pipeline_cache_create(&dev->vk, &cache_info, NULL);
++   if (dev->vk.mem_cache == NULL) {
++      result = VK_ERROR_OUT_OF_HOST_MEMORY;
++      goto fail_queue;
++   }
++
+    result = kk_device_init_meta(dev);
+    if (result != VK_SUCCESS)
+       goto fail_mem_cache;
+@@ -416,6 +427,9 @@
+ fail_meta:
+    kk_device_finish_meta(dev);
+ fail_mem_cache:
++   vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL);
++   dev->vk.mem_cache = NULL;
++fail_queue:
+    if (dev->has_queue) {
+       kk_queue_finish(dev, &dev->queue);
+       dev->has_queue = false;
+@@ -452,6 +466,7 @@
+ 
+    /* Meta first since it may destroy Vulkan objects */
+    kk_device_finish_meta(dev);
++   vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL);
+    kk_device_finish_lib(dev);
+    kk_query_table_finish(dev, &dev->occlusion_queries);
+    kk_destroy_sampler_heap(dev, &dev->samplers);
