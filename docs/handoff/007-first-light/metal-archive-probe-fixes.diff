@@ -1,0 +1,37 @@
+--- /Users/annon/projects/proton-macos-build/wt-archive/macos/tests/metal_archive_probe.m	2026-12-13 14:39:46
++++ metal_archive_probe.m	2026-12-13 14:41:00
+@@ -34,12 +34,12 @@
+ static NSString *make_src(int i, int body)
+ {
+    NSMutableString *s = [NSMutableString stringWithFormat:
+-      @"#include <metal_stdlib>\nusing namespace metal;\n"
++      @"// salt %s\n#include <metal_stdlib>\nusing namespace metal;\n"
+        "struct V { float4 p [[position]]; float2 uv; };\n"
+        "vertex V vs_main(uint vid [[vertex_id]], constant float4 *b [[buffer(0)]]) {\n"
+        "  V o; o.p = b[vid] * %d.0; o.uv = o.p.xy; return o; }\n"
+        "fragment float4 fs_main(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler sm [[sampler(0)]], constant float4 *c [[buffer(0)]]) {\n"
+-       "  float4 a = float4(%d.0, 1.0, 0, 1);\n", i + 1, i];
++       "  float4 a = float4(%d.0, 1.0, 0, 1);\n", getenv("SALT") ? getenv("SALT") : "", i + 1, i];
+    for (int k = 0; k < body; k++)
+       [s appendFormat:@"  a = fma(a, t.sample(sm, in.uv + float2(%d.0/97.0, a.x)), c[%d]); a = sin(a) * %d.0 + cos(a.yzwx);\n",
+                       k, k % 16, (i * 31 + k) % 13 + 1];
+@@ -80,7 +80,7 @@
+       id<MTL4PipelineDataSetSerializer> ser = nil;
+       if (record) {
+          MTL4PipelineDataSetSerializerDescriptor *sd = [MTL4PipelineDataSetSerializerDescriptor new];
+-         sd.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors |
++         sd.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries; //
+                             MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+          ser = [dev newPipelineDataSetSerializerWithDescriptor:sd];
+          if (!ser)
+--- /Users/annon/projects/proton-macos-build/wt-archive/macos/tests/check-metal-archive.sh	2026-12-13 14:39:46
++++ check-metal-archive.sh	2026-12-13 14:41:00
+@@ -29,7 +29,7 @@
+ clear_cache
+ run compile - 0 "$N"                        # cold, no archive
+ run compile - 0 "$N"                        # Metal's own cache warm
+-find "$cache_root" -maxdepth 2 -type d -name com.apple.metal 2>/dev/null | sed 's/^/metal cache: /'
++find "$cache_root" -maxdepth 2 -type d -name com.apple.metal 2>/dev/null | sed 's/^/metal cache: /' | tail -0 || true
+ clear_cache
+ run record "$work/a.mtl4a" 0 "$N"           # cold, recording
+ ls -l "$work/a.mtl4a" 2>/dev/null || find "$work/a.mtl4a" -type f -exec ls -l {} +

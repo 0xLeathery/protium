@@ -59,3 +59,17 @@ Shape of the big shaders [Likely]: fully unrolled min/max sampling loops (about 
 
 ### Fix to make
 In `src/kosmickrisp/compiler/nir_to_msl.c`, emit an SSA def as `T tN = expr;` at its definition when it dominates all its uses in structured scope (same block, or nested inside it, later). Keep the top-of-function declaration only for values used across sibling blocks, such as phis or values defined inside an if and used after it. This is a KosmicKrisp change, so it gets a Mesa patch in our series (0012 or later, after the archive work) and should be checked with the vk tests in check-wave5 plus a 007 launch.
+
+## check-metal-archive.sh on the M4 Pro (13 Dec, wip/metal-archive at 54c232ef)
+
+As committed, the script stops early, for two reasons:
+1. `serializeAsArchiveAndFlushToURL` returns NO with no error when the serializer has `CaptureDescriptors | CaptureBinaries`. With `CaptureBinaries` alone it writes an archive.
+2. The `find ... | sed` line fails under `set -euo pipefail` because some cache folders can't be read.
+
+Metal also answers repeat runs from a cache that `clear_cache` does not reach, so the probe source now takes a `SALT` env. `metal-archive-probe-fixes.diff` has all three changes.
+
+With the fixes (SALT set, N=16, BODY=40), the script PASSES:
+- **The archive alone finds 16 of 16** pipelines it recorded. [Certain]
+- **Q1: a write empties the serializer's record.** `d.mtl4a.half` holds the first 16. The final `d.mtl4a` holds only the second 16; its first miss is pipeline 0. So 0012's "rewrite the whole file at each write" loses everything before the last write. It must keep each write as its own file, or merge. [Certain]
+- **Q2: a process's record includes pipelines it found in a lookup archive.** `c` recorded 0..31 through `b` (which held 16..31) and holds all 32. [Certain]
+- Q3: the probe's shaders are too small to split the cost. The 007 numbers above answer it instead: the library step alone takes 36 to 60 s on the biggest shaders, and an archive does not skip that step.
