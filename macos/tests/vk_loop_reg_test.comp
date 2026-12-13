@@ -1,0 +1,23 @@
+#version 450
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) buffer B { uint n; uint cond[64]; float data[64]; float outv[4]; };
+void main()
+{
+    float last;
+    uint lasti;
+    vec2 lastv;
+    float acc = 0.0, acc2 = 0.0, acc3 = 0.0;
+    for (uint i = 0u; i < n; i++) {
+        if (cond[i] != 0u) {
+            acc += last;
+            acc2 = max(acc2, float(lasti));
+            acc3 += lastv.x * lastv.y;
+        }
+        last = data[i];
+        lasti = uint(data[i]) * 3u;
+        lastv = vec2(data[i], 2.0);
+    }
+    outv[0] = acc;
+    outv[1] = acc2;
+    outv[2] = acc3;
+}

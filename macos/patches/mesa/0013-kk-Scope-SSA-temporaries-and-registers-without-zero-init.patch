@@ -25,11 +25,16 @@ llvm::report_bad_alloc_error.
    within the defining lexical scope, and emit cross-scope temporaries
    and decl_reg registers at the earliest CF node of their lowest common
    enclosing lexical scope instead of function entry.
+4. Declare a register whose uses all sit inside a loop before the
+   outermost such loop. A loop-header phi whose source from before the
+   loop is undef gets no copy in nir_convert_from_ssa, so the register
+   then carries a value between passes with every load and store inside
+   the loop; declared in the loop body it would start afresh each pass.
 
 Generated-by: LLM
 ---
 diff --git a/src/kosmickrisp/compiler/msl_private.h b/src/kosmickrisp/compiler/msl_private.h
-index 17946d7..8586970 100644
+index 17946d7edb2..8586970ba4e 100644
 --- a/src/kosmickrisp/compiler/msl_private.h
 +++ b/src/kosmickrisp/compiler/msl_private.h
 @@ -36,6 +36,8 @@ struct nir_to_msl_ctx {
@@ -42,7 +47,7 @@ index 17946d7..8586970 100644
     struct io_slot_info outputs_info[NUM_TOTAL_VARYING_SLOTS];
  };
 diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
-index 8129349..15e7eff 100644
+index 81293491303..e46e297ddc9 100644
 --- a/src/kosmickrisp/compiler/nir_to_msl.c
 +++ b/src/kosmickrisp/compiler/nir_to_msl.c
 @@ -8,6 +8,7 @@
@@ -249,7 +254,7 @@ index 8129349..15e7eff 100644
     switch (node->type) {
     case nir_cf_node_block: {
        nir_block *block = nir_cf_node_as_block(node);
-@@ -2581,33 +2705,229 @@ msl_gather_info(struct nir_to_msl_ctx *ctx, struct nir_to_msl_options *options)
+@@ -2581,33 +2705,245 @@ msl_gather_info(struct nir_to_msl_ctx *ctx, struct nir_to_msl_options *options)
     }
  }
  
@@ -439,6 +444,22 @@ index 8129349..15e7eff 100644
 +            if (lca < 0)
 +               continue;
 +
++            /* A register can carry a value from one pass of a loop to the
++             * next with every load and store inside the loop: a loop-header
++             * phi whose source from before the loop is undef gets no copy in
++             * nir_convert_from_ssa. Declared inside the loop body it would
++             * start afresh at every pass, so declare it before the outermost
++             * loop that holds its uses.
++             */
++            int outer_loop = -1;
++            for (int s = lca; s >= 0; s = scopes[s].parent) {
++               if (scopes[s].owner_cf_node &&
++                   scopes[s].owner_cf_node->type == nir_cf_node_loop)
++                  outer_loop = s;
++            }
++            if (outer_loop >= 0)
++               lca = scopes[outer_loop].parent;
++
 +            nir_cf_node *first_node = NULL;
 +            uintptr_t best_order = UINTPTR_MAX;
 +            nir_foreach_use(src, &decl->def) {
@@ -497,7 +518,7 @@ index 8129349..15e7eff 100644
              }
              if (!instrinsic_needs_dest_type(intr))
                 continue;
-@@ -2617,32 +2937,36 @@ predeclare_ssa_values(struct nir_to_msl_ctx *ctx, nir_function_impl *impl)
+@@ -2617,32 +2953,36 @@ predeclare_ssa_values(struct nir_to_msl_ctx *ctx, nir_function_impl *impl)
           case nir_instr_type_tex: {
              nir_tex_instr *tex = nir_instr_as_tex(instr);
              def = &tex->def;
@@ -554,7 +575,7 @@ index 8129349..15e7eff 100644
           }
        }
     }
-@@ -2713,10 +3037,12 @@ nir_to_msl(nir_shader *shader, struct nir_to_msl_options *options)
+@@ -2713,10 +3053,12 @@ nir_to_msl(nir_shader *shader, struct nir_to_msl_options *options)
     ctx.indentlevel++;
     msl_emit_output_var(&ctx, shader);
     emit_local_vars(&ctx, shader);

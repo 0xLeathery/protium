@@ -160,6 +160,11 @@
 #      icon of at least 512 pixels, and its id is still the one the loader's provisioning profile
 #      names, with a valid signature. It was "Wine" without an icon (issue 19). LOADER_APP names
 #      another wine.app to look at
+#  35  a value a loop carries between passes, with nothing set before the loop, is kept:
+#      vk_loop_reg_test.exe, x86_64, no window, with MESA_KK_DEBUG=msl; its three values must come
+#      out right and msl_loop_check.py must find no register declared inside a loop and read there
+#      before it is set (Mesa patch 0013 declared such a register in the loop body until it was
+#      told to declare it before the loop)
 # The build comes first ("build", which takes long and can be left out with CHECK_ITEMS); the test
 # programs are compiled on every run.
 #
@@ -217,7 +222,7 @@ mkdir -p "$EVIDENCE_DIR"
 RESULTS=()
 FAILED=0
 TODO=0
-CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33"}
+CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 35"}
 want() { case " $CHECK_ITEMS " in *" $1 "*) return 0 ;; esac; return 1; }
 pass() { RESULTS+=("PASS  item $1: $2"); echo "PASS  item $1: $2"; }
 fail() { RESULTS+=("FAIL  item $1: $2"); echo "FAIL  item $1: $2"; FAILED=1; }
@@ -323,7 +328,7 @@ if true; then
     "$FFMPEG_CLI" -loglevel error -y -f lavfi -i color=c=0x3366cc:s=320x240:r=30:d=1 -f lavfi -i sine=f=440:d=1 \
         -c:v wmv2 -c:a wmav2 -shortest "$T/wmv2_wma2.wmv" >>"$T/build.log" 2>&1
     # vk_pacing_test.exe and vk_helper_test.exe are items 26's and 32's own, built there
-    n=$(ls "$T"/*.exe 2>/dev/null | grep -E -v -c '/vk_(pacing|helper)_test\.exe$')
+    n=$(ls "$T"/*.exe 2>/dev/null | grep -E -v -c '/vk_(pacing|helper|loop_reg)_test\.exe$')
     [ "$n" -eq 44 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
         && pass programs "44 test programs and 3 video files ($T)" || fail programs "$n of 44 test programs ($T/build.log)"
 fi
@@ -968,6 +973,22 @@ if want 33; then
         pass 33 "LaunchServices: name $name, display name $shown, icon $icon (${width} px), id $id, signature valid ($out)"
     else
         fail 33 "LaunchServices: name '${name}', display name '${shown}', icon '${icon:-none}' (${width:-0} px), id '${id}', signature: ${signed:-none} ($out)"
+    fi
+fi
+
+if want 35; then
+    log=$EVIDENCE_DIR/item35
+    MESA_SRC=${MESA_SRC:-$BUILD_ROOT/mesa-src}
+    if ! "$MINGW_BIN/x86_64-w64-mingw32-clang" -O2 -Wall -I"$MESA_SRC/include" -o "$T/vk_loop_reg_test.exe" \
+            "$SCRIPT_DIR/vk_loop_reg_test.c" >"$log.build" 2>&1; then
+        fail 35 "vk_loop_reg_test.c did not build: $(head -1 "$log.build" | cut -c1-120) ($log.build)"
+    else
+        MESA_KK_DEBUG=msl MESA_SHADER_CACHE_DISABLE=true winrun "$log" "$T/vk_loop_reg_test.exe"; s=$?
+        line=$(tr -d '\r' <"$log.out" | grep '^loop test: [0-9]* cases' | head -1)
+        msl=$(python3 "$SCRIPT_DIR/msl_loop_check.py" "$log.err"); m=$?
+        [ $s -eq 0 ] && [ "$line" = "loop test: 3 cases, 0 wrong" ] && [ $m -eq 0 ] \
+            && pass 35 "'$line', '$msl' ($log.out)" \
+            || fail 35 "'${line:-no result, exit $s}', '$msl' ($log.out, $log.err)"
     fi
 fi
 
