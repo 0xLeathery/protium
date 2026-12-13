@@ -1571,6 +1571,18 @@ def install_script_steps(root, scripts):
     return steps
 
 
+def registry_views(key):
+    """Where reg.exe writes an install script's key, as (key, view) pairs. A plain key goes into
+    both the 64-bit and the 32-bit view, as Steam leaves it to the game which it reads. Steam's
+    HKEY_LOCAL_MACHINE_WOW64_32 and _WOW64_64 name one view only, and reg.exe knows neither
+    name ("Invalid system key", Jedi: Survivor)."""
+    head, sep, rest = key.partition("\\")
+    for suffix, view in (("_WOW64_32", "/reg:32"), ("_WOW64_64", "/reg:64")):
+        if head.upper().endswith(suffix):
+            return [(head[:-len(suffix)] + sep + rest, view)]
+    return [(key, "/reg:64"), (key, "/reg:32")]
+
+
 def cmd_installscript(appid, dry_run, again, mark_done):
     root, scripts = install_scripts(appid)
     if root is None:
@@ -1605,7 +1617,7 @@ def cmd_installscript(appid, dry_run, again, mark_done):
             return None
 
     def reg_add(key, name, kind, data):
-        for view in ("/reg:64", "/reg:32"):
+        for key, view in registry_views(key):
             run(["reg", "add", key, "/v", name, "/t", kind, "/d", data, "/f", view])
 
     status = 0

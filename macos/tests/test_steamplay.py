@@ -1109,6 +1109,19 @@ class SharedInstallScripts(unittest.TestCase):
         self.assertTrue(steps[0][4].endswith("\\Steamworks Shared\\_CommonRedist\\vcredist\\2015\\x64.cmd"))
 
 
+class RegistryViews(unittest.TestCase):
+    """An install script's registry key goes to the view it names, under a name reg.exe knows."""
+
+    def test_views(self):
+        self.assertEqual(sp.registry_views("HKEY_LOCAL_MACHINE_WOW64_32\\SOFTWARE\\Respawn\\Jedi Survivor"),
+                         [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Respawn\\Jedi Survivor", "/reg:32")])
+        self.assertEqual(sp.registry_views("HKEY_LOCAL_MACHINE_WOW64_64\\SOFTWARE\\Respawn"),
+                         [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Respawn", "/reg:64")])
+        self.assertEqual(sp.registry_views("HKEY_LOCAL_MACHINE\\SOFTWARE\\Origin Games\\198300"),
+                         [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Origin Games\\198300", "/reg:64"),
+                          ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Origin Games\\198300", "/reg:32")])
+
+
 class RecordEnd(unittest.TestCase):
     """How a run ended is the game's: a crash of an install step before it started is not."""
 
