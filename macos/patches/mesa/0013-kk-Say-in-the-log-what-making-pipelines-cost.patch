@@ -1,0 +1,244 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] kk: Say in the log what making pipelines cost
+
+A D3D12 game that showed no frame for three and a half minutes at every
+start kept Metal's compiler busy just as long on its second and third start,
+yet wrote nothing new to Metal's cache. KK_COMPILE_STATS=<seconds> now puts
+a line on stderr at most that often while pipelines are made, and one with
+the totals when the device goes away: how many render and compute pipelines,
+how long they took, how many Metal compiled (longer than 5 ms; one found in
+its cache takes well under one), how many refused indirect command buffers
+and the time of those refused attempts, and how many shaders came from a
+pipeline cache.
+
+Generated-by: LLM
+
+---
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -32,6 +32,11 @@
+ #include "vk_graphics_state.h"
+ #include "vk_nir_convert_ycbcr.h"
+ #include "vk_pipeline.h"
++
++#include "util/os_misc.h"
++#include "util/os_time.h"
++#include "util/simple_mtx.h"
++#include "util/u_atomic.h"
+ 
+ static const nir_shader_compiler_options *
+ kk_get_nir_options(struct vk_physical_device *vk_pdev, mesa_shader_stage stage,
+@@ -2170,7 +2175,125 @@
+ 
+    return nir;
+ }
++
++/* Compile statistics, for finding out how much of a start goes to Metal's
++ * compiler and whether its cache was used. KK_COMPILE_STATS=<seconds> turns
++ * them on: one line goes to stderr at most that often while pipelines are
++ * being made, and one more with the totals when the device goes away.
++ *
++ * A pipeline that Metal finds in its cache takes well under a millisecond, so
++ * one that takes longer than KK_COMPILE_STATS_HIT_MS is counted as compiled.
++ * A render pipeline is first asked for with indirect command buffer support;
++ * when Metal refuses that, the time of the refused attempt is counted apart,
++ * as it is lost. Shaders "from a cache" came from a pipeline cache (the
++ * application's or Mesa's disk cache) and skipped SPIR-V to MSL.
++ */
++#define KK_COMPILE_STATS_HIT_MS 5.0
+ 
++struct kk_compile_counts {
++   uint32_t render, compute, compiled, refused, from_cache;
++   double seconds, compiled_seconds, refused_seconds, max_seconds;
++};
++
++static struct {
++   simple_mtx_t mutex;
++   int interval; /* seconds; 0: off; -1: not read yet */
++   int64_t last_line;
++   struct kk_compile_counts line, total;
++} kk_compile_stats = {
++   .mutex = SIMPLE_MTX_INITIALIZER,
++   .interval = -1,
++};
++
++static bool
++kk_compile_stats_enabled(void)
++{
++   int interval = p_atomic_read(&kk_compile_stats.interval);
++   if (interval < 0) {
++      const char *option = os_get_option("KK_COMPILE_STATS");
++      interval = option ? MAX2(atoi(option), 0) : 0;
++      p_atomic_set(&kk_compile_stats.interval, interval);
++   }
++   return interval > 0;
++}
++
++static void
++kk_compile_counts_print(const char *what, const struct kk_compile_counts *c)
++{
++   fprintf(stderr,
++           "MESA: info: KosmicKrisp: %s: %u render and %u compute pipelines "
++           "in %.2f s (longest %.0f ms); %u compiled by Metal (%.2f s), the "
++           "rest found in its cache; %u refused indirect command buffers "
++           "(%.2f s lost); %u shaders from a cache\n",
++           what, c->render, c->compute, c->seconds, c->max_seconds * 1000.0,
++           c->compiled, c->compiled_seconds, c->refused, c->refused_seconds,
++           c->from_cache);
++}
++
++static void
++kk_compile_counts_add(struct kk_compile_counts *c, bool render,
++                      double seconds, double refused_seconds)
++{
++   if (render)
++      c->render++;
++   else
++      c->compute++;
++   c->seconds += seconds;
++   c->max_seconds = MAX2(c->max_seconds, seconds);
++   if ((seconds - refused_seconds) * 1000.0 > KK_COMPILE_STATS_HIT_MS) {
++      c->compiled++;
++      c->compiled_seconds += seconds - refused_seconds;
++   }
++   if (refused_seconds > 0.0) {
++      c->refused++;
++      c->refused_seconds += refused_seconds;
++   }
++}
++
++static void
++kk_compile_stats_note(bool render, int64_t start_ns, double refused_seconds)
++{
++   int64_t now = os_time_get_nano();
++   double seconds = (now - start_ns) / 1e9;
++
++   simple_mtx_lock(&kk_compile_stats.mutex);
++   kk_compile_counts_add(&kk_compile_stats.line, render, seconds,
++                         refused_seconds);
++   kk_compile_counts_add(&kk_compile_stats.total, render, seconds,
++                         refused_seconds);
++   if (kk_compile_stats.last_line == 0)
++      kk_compile_stats.last_line = now;
++   if (now - kk_compile_stats.last_line >=
++       (int64_t)kk_compile_stats.interval * 1000000000ll) {
++      kk_compile_counts_print("pipelines made", &kk_compile_stats.line);
++      memset(&kk_compile_stats.line, 0, sizeof(kk_compile_stats.line));
++      kk_compile_stats.last_line = now;
++   }
++   simple_mtx_unlock(&kk_compile_stats.mutex);
++}
++
++static void
++kk_compile_stats_note_from_cache(void)
++{
++   if (!kk_compile_stats_enabled())
++      return;
++   simple_mtx_lock(&kk_compile_stats.mutex);
++   kk_compile_stats.line.from_cache++;
++   kk_compile_stats.total.from_cache++;
++   simple_mtx_unlock(&kk_compile_stats.mutex);
++}
++
++void
++kk_compile_stats_print_totals(void)
++{
++   if (!kk_compile_stats_enabled())
++      return;
++   simple_mtx_lock(&kk_compile_stats.mutex);
++   if (kk_compile_stats.total.render + kk_compile_stats.total.compute)
++      kk_compile_counts_print("pipelines made in all", &kk_compile_stats.total);
++   simple_mtx_unlock(&kk_compile_stats.mutex);
++}
++
+ static VkResult
+ kk_compile_compute_pipeline(struct kk_device *device,
+                             const struct msl_compile_data *data,
+@@ -2178,6 +2301,8 @@
+                             mtl_compute_pipeline_state **pipe)
+ {
+    struct kk_physical_device *pdev = kk_device_physical(device);
++   const bool stats = kk_compile_stats_enabled();
++   const int64_t start = stats ? os_time_get_nano() : 0;
+ 
+    mtl_library *library = mtl_new_library(
+       device->mtl_compiler_handle, data->code, pdev->info.msl_version,
+@@ -2194,6 +2319,9 @@
+ 
+    if (pipeline == NULL)
+       return VK_ERROR_INVALID_SHADER_NV;
++
++   if (stats)
++      kk_compile_stats_note(false, start, 0.0);
+ 
+    *pipe = pipeline;
+ 
+@@ -2434,6 +2562,9 @@
+ {
+    struct kk_physical_device *pdev = kk_device_physical(device);
+    mtl_render_pipeline_state *render = NULL;
++   const bool stats = kk_compile_stats_enabled();
++   const int64_t start = stats ? os_time_get_nano() : 0;
++   double refused_seconds = 0.0;
+ 
+    uint32_t raster_stages = vs->info.vs.additional_stages_bits &
+                             BITFIELD_MASK(MESA_SHADER_FRAGMENT);
+@@ -2503,8 +2634,11 @@
+    if (icb && *icb) {
+       mtl_render_pipeline_descriptor_set_support_indirect_command_buffers(
+          pipeline_descriptor, true);
++      const int64_t icb_start = stats ? os_time_get_nano() : 0;
+       render = mtl_new_render_pipeline(device->mtl_compiler_handle,
+                                        pipeline_descriptor, false);
++      if (render == NULL && stats)
++         refused_seconds = (os_time_get_nano() - icb_start) / 1e9;
+       if (render == NULL) {
+          /* Metal refuses indirect command buffers for some shaders ("AGX:
+           * second-level indirections not handled in EI uniform ABI") */
+@@ -2517,6 +2651,9 @@
+    if (render == NULL)
+       render = mtl_new_render_pipeline(device->mtl_compiler_handle,
+                                        pipeline_descriptor, true);
++
++   if (stats && render != NULL)
++      kk_compile_stats_note(true, start, refused_seconds);
+ 
+    mtl_release(pipeline_descriptor);
+    mtl_release(fragment_function);
+@@ -3367,6 +3504,8 @@
+    if (blob->overrun)
+       return vk_error(dev, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
+ 
++   kk_compile_stats_note_from_cache();
++
+    struct kk_shader *shader = vk_shader_zalloc(
+       &dev->vk, &kk_shader_ops, info.stage, pAllocator, sizeof(*shader));
+    if (shader == NULL)
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index adfc0bbfb2d..486b4b1a78f 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -205,6 +205,9 @@ bool kk_nir_lower_poly(struct nir_shader *nir);
+ 
+ mtl_render_pipeline_state *kk_shader_get_stats_pipeline(struct kk_device *dev,
+                                                         struct kk_shader *vs);
++
++/* KK_COMPILE_STATS: the line with the process's totals */
++void kk_compile_stats_print_totals(void);
+ bool kk_nir_lower_null_images(nir_shader *nir);
+ 
+ bool kk_nir_lower_textures(nir_shader *nir);
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -454,6 +454,8 @@
+ 
+    if (!dev)
+       return;
++
++   kk_compile_stats_print_totals();
+ 
+    /* End capture before we start releasing resources. Otherwise, Metal capture
+     * may run into issues. */
