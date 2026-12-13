@@ -220,7 +220,14 @@ export STEAM_COMPAT_CLIENT_INSTALL_PATH="$CLIENT_DIR"
 export STEAM_COMPAT_INSTALL_PATH="$game_dir"
 export STEAM_COMPAT_LIBRARY_PATHS="$library/steamapps"
 export SteamAppId=$appid SteamGameId=$appid SteamOverlayGameId=$appid
-export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
+# .NET (mscoree) runs on the Wine Mono this Wine came with; a runtime without it has .NET off, as
+# before. Gecko (mshtml), Wine's web engine, is not shipped and stays off.
+mono_support="$WINE_INSTALL/share/wine/mono/wine-mono/support/winemono-support.msi"
+if [ -f "$mono_support" ]; then
+    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mshtml=}"
+else
+    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
+fi
 # What the player chose for this game in Protium's window ("macos/steamplay game"), as lines of
 # "export NAME=value", and with them whether a game is told a HiDPI screen's pixels or its points
 # ("macos/steamplay hires"). Wine's Mac driver reads that in every process, and all that run in a
@@ -324,6 +331,21 @@ fi
 if [ ! -f "$prefix/system.reg" ]; then
     log "creating the prefix in $prefix"
     "$WINE_INSTALL/bin/wine" wineboot -u >&3 2>&3 3>&- || die "wineboot failed in $prefix (what it said is above)"
+fi
+# Wine Mono's support package (the .NET Framework's registry entries and stand-in files) goes
+# into each prefix once, and again when the runtime brings a different one: a prefix made with
+# .NET off never got it, and without it .NET code finds no runtime ("error reading registry key
+# for installroot"), e.g. the EA app's installer (issue 1).
+if [ -f "$mono_support" ] && [[ $WINEDLLOVERRIDES != *mscoree* ]]; then
+    mono_stamp=$(cksum <"$mono_support")
+    if [ "$(cat "$prefix/steamplay-wine-mono.txt" 2>/dev/null)" != "$mono_stamp" ]; then
+        log "installing Wine Mono's support package in the prefix"
+        if WINEDEBUG=-all "$WINE_INSTALL/bin/wine" msiexec /i "Z:${mono_support//\//\\}" /qn >&3 2>&3 3>&-; then
+            printf '%s\n' "$mono_stamp" >"$prefix/steamplay-wine-mono.txt"
+        else
+            log "Wine Mono's support package did not install: .NET games and installers may fail"
+        fi
+    fi
 fi
 # Proton's wine.inf registers its fonts by file name (arial.ttf, tahoma.ttf, ...), and Proton's
 # script links the files into the prefix's Fonts folder. DirectWrite lists what it finds there

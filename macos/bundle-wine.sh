@@ -56,6 +56,9 @@
 #   GST_DIST        output of build-gstreamer.sh (default $BUILD_ROOT/gst-dist); when Wine was
 #                   built with it, the GStreamer libraries winegstreamer links, its plugins and its
 #                   plugin scanner go into lib/external, where ntdll.so points GStreamer
+#   WINE_MONO_TARBALL  Wine Mono's release, Wine's .NET runtime (default
+#                   $BUILD_ROOT/third-party/wine-mono/wine-mono-11.2.0-x86.tar.xz, from
+#                   github.com/madewokherd/wine-mono/releases), checked against its pinned SHA-256
 #   MTLD3D_TARBALL  mtld3d's release, Direct3D 9 on Metal (default
 #                   $BUILD_ROOT/third-party/mtld3d/mtld3d-v0.15.3.tar.xz, from
 #                   github.com/athei/mtld3d at the version and SHA-256 that Mach9 pins); when it is
@@ -99,6 +102,8 @@ BRIDGE_DIST=${BRIDGE_DIST:-$BUILD_ROOT/steam-bridge-dist}
 GST_DIST=${GST_DIST:-$BUILD_ROOT/gst-dist}
 MTLD3D_TARBALL=${MTLD3D_TARBALL:-$BUILD_ROOT/third-party/mtld3d/mtld3d-v0.15.3.tar.xz}
 MTLD3D_SHA256=038f00c9d868a2fcb71034dac645df1fa1500a4b4056f845e400e777e7a4a294
+WINE_MONO_TARBALL=${WINE_MONO_TARBALL:-$BUILD_ROOT/third-party/wine-mono/wine-mono-11.2.0-x86.tar.xz}
+WINE_MONO_SHA256=c9fb2e2823acf30b000b8806177db0f40751786136dd3f8fb2be7897b1643d06
 HOST_DYLIBS=${HOST_DYLIBS:-libfreetype.6.dylib libgnutls.30.dylib libgmp.10.dylib libgcrypt.20.dylib libSDL2-2.0.0.dylib}
 WOW64=${WOW64:-auto}
 VULKAN_DIST=${VULKAN_DIST:-$BUILD_ROOT/vulkan-dist}
@@ -297,6 +302,23 @@ if [ -f "$MTLD3D_TARBALL" ]; then
     log "installed mtld3d $(basename "$MTLD3D_TARBALL" .tar.xz | sed 's/^mtld3d-//') in place of Wine's d3d9"
 else
     log "no mtld3d release at $MTLD3D_TARBALL: Direct3D 9 stays Wine's own"
+fi
+
+# Wine Mono, Wine's .NET runtime, as Proton ships it: games and installers with .NET code need it
+# (the EA app's installer stops with error 1603 at a .NET step without it, issue 1). It goes
+# where Wine's mscoree looks first, share/wine/mono/wine-mono, a folder name without a version,
+# so any release at least as new as the one this Wine asks for is taken. It is Windows code only
+# (x86 and x86-64 PE files and .NET assemblies), nothing to sign.
+monodir=$INSTALL_DIR/share/wine/mono
+rm -rf "$monodir"
+if [ -f "$WINE_MONO_TARBALL" ]; then
+    [ "$(shasum -a 256 "$WINE_MONO_TARBALL" | cut -d' ' -f1)" = "$WINE_MONO_SHA256" ] || die "$WINE_MONO_TARBALL does not have the pinned SHA-256"
+    mkdir -p "$monodir/wine-mono"
+    tar -C "$monodir/wine-mono" --strip-components 1 -xf "$WINE_MONO_TARBALL"
+    [ -f "$monodir/wine-mono/support/winemono-support.msi" ] || die "no support/winemono-support.msi in $WINE_MONO_TARBALL"
+    log "installed $(basename "$WINE_MONO_TARBALL" -x86.tar.xz) in share/wine/mono"
+else
+    log "no Wine Mono at $WINE_MONO_TARBALL: games and installers that need .NET will fail"
 fi
 
 # Proton's Steam bridge: lsteamclient, which ntdll puts behind Valve's Windows steamclient DLLs
