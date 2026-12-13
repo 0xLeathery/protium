@@ -45,10 +45,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Homebrew tools Mesa's build needs
-        run: brew install llvm spirv-llvm-translator spirv-tools bison ninja pkg-config python
+        run: brew install llvm spirv-llvm-translator spirv-tools bison ninja pkg-config python glslang
       - name: Build Mesa
         run: |
           export BUILD_ROOT=$RUNNER_TEMP/build JOBS=$(sysctl -n hw.ncpu) MIN_FREE_GB=5
           macos/build-mesa.sh || { tail -80 $BUILD_ROOT/mesa-build.*.log; exit 1; }
       - name: Exports of the driver
         run: nm -gU $RUNNER_TEMP/build/mesa-dist/lib/libvulkan_kosmickrisp.dylib | grep -c ' T ' ; nm -u $RUNNER_TEMP/build/mesa-dist/lib/libvulkan_kosmickrisp.dylib | grep -i 'objc_setAssociatedObject\|sysctlbyname'
+      - name: MSL determinism test builds (it cannot run here)
+        run: |
+          clang -O1 -Wall -I$RUNNER_TEMP/build/mesa-src/include -o $RUNNER_TEMP/kk_msl_test macos/tests/kk_msl_test.c
+          for s in heavy.comp heavy.vert heavy.frag; do
+            glslangValidator -V --target-env vulkan1.3 -o $RUNNER_TEMP/$s.spv macos/tests/msl-determinism/$s
+          done
+          $RUNNER_TEMP/kk_msl_test $RUNNER_TEMP/build/mesa-dist/lib/libvulkan_kosmickrisp.dylib $RUNNER_TEMP/heavy.comp.spv || true
