@@ -1123,6 +1123,17 @@ class RegistryViews(unittest.TestCase):
                           ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Origin Games\\198300", "/reg:32")])
 
 
+class QuietInstaller(unittest.TestCase):
+    """The EA app's installer runs with no window that waits for a click; other programs as asked."""
+
+    def test_quiet(self):
+        ea = "Z:\\Games\\Jedi Survivor\\Origin\\redist\\internal\\EAappInstaller.exe"
+        self.assertEqual(sp.quiet_installer(ea, ["EAX_LAUNCH_CLIENT=0", "IGNORE_INSTALLED=1"]),
+                         ["/quiet", "EAX_LAUNCH_CLIENT=0", "IGNORE_INSTALLED=1"])
+        self.assertEqual(sp.quiet_installer(ea, ["/passive"]), ["/passive"])
+        self.assertEqual(sp.quiet_installer("Z:\\x\\DXSETUP.exe", ["/silent"]), ["/silent"])
+
+
 class RecordEnd(unittest.TestCase):
     """How a run ended is the game's: a crash of an install step before it started is not."""
 

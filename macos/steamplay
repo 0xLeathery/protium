@@ -1565,10 +1565,21 @@ def install_script_steps(root, scripts):
                     while get(entry, "process %d" % number):
                         program = expand(get(entry, "process %d" % number))
                         arguments = command_words(expand(get(entry, "command %d" % number) or ""))
+                        arguments = quiet_installer(program, arguments)
                         steps.append(("run", done_key, name if number == 1 else "%s %d" % (name, number),
                                       done_value, program, arguments))
                         number += 1
     return steps
+
+
+def quiet_installer(program, arguments):
+    """The arguments to run an install script's program with. The EA app's installer, which EA
+    games' scripts run before their first start, shows a window that waits for a click; Steam
+    starts a game without one. Given /quiet it installs with no window (issue 1)."""
+    name = program.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if name == "eaappinstaller.exe" and not any(a.lower() in ("/quiet", "/passive", "/silent") for a in arguments):
+        return ["/quiet"] + arguments
+    return arguments
 
 
 def registry_views(key):
