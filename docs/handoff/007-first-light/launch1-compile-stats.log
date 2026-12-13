@@ -1,0 +1,31 @@
+:: this game's Wine is /Users/annon/projects/proton-macos-build/install-unused-rt, as /Users/annon/Library/Application Support/SteamPlay/env.5283790 says (not /Users/annon/projects/proton-macos-build/install-aarch64)
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+MESA: info: KosmicKrisp: pipelines made: 207 render and 900 compute pipelines in 5.48 s (longest 1796 ms); 152 compiled by Metal (4.33 s), the rest found in its cache; 4 refused indirect command buffers (0.00 s lost); 0 shaders from a cache
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+MESA: info: KosmicKrisp: pipelines made: 130 render and 1 compute pipelines in 158.44 s (longest 20521 ms); 122 compiled by Metal (158.06 s), the rest found in its cache; 4 refused indirect command buffers (0.36 s lost); 0 shaders from a cache
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+MESA: info: KosmicKrisp: pipelines made: 121 render and 0 compute pipelines in 231.79 s (longest 27225 ms); 115 compiled by Metal (231.15 s), the rest found in its cache; 2 refused indirect command buffers (0.63 s lost); 0 shaders from a cache
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+MESA: info: KosmicKrisp: pipelines made: 146 render and 2 compute pipelines in 190.68 s (longest 24626 ms); 140 compiled by Metal (190.32 s), the rest found in its cache; 2 refused indirect command buffers (0.35 s lost); 0 shaders from a cache
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+MESA: info: KosmicKrisp: pipelines made: 130 render and 0 compute pipelines in 227.82 s (longest 24421 ms); 123 compiled by Metal (227.54 s), the rest found in its cache; 2 refused indirect command buffers (0.27 s lost); 0 shaders from a cache
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+MESA: info: KosmicKrisp: pipelines made: 103 render and 3 compute pipelines in 189.63 s (longest 23077 ms); 95 compiled by Metal (189.41 s), the rest found in its cache; 3 refused indirect command buffers (0.21 s lost); 0 shaders from a cache
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+AGX: second-level indirections not handled in EI uniform ABI
+MESA: info: KosmicKrisp: pipelines made: 105 render and 1 compute pipelines in 226.57 s (longest 22592 ms); 97 compiled by Metal (225.90 s), the rest found in its cache; 5 refused indirect command buffers (0.66 s lost); 0 shaders from a cache
+AGX: second-level indirections not handled in EI uniform ABI

@@ -1,0 +1,353 @@
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+index 581505872ce..a62018d313b 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -6,6 +6,9 @@
+  */
+ 
+ #include "kk_queue.h"
++
++#include <stdio.h>
++#include <unistd.h>
+ #include "kk_buffer.h"
+ #include "kk_cmd_buffer.h"
+ #include "kk_device.h"
+@@ -21,6 +24,10 @@
+ 
+ #include "vk_cmd_queue.h"
+ #include "wsi_common_metal_layer.h"
++#include "kosmickrisp/bridge/mtl_device.h"
++
++static void kk_queue_capture_on_trigger(struct kk_device *dev, bool present,
++                                        bool committed);
+ 
+ struct kk_commit_data {
+    struct kk_queue *queue;
+@@ -532,6 +539,9 @@ kk_queue_submit_locked(struct kk_queue *queue, struct vk_queue_submit *submit)
+       struct kk_cmd_buffer *cmd_buffer =
+          container_of(submit->command_buffers[i], struct kk_cmd_buffer, vk);
+ 
++      bool presents = cmd_buffer->drawable != NULL;
++      kk_queue_capture_on_trigger(dev, presents, false);
++
+       if (cmd_buffer->drawable) {
+          mtl_command_queue_wait_for_drawable(queue->mtl_handle,
+                                              cmd_buffer->drawable);
+@@ -573,6 +583,7 @@ kk_queue_submit_locked(struct kk_queue *queue, struct vk_queue_submit *submit)
+          mtl_release(cmd_buffer->drawable);
+          cmd_buffer->drawable = NULL;
+       }
++      kk_queue_capture_on_trigger(dev, presents, true);
+    }
+ 
+    for (uint32_t i = 0u; i < submit->signal_count; ++i) {
+@@ -586,6 +597,66 @@ kk_queue_submit_locked(struct kk_queue *queue, struct vk_queue_submit *submit)
+    return VK_SUCCESS;
+ }
+ 
++/* MESA_KK_GPU_CAPTURE_TRIGGER=<file>, with MESA_KK_GPU_CAPTURE=1: when the
++ * file appears, the next frame (from one present to the next) is captured
++ * into MESA_KK_GPU_CAPTURE_DIRECTORY and the file is deleted. A game whose
++ * picture goes wrong after minutes of loading is caught at that moment.
++ */
++/* MESA_KK_GPU_CAPTURE_TRIGGER=<file>, with MESA_KK_GPU_CAPTURE=1: once the
++ * file appears, the work of one frame is captured into
++ * MESA_KK_GPU_CAPTURE_DIRECTORY and the file is deleted. The capture starts
++ * with the first command buffer after a present and ends once the command
++ * buffer of the next present is committed, before vkQueuePresentKHR: a
++ * present while Metal captures crashed 007 First Light. A game whose picture goes wrong
++ * after minutes of loading is caught at that moment.
++ */
++static void
++kk_queue_capture_on_trigger(struct kk_device *dev, bool present,
++                            bool committed)
++{
++   struct kk_physical_device *pdev = kk_device_physical(dev);
++   static const char *trigger;
++   static bool read_trigger, armed, after_present;
++
++   if (!pdev->settings.gpu_capture_enabled ||
++       pdev->settings.gpu_capture_immediately)
++      return;
++   if (!read_trigger) {
++      trigger = getenv("MESA_KK_GPU_CAPTURE_TRIGGER");
++      read_trigger = true;
++   }
++   if (!trigger)
++      return;
++
++   if (dev->gpu_capture_active) {
++      if (present && committed) {
++         mtl_stop_gpu_capture();
++         dev->gpu_capture_active = false;
++         fprintf(stderr, "MESA: info: KosmicKrisp: GPU capture of one frame ended\n");
++      }
++      return;
++   }
++
++   if (committed)
++      return;
++
++   if (present) {
++      armed = access(trigger, F_OK) == 0;
++      after_present = true;
++      return;
++   }
++
++   if (armed && after_present) {
++      armed = false;
++      unlink(trigger);
++      fprintf(stderr, "MESA: info: KosmicKrisp: GPU capture of one frame into %s\n",
++              pdev->settings.gpu_capture_dir ? pdev->settings.gpu_capture_dir : "(Xcode)");
++      mtl_start_gpu_capture(dev->mtl_handle, pdev->settings.gpu_capture_dir);
++      dev->gpu_capture_active = true;
++   }
++   after_present = false;
++}
++
+ VkResult
+ kk_queue_init(struct kk_device *dev, struct kk_queue *queue,
+               const VkDeviceQueueCreateInfo *pCreateInfo,
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 3dfc73043be..99ac5202dd9 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -375,6 +375,33 @@ kk_nir_swizzle_fragment_output(nir_builder *b, nir_intrinsic_instr *intrin,
+    return false;
+ }
+ 
++/* A color output whose attachment has no format in the pipeline is
++ * discarded (VK_EXT_dynamic_rendering_unused_attachments). The render
++ * pipeline may still name that attachment's format, so that Metal keeps what
++ * the pass holds there (see kk_shader_get_rt_fill_pipeline), and the shader
++ * must then not write it.
++ */
++static bool
++kk_nir_remove_unused_fragment_output(nir_builder *b, nir_intrinsic_instr *intrin,
++                                     void *data)
++{
++   if (intrin->intrinsic != nir_intrinsic_store_output)
++      return false;
++
++   unsigned slot = nir_intrinsic_io_semantics(intrin).location;
++   if (slot < FRAG_RESULT_DATA0)
++      return false;
++
++   const struct vk_render_pass_state *rp = data;
++   unsigned index = slot - FRAG_RESULT_DATA0;
++   if (index < rp->color_attachment_count &&
++       rp->color_attachment_formats[index] != VK_FORMAT_UNDEFINED)
++      return false;
++
++   nir_instr_remove(&intrin->instr);
++   return true;
++}
++
+ static bool
+ kk_is_possible_both_depth_clip_clamp(
+    const struct vk_graphics_pipeline_state *state, bool enabled)
+@@ -954,6 +981,12 @@ kk_lower_fs(struct kk_device *dev, nir_shader *nir,
+    if (nir->info.fs.uses_sample_shading)
+       NIR_PASS(_, nir, msl_nir_lower_sample_shading);
+ 
++   /* After alpha to coverage, which reads output 0 with or without an
++    * attachment */
++   NIR_PASS(_, nir, nir_shader_intrinsics_pass,
++            kk_nir_remove_unused_fragment_output, nir_metadata_control_flow,
++            (void *)state->rp);
++
+    if (state->cb)
+       kk_lower_fs_blend(nir, state, metal_atoc);
+ 
+@@ -1450,6 +1483,12 @@ kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
+       if (pipe->gfx.render_stats)
+          mtl_release(pipe->gfx.render_stats);
+       pipe->gfx.render_stats = NULL;
++      while (pipe->gfx.rt_fill) {
++         struct kk_rt_fill_pipeline *v = pipe->gfx.rt_fill;
++         pipe->gfx.rt_fill = v->next;
++         mtl_release(v->render);
++         free(v);
++      }
+       if (pipe->gfx.ds_handle)
+          mtl_release(pipe->gfx.ds_handle);
+       pipe->gfx.render = NULL;
+@@ -2554,11 +2593,38 @@ gather_graphics_pipeline_create_info(
+       vk_primitive_topology_to_mtl_primitive_topology_class(topology);
+ }
+ 
++/* SCRATCH: dump MSL of slow render pipelines (KK_SLOW_DUMP=<dir>). */
++#include <stdio.h>
++static void
++kk_slow_dump(const char *vs, const char *fs, double t_vs, double t_fs,
++             double t_total)
++{
++   const char *dir = getenv("KK_SLOW_DUMP");
++   if (!dir)
++      return;
++   const char *ms = getenv("KK_SLOW_DUMP_MS");
++   double min = ms ? atof(ms) : 5000.0;
++   if (t_total * 1000.0 < min)
++      return;
++   static int n;
++   int i = p_atomic_inc_return(&n);
++   char path[1024];
++   snprintf(path, sizeof(path), "%s/%04d-total%05.0f-vs%05.0f-fs%05.0f.vs.metal",
++            dir, i, t_total * 1000, t_vs * 1000, t_fs * 1000);
++   FILE *f = fopen(path, "w");
++   if (f) { fputs(vs, f); fclose(f); }
++   snprintf(path, sizeof(path), "%s/%04d-total%05.0f-vs%05.0f-fs%05.0f.fs.metal",
++            dir, i, t_total * 1000, t_vs * 1000, t_fs * 1000);
++   f = fopen(path, "w");
++   if (f) { fputs(fs, f); fclose(f); }
++}
++
+ /* With icb, the pipeline supports indirect command buffers if Metal accepts
+  * that for its shaders, and *icb says whether it does. */
+ static mtl_render_pipeline_state *
+ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+-                       const struct msl_compile_data *fs_data, bool *icb)
++                       const struct msl_compile_data *fs_data, bool *icb,
++                       const enum mtl_pixel_format *fill)
+ {
+    struct kk_physical_device *pdev = kk_device_physical(device);
+    mtl_render_pipeline_state *render = NULL;
+@@ -2571,6 +2637,7 @@ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+    mesa_shader_stage vs_stage =
+       raster_stages ? util_last_bit(raster_stages) - 1u : MESA_SHADER_VERTEX;
+    const struct msl_compile_data *vs_data = &vs->msl_data[vs_stage];
++   const int64_t slow_t0 = os_time_get_nano();
+    mtl_library *vertex_library = mtl_new_library(
+       device->mtl_compiler_handle, vs_data->code, pdev->info.msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+@@ -2581,6 +2648,7 @@ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+       mtl_new_library_function_descriptor(vertex_library,
+                                           vs_data->entrypoint_name);
+ 
++   const int64_t slow_t1 = os_time_get_nano();
+    mtl_library *fragment_library = mtl_new_library(
+       device->mtl_compiler_handle, fs_data->code, pdev->info.msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+@@ -2589,6 +2657,7 @@ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+    mtl_function_descriptor *fragment_function =
+       mtl_new_library_function_descriptor(fragment_library,
+                                           fs_data->entrypoint_name);
++   const int64_t slow_t2 = os_time_get_nano();
+ 
+    mtl_render_pipeline_descriptor *pipeline_descriptor =
+       mtl_new_render_pipeline_descriptor();
+@@ -2606,9 +2675,18 @@ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+     * color_attachment_count entries.
+     */
+    for (uint8_t i = 0; i < MAX_DRAW_BUFFERS; ++i) {
+-      if (vs->info.vs.rt_formats[i] != MTL_PIXEL_FORMAT_INVALID)
++      if (vs->info.vs.rt_formats[i] != MTL_PIXEL_FORMAT_INVALID) {
+          mtl_render_pipeline_descriptor_set_color_attachment_format(
+             pipeline_descriptor, i, vs->info.vs.rt_formats[i]);
++      } else if (fill && fill[i] != MTL_PIXEL_FORMAT_INVALID) {
++         /* An attachment of the pass the pipeline has no format for: named,
++          * and never written, see kk_shader_get_rt_fill_pipeline */
++         static const struct mtl_color_attachment_blend no_write = {0};
++         mtl_render_pipeline_descriptor_set_color_attachment_format(
++            pipeline_descriptor, i, fill[i]);
++         mtl_render_pipeline_descriptor_set_color_attachment_blend(
++            pipeline_descriptor, i, &no_write);
++      }
+    }
+ 
+    if (vs->info.vs.view_mask) {
+@@ -2654,6 +2732,11 @@ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+ 
+    if (stats && render != NULL)
+       kk_compile_stats_note(true, start, refused_seconds);
++   {
++      const int64_t slow_t3 = os_time_get_nano();
++      kk_slow_dump(vs_data->code, fs_data->code, (slow_t1 - slow_t0) / 1e9,
++                   (slow_t2 - slow_t1) / 1e9, (slow_t3 - slow_t0) / 1e9);
++   }
+ 
+    mtl_release(pipeline_descriptor);
+    mtl_release(fragment_function);
+@@ -2726,8 +2809,9 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+    pipe->gfx.render_icb = !(vs->info.vs.additional_stages_bits &
+                             (BITFIELD_BIT(MESA_SHADER_TESS_EVAL) |
+                              BITFIELD_BIT(MESA_SHADER_GEOMETRY)));
+-   pipe->gfx.render = kk_new_render_pipeline(
+-      device, vs, &vs->msl_data[MESA_SHADER_FRAGMENT], &pipe->gfx.render_icb);
++   pipe->gfx.render =
++      kk_new_render_pipeline(device, vs, &vs->msl_data[MESA_SHADER_FRAGMENT],
++                             &pipe->gfx.render_icb, NULL);
+    if (pipe->gfx.render == NULL)
+       result = VK_ERROR_INVALID_SHADER_NV;
+ 
+@@ -2741,7 +2825,7 @@ kk_shader_get_stats_pipeline(struct kk_device *dev, struct kk_shader *vs)
+    if (render || !vs->info.has_fs_stats)
+       return render;
+ 
+-   render = kk_new_render_pipeline(dev, vs, &vs->fs_stats, NULL);
++   render = kk_new_render_pipeline(dev, vs, &vs->fs_stats, NULL, NULL);
+    if (render == NULL)
+       return NULL;
+ 
+@@ -2754,6 +2838,61 @@ kk_shader_get_stats_pipeline(struct kk_device *dev, struct kk_shader *vs)
+    return render;
+ }
+ 
++/* Metal loses what a pass holds in a color attachment when the bound render
++ * pipeline has no format for it: on an M4 Pro the attachment came out all
++ * zeros, whether the shader wrote that output or not. Vulkan keeps it
++ * (VK_EXT_dynamic_rendering_unused_attachments), and vkd3d-proton hands
++ * Direct3D 12's mismatched render targets and pipelines on as they are, so
++ * for such a pass the pipeline is built again with the pass's formats in its
++ * empty slots and nothing written to them. fill gives the format of each
++ * slot to fill, MTL_PIXEL_FORMAT_INVALID for the others. The pipelines are
++ * kept with the shader, one for each set of formats and statistics.
++ */
++mtl_render_pipeline_state *
++kk_shader_get_rt_fill_pipeline(struct kk_device *dev, struct kk_shader *vs,
++                               const enum mtl_pixel_format *fill, bool stats)
++{
++   struct kk_rt_fill_pipeline *head =
++      p_atomic_read(&vs->pipeline.gfx.rt_fill);
++   for (struct kk_rt_fill_pipeline *v = head; v; v = v->next) {
++      if (v->stats == stats && !memcmp(v->fill, fill, sizeof(v->fill)))
++         return v->render;
++   }
++
++   if (stats && !vs->info.has_fs_stats)
++      return NULL;
++
++   struct kk_rt_fill_pipeline *v = calloc(1, sizeof(*v));
++   if (!v)
++      return NULL;
++   memcpy(v->fill, fill, sizeof(v->fill));
++   v->stats = stats;
++   v->render = kk_new_render_pipeline(
++      dev, vs, stats ? &vs->fs_stats : &vs->msl_data[MESA_SHADER_FRAGMENT],
++      NULL, fill);
++   if (!v->render) {
++      free(v);
++      return NULL;
++   }
++
++   /* Another thread may have added pipelines, this one among them */
++   for (;;) {
++      for (struct kk_rt_fill_pipeline *o = head; o; o = o->next) {
++         if (o->stats == stats && !memcmp(o->fill, fill, sizeof(o->fill))) {
++            mtl_release(v->render);
++            free(v);
++            return o->render;
++         }
++      }
++      v->next = head;
++      struct kk_rt_fill_pipeline *old =
++         p_atomic_cmpxchg(&vs->pipeline.gfx.rt_fill, head, v);
++      if (old == head)
++         return v->render;
++      head = old;
++   }
++}
++
+ static bool
+ move_primitive_id(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+ {
