@@ -74,3 +74,10 @@ Metal 4, and KosmicKrisp needs Metal 4 (`MTL4Compiler`), so nothing of KosmicKri
 - For a real game: start it twice with `KK_DEBUG=msl` and `MESA_SHADER_CACHE_DISABLE=true` in
   `env.<appid>`, then `check-msl-determinism.sh --logs <first.log> <second.log>` says how many of the
   second run's shaders appeared byte for byte in the first, and shows the first difference.
+
+## Mesa disk cache per game (13 Dec)
+
+Mesa's shared cache (`~/.cache/mesa_shader_cache`) caps at 1 GB for all games; 007 makes ~3.5 GB of
+MSL, so 0009 could not keep it between starts. `steamplay-run.sh` now sets `MESA_SHADER_CACHE_DIR`
+to `<compatdata>/mesa-shader-cache` and `MESA_SHADER_CACHE_MAX_SIZE=8G` (both overridable in
+`env.<appid>`). No Mesa change needed. The emitter fix builds on PR #18, not our own.

@@ -242,6 +242,10 @@ export GIO_MODULE_DIR=${GIO_MODULE_DIR:-$WINE_INSTALL/lib/external/gio/modules}
 # patch 0012), out of reach of other games and of macOS clearing Metal's cache. Set empty in
 # env.<app id> to keep none.
 export KK_METAL_ARCHIVE_DIR=${KK_METAL_ARCHIVE_DIR-$compat/kk-metal-archive}
+# Mesa's disk cache (KosmicKrisp's Metal source, patch 0009) per game as well: the shared one in
+# ~/.cache holds 1 GB for every game, and 007 First Light alone makes some 3.5 GB of source.
+export MESA_SHADER_CACHE_DIR=${MESA_SHADER_CACHE_DIR:-$compat/mesa-shader-cache}
+export MESA_SHADER_CACHE_MAX_SIZE=${MESA_SHADER_CACHE_MAX_SIZE:-8G}
 # "off" for one game while the HUD is on for every game: the variable is not passed on at all
 if [ "${MTL_HUD_ENABLED:-}" = 0 ]; then
     unset MTL_HUD_ENABLED
