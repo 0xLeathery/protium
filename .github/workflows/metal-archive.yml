@@ -1,0 +1,28 @@
+# Work-in-progress checks for a per-game Metal archive in KosmicKrisp, on the macOS runner.
+name: Metal archive (wip)
+on:
+  push:
+    branches: ['wip/metal-archive']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine
+        run: |
+          sw_vers; uname -m; xcrun --show-sdk-version; xcodebuild -version
+          system_profiler SPDisplaysDataType | head -20 || true
+      - name: Metal 4 archive API in the SDK
+        run: |
+          h=$(xcrun --show-sdk-path)/System/Library/Frameworks/Metal.framework/Headers
+          ls "$h" | grep -i '^MTL4' || true
+          for f in MTL4Archive.h MTL4PipelineDataSetSerializer.h MTL4Compiler.h; do
+            echo "=== $f"; grep -vE '^\s*(//|$)' "$h/$f" | grep -vE '^\s*\*|/\*\*' | head -120 || true
+          done
+          grep -n 'newArchiveWithURL\|newPipelineDataSetSerializer' "$h/MTLDevice.h" || true
+      - name: Archive probe
+        run: bash macos/tests/check-metal-archive.sh 16
