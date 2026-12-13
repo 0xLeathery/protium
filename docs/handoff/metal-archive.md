@@ -1,0 +1,47 @@
+# Handoff: per-game Metal archive (2026-12-13)
+
+Branch `wip/metal-archive` (from `wip/shader-cache`). Written in a cloud session while the Mac was away:
+**built on the macOS CI runner, never run.** The runner's GPU ("Apple Paravirtual device") has no
+Metal 4, and KosmicKrisp needs Metal 4 (`MTL4Compiler`), so nothing of KosmicKrisp can run in CI.
+
+## Patches
+
+- `0012-kk-Keep-each-application-s-compiled-pipelines-in-a-Metal-archive.patch`
+  - New `kk_metal_archive.c/.h`; bridge calls in `mtl_compiler.m` (`mtl_new_pipeline_serializer`,
+    `mtl_pipeline_serializer_write`, `mtl_new_archive`, `mtl_compiler_set_lookup_archives`).
+    `mtl_new_compiler` takes a serializer. Lookup archives ride on the compiler object
+    (`objc_setAssociatedObject`), so no call site of the pipeline functions changed.
+  - Off unless `KK_METAL_ARCHIVE_DIR` is set. `steamplay-run.sh` sets it to
+    `<compatdata>/kk-metal-archive` (empty in `env.<appid>` turns it off).
+  - Layout: `<dir>/kk-<key>/<unix time>-<pid>.mtl4a`, key = blake3(driver build id, GPU name,
+    Apple family, MSL version, `kern.osversion`). Other `kk-*` folders are deleted at start.
+  - At start: earlier files newest first, up to 16 files / 2 GiB, go into `lookupArchives`; the
+    rest and unreadable ones are deleted.
+  - Writes: tmp file + rename, 15 s after the first newly compiled pipeline (> 5 ms), then
+    doubling to 2 min; last write when the shared compiler is released. Each write logs
+    `Metal archive ... written: N new pipeline(s), X MB in Y s`.
+  - Only the shared-compiler path (default) gets an archive, not KK_WORKAROUND_11 disabled.
+- `0013-kk-Remember-which-shaders-Metal-refuses-indirect-command-buffers-for.patch`: a refused ICB
+  attempt is stored in Mesa's disk cache (key: both shaders' MSL + entry points); later starts skip
+  the attempt.
+
+## Open questions only a Mac answers
+
+1. **Does a write empty the serializer's record?** (`serializeAsArchiveAndFlushToURL`.) The code
+   assumes it does not: each write rewrites this process's whole file. If it does, later writes
+   lose the earlier pipelines. `macos/tests/check-metal-archive.sh` answers it (MIDWRITE step).
+2. **Does a new process's record include pipelines it found in the archive?** If yes, the newest
+   file holds everything; if not, coverage relies on keeping 16 files. Same script (steps b, c).
+3. **How much does it save?** The archive skips the pipeline step (`mtl_new_render_pipeline`,
+   MTLCompilerService), not MSL -> library (`mtl_new_library`). The 007 sample had ~6 of 10 compile
+   threads in `mtl_new_library`. If that step dominates on a warm-Mesa-cache start, the archive alone
+   will not make 007 fast; the script's timings split the two.
+4. Write cost with ~1,600 pipelines (size, seconds), from the log lines.
+
+## To test on the Mac
+
+1. `macos/tests/check-metal-archive.sh 16` (no Mesa needed): read answers 1-3.
+2. `macos/build-mesa.sh`, then 007 twice with `KK_COMPILE_STATS=30`: second start's
+   "compiled by Metal" should be near 0, and `<compatdata>/kk-metal-archive/kk-*/` should hold a file.
+3. Clear Metal's cache (`$(getconf DARWIN_USER_CACHE_DIR)com.redshot.proton.wine/com.apple.metal`)
+   before the second start, to see the archive alone.
