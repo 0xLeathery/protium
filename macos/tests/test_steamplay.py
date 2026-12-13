@@ -863,6 +863,24 @@ class RunScriptLog(unittest.TestCase):
         self.assertRegex(log.splitlines()[0], r"^:: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: Protium .*, app 123, on .*, macOS ")
         self.assertIn("steamplay-run.sh: error: no Wine in", log)
 
+    def test_a_game_started_through_another_stores_app_gets_its_address(self):
+        # issue 1: Steam starts Titanfall 2 with an address for the EA app, not with a program
+        for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
+            open(os.path.join(self.dir, "dlls", dll), "w").close()
+        with open(os.path.join(self.dir, "wine/bin/wine"), "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = wineboot ] && exit 0\necho "GAME cwd=$(pwd) args=$*"\n')
+        url = "link2ea://launchgame/123?platform=steam&theme=tf2"
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", GAME_EXE=url)
+        self.assertEqual(status, 0)
+        self.assertNotIn("executable is missing", log)
+        self.assertIn("app 123: %s (log:" % url, log)
+        game_dir = os.path.join(self.dir, "lib/steamapps/common/Game")
+        self.assertIn("GAME cwd=%s args=c:\\windows\\system32\\steam.exe %s\n" % (game_dir, url), log)
+        # a program that is not there still stops the start
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", GAME_EXE="nothere.exe")
+        self.assertEqual(status, 1)
+        self.assertIn("the game's executable is missing", log)
+
     def test_the_run_before_keeps_its_log(self):
         os.makedirs(self.compat)
         with open(self.log, "w") as f:

@@ -191,13 +191,20 @@ installdir=$(sed -n 's/^[[:space:]]*"installdir"[[:space:]]*"\(.*\)"$/\1/p' "$ma
 game_dir="$library/steamapps/common/$installdir"
 [ -d "$game_dir" ] || die "no install folder $game_dir"
 
-if [ -n "${GAME_EXE:-}" ]; then
+# A game Steam starts through another store's app gets an address instead of a program, e.g.
+# "link2ea://launchgame/1237970?platform=steam&theme=tf2" for an EA game (issue 1, Titanfall 2).
+# Proton's steam.exe opens it the way Windows would, and waits for the EA app to be there.
+url=
+if [[ ${GAME_EXE:-} =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; then
+    url=$GAME_EXE
+    exe=$game_dir/
+elif [ -n "${GAME_EXE:-}" ]; then
     case $GAME_EXE in /*) exe=$GAME_EXE ;; *) exe="$game_dir/$GAME_EXE" ;; esac
 else
     exe=$(find "$game_dir" -maxdepth 1 -iname '*.exe' ! -iname 'UnityCrashHandler*' ! -iname '*setup*' \
           ! -iname 'unins*' -exec stat -f '%z %N' {} + | sort -rn | head -1 | cut -d' ' -f2-)
 fi
-if [ ! -f "$exe" ]; then
+if [ -z "$url" ] && [ ! -f "$exe" ]; then
     if [ -n "${GAME_EXE:-}" ]; then die "the game's executable is missing: $exe"; fi
     die "no game executable in $game_dir (set GAME_EXE)"
 fi
@@ -392,7 +399,7 @@ export WINE_STACK_DUMP_DIR="${WINE_STACK_DUMP_DIR:-$compat}"
 # every half minute, what each of the game's processes did, for the record of the run beside the
 # frame lines: about 0.1 ms of processor time a line, and some 10 ns a wineserver call or wait
 export WINE_PROCESS_STATS="${WINE_PROCESS_STATS:-30}"
-log "app $appid: $exe$([ $# -eq 0 ] || printf ' %q' "$@") (log: $logfile)"
+log "app $appid: ${url:-$exe}$([ $# -eq 0 ] || printf ' %q' "$@") (log: $logfile)"
 # A game that hangs says nothing of where. Wine does say when a thread has waited a minute for a
 # lock that another one holds: at that, where every thread of the game's processes is gets
 # saved next to the log (macOS's sample), once per run. The watcher goes when this process,
@@ -441,7 +448,7 @@ started=$(date +%s)
 STEAMPLAY_GAME_ENV=$game_env_text STEAMPLAY_LOG_INODE=$log_inode STEAMPLAY_WINE_INSTALL=$WINE_INSTALL \
     "$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" \
     record --after $$ "$appid" "$started" "$logfile" </dev/null >/dev/null 2>&1 &
-cd "$(dirname "$exe")"
+if [ -n "$url" ]; then cd "$game_dir"; else cd "$(dirname "$exe")"; fi
 # steam.exe starts the game by its full Windows path (Wine's Z: drive is the host's /). It is
 # named by its own full path too, as Proton does: by its bare name Wine has start.exe look for
 # it and wait for it, and steam.exe, which ends when no other program is left, waits for
@@ -456,4 +463,5 @@ if [ -n "$overlay_lib" ]; then
         log "Steam's overlay library goes into the programs in $WINE_STEAM_OVERLAY_DIR (PROTIUM_OVERLAY=1)"
     fi
 fi
-exec "$WINE_INSTALL/bin/wine" 'c:\windows\system32\steam.exe' "Z:${exe//\//\\}" "$@" >&3 2>&3 3>&- </dev/null
+if [ -n "$url" ]; then set -- "$url" "$@"; else set -- "Z:${exe//\//\\}" "$@"; fi
+exec "$WINE_INSTALL/bin/wine" 'c:\windows\system32\steam.exe' "$@" >&3 2>&3 3>&- </dev/null
