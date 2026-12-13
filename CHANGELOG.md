@@ -10,6 +10,11 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Fixed
+
+- Games Steam starts through the EA app (Titanfall 2, STAR WARS Jedi: Survivor and other EA
+  games) stopped before they started, saying their program was missing (issue 1).
+
 ## [0.7.1] - 2026-12-08
 
 Fixes for games made with Godot, and Protium's own name and icon where macOS showed a blank
