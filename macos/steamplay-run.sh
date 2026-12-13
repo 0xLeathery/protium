@@ -238,6 +238,10 @@ fi
 # GLib in lib/external would load GIO modules from Homebrew's folder, which on a player's Mac
 # holds modules for whatever GLib Homebrew has; it gets a folder of the bundle's own instead
 export GIO_MODULE_DIR=${GIO_MODULE_DIR:-$WINE_INSTALL/lib/external/gio/modules}
+# KosmicKrisp keeps the GPU code Metal compiled for this game in the game's compatdata (Mesa
+# patch 0012), out of reach of other games and of macOS clearing Metal's cache. Set empty in
+# env.<app id> to keep none.
+export KK_METAL_ARCHIVE_DIR=${KK_METAL_ARCHIVE_DIR-$compat/kk-metal-archive}
 # "off" for one game while the HUD is on for every game: the variable is not passed on at all
 if [ "${MTL_HUD_ENABLED:-}" = 0 ]; then
     unset MTL_HUD_ENABLED

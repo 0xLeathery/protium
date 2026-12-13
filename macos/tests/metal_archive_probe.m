@@ -15,7 +15,8 @@
 //       each pipeline made by a compiler with <in> in lookupArchives (or none), timed.
 //
 // Prints one line "<mode> ... hits=<n> library=<s> pipeline=<s>". BODY (default 40) sets how long
-// each fragment shader is.
+// each fragment shader is. MIDWRITE=1 with record also writes <out>.half after the first half,
+// which says whether a write empties the serializer's record.
 #import <Metal/Metal.h>
 #include <mach/mach_time.h>
 #include <stdio.h>
@@ -69,6 +70,10 @@ int main(int argc, char **argv)
       if (!dev)
          fail("MTLCreateSystemDefaultDevice", nil);
       printf("device: %s\n", dev.name.UTF8String);
+      if (![dev supportsFamily:MTLGPUFamilyMetal4]) {
+         printf("SKIP: %s does not support Metal 4, which KosmicKrisp needs\n", dev.name.UTF8String);
+         return 77;
+      }
       NSError *err = nil;
 
       MTL4CompilerDescriptor *cd = [MTL4CompilerDescriptor new];
@@ -104,6 +109,11 @@ int main(int argc, char **argv)
       double tlib = 0, tpipe = 0;
       int hits = 0;
       for (int i = first; i < first + count; i++) {
+         if (record && getenv("MIDWRITE") && i == first + count / 2) {
+            NSString *half = [url.path stringByAppendingString:@".half"];
+            if (![ser serializeAsArchiveAndFlushToURL:[NSURL fileURLWithPath:half] error:&err])
+               fail("serializeAsArchiveAndFlushToURL (half)", err);
+         }
          @autoreleasepool {
             double t0 = now();
             MTL4LibraryDescriptor *ld = [MTL4LibraryDescriptor new];

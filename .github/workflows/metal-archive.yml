@@ -24,5 +24,22 @@ jobs:
             echo "=== $f"; grep -vE '^\s*(//|$)' "$h/$f" | grep -vE '^\s*\*|/\*\*' | head -120 || true
           done
           grep -n 'newArchiveWithURL\|newPipelineDataSetSerializer' "$h/MTLDevice.h" || true
-      - name: Archive probe
+      - name: Archive probe (skipped without Metal 4)
         run: bash macos/tests/check-metal-archive.sh 16
+      - name: Steamplay unit tests
+        run: python3 -B -m unittest macos/tests/test_steamplay.py
+  mesa:
+    # Builds KosmicKrisp with every patch in macos/patches/mesa. The runner's GPU has no Metal 4,
+    # so the driver cannot run here: this says only that the patches apply and compile.
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Homebrew tools Mesa's build needs
+        run: brew install llvm spirv-llvm-translator spirv-tools bison ninja pkg-config python
+      - name: Build Mesa
+        run: |
+          export BUILD_ROOT=$RUNNER_TEMP/build JOBS=$(sysctl -n hw.ncpu) MIN_FREE_GB=5
+          macos/build-mesa.sh || { tail -80 $BUILD_ROOT/mesa-build.*.log; exit 1; }
+      - name: Exports of the driver
+        run: nm -gU $RUNNER_TEMP/build/mesa-dist/lib/libvulkan_kosmickrisp.dylib | grep -c ' T ' ; nm -u $RUNNER_TEMP/build/mesa-dist/lib/libvulkan_kosmickrisp.dylib | grep -i 'objc_setAssociatedObject\|sysctlbyname'

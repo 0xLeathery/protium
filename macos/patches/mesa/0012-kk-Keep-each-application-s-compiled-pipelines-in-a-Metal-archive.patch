@@ -1,0 +1,814 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] kk: Keep each application's compiled pipelines in a Metal archive
+
+With patch 0009 a later start gets each pipeline's Metal source from Mesa's
+disk cache, but the GPU code Metal compiles from it lives only in Metal's
+own cache: one folder for every game, as all of them run under the same
+bundle id, which Metal rotates as it likes. 007 First Light spends some 20
+minutes of its first start there, about 1.6 s of compiler time per render
+pipeline, and nothing makes sure a later start finds that work again.
+
+With KK_METAL_ARCHIVE_DIR set, the process's Metal compiler records the
+pipelines it makes (MTL4PipelineDataSetSerializer, descriptors and
+binaries), and the record is written to a file of this process, first 15 s
+after the first new pipeline, then at twice the wait each time up to 2
+minutes, and when the last device goes; games are more often killed than
+closed. Each write goes to a temporary file renamed into place. At the next
+start the files of earlier starts, newest first, up to 16 files and 2 GiB,
+are opened (MTL4Archive) and every compute and render pipeline call looks
+in them first (MTL4CompilerTaskOptions.lookupArchives); older files are
+deleted. The files are kept in a subfolder named by the driver build, the
+GPU and the macOS build, and other subfolders are deleted.
+
+Not changed: Metal source is still compiled to a library at each start
+(MTL4 has no archive for that step); Metal's own cache may still hold it.
+
+Each write says in the log how many new pipelines it holds, its size and
+how long it took.
+
+Generated-by: LLM
+
+---
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.h b/src/kosmickrisp/bridge/mtl_compiler.h
+index 52d185a..1311e8c 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.h
++++ b/src/kosmickrisp/bridge/mtl_compiler.h
+@@ -15,8 +15,26 @@
+ /* Bridge enums */
+ enum mtl_pixel_format;
+ 
+-/* Compiler */
+-mtl_compiler *mtl_new_compiler(mtl_device *device);
++/* Compiler. With a serializer, the compiler records the pipelines it makes
++ * there (see mtl_pipeline_serializer_write). */
++mtl_compiler *mtl_new_compiler(mtl_device *device,
++                               mtl_pipeline_serializer *serializer);
++
++/* Archive of compiled pipelines (MTL4Archive): a serializer records the GPU
++ * code of the pipelines a compiler makes and writes it to a file; a later
++ * process opens that file with mtl_new_archive, and a compiler told to look
++ * in it takes a pipeline from it instead of compiling it again. */
++mtl_pipeline_serializer *mtl_new_pipeline_serializer(mtl_device *device);
++/* Writes all that the serializer recorded to path. */
++bool mtl_pipeline_serializer_write(mtl_pipeline_serializer *serializer,
++                                   const char *path);
++/* NULL when the file is not an archive this device can use. */
++mtl_archive *mtl_new_archive(mtl_device *device, const char *path);
++/* The archives that the compiler's pipeline calls look in first; the
++ * compiler retains them. */
++void mtl_compiler_set_lookup_archives(mtl_compiler *compiler,
++                                      mtl_archive *const *archives,
++                                      uint32_t count);
+ 
+ /* Library */
+ mtl_library *
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+index 9d5aca0..76554f1 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -7,11 +7,14 @@
+ #include "mtl_compiler.h"
+ #include "mtl_format.h"
+ 
++#include <Metal/MTL4Archive.h>
+ #include <Metal/MTL4ComputePipeline.h>
+ #include <Metal/MTL4LibraryDescriptor.h>
+ #include <Metal/MTL4LibraryFunctionDescriptor.h>
++#include <Metal/MTL4PipelineDataSetSerializer.h>
+ #include <Metal/MTL4RenderPipeline.h>
+ #include <Metal/MTLDevice.h>
++#include <objc/runtime.h>
+ 
+ #include <limits.h>
+ #include <stdatomic.h>
+@@ -21,12 +24,13 @@
+ 
+ /* Compiler */
+ mtl_compiler *
+-mtl_new_compiler(mtl_device *device)
++mtl_new_compiler(mtl_device *device, mtl_pipeline_serializer *serializer)
+ {
+    @autoreleasepool {
+       id<MTLDevice> dev = (id<MTLDevice>)device;
+ 
+       MTL4CompilerDescriptor *desc = [[MTL4CompilerDescriptor new] autorelease];
++      desc.pipelineDataSetSerializer = (id<MTL4PipelineDataSetSerializer>)serializer;
+ 
+       NSError *error;
+       id<MTL4Compiler> compiler = [dev newCompilerWithDescriptor:desc error:&error];
+@@ -39,6 +43,80 @@ mtl_new_compiler(mtl_device *device)
+    }
+ }
+ 
++/* Archive of compiled pipelines */
++mtl_pipeline_serializer *
++mtl_new_pipeline_serializer(mtl_device *device)
++{
++   @autoreleasepool {
++      id<MTLDevice> dev = (id<MTLDevice>)device;
++      MTL4PipelineDataSetSerializerDescriptor *desc =
++         [[MTL4PipelineDataSetSerializerDescriptor new] autorelease];
++      /* Binaries are what a later process needs; descriptors are what Metal
++       * finds them by */
++      desc.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors |
++                           MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
++      return [dev newPipelineDataSetSerializerWithDescriptor:desc];
++   }
++}
++
++bool
++mtl_pipeline_serializer_write(mtl_pipeline_serializer *serializer, const char *path)
++{
++   @autoreleasepool {
++      id<MTL4PipelineDataSetSerializer> ser = (id<MTL4PipelineDataSetSerializer>)serializer;
++      NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
++      NSError *error = nil;
++      if (![ser serializeAsArchiveAndFlushToURL:url error:&error]) {
++         fprintf(stderr, "Failed to write Metal archive %s: %s\n", path,
++                 [error.localizedDescription UTF8String]);
++         return false;
++      }
++      return true;
++   }
++}
++
++mtl_archive *
++mtl_new_archive(mtl_device *device, const char *path)
++{
++   @autoreleasepool {
++      id<MTLDevice> dev = (id<MTLDevice>)device;
++      NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
++      NSError *error = nil;
++      id<MTL4Archive> archive = [dev newArchiveWithURL:url error:&error];
++      if (archive == nil) {
++         fprintf(stderr, "MESA: info: KosmicKrisp: Metal archive %s not used: %s\n", path,
++                 [error.localizedDescription UTF8String]);
++      }
++      return archive;
++   }
++}
++
++/* The compiler's task options, kept on the compiler object itself so that
++ * every pipeline call made with it finds them */
++static char mtl_compiler_options_key;
++
++static MTL4CompilerTaskOptions *
++mtl_compiler_task_options(id<MTL4Compiler> comp)
++{
++   return objc_getAssociatedObject(comp, &mtl_compiler_options_key);
++}
++
++void
++mtl_compiler_set_lookup_archives(mtl_compiler *compiler, mtl_archive *const *archives,
++                                 uint32_t count)
++{
++   @autoreleasepool {
++      id<MTL4Compiler> comp = (id<MTL4Compiler>)compiler;
++      MTL4CompilerTaskOptions *opts = nil;
++      if (count > 0) {
++         opts = [[MTL4CompilerTaskOptions new] autorelease];
++         opts.lookupArchives = [NSArray arrayWithObjects:(id *)archives count:count];
++      }
++      objc_setAssociatedObject(comp, &mtl_compiler_options_key, opts,
++                               OBJC_ASSOCIATION_RETAIN);
++   }
++}
++
+ /* Library */
+ mtl_library *
+ mtl_new_library(mtl_compiler *compiler, const char *src,
+@@ -111,7 +189,8 @@ mtl_new_compute_pipeline_state(mtl_compiler *compiler,
+       desc.maxTotalThreadsPerThreadgroup = max_total_threads_per_threadgroup;
+ 
+       NSError *error;
+-      id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc compilerTaskOptions:nil
++      id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc
++                                                                     compilerTaskOptions:mtl_compiler_task_options(comp)
+                                                                                    error:&error];
+ 
+       if (pipeline == nil) {
+@@ -268,7 +347,8 @@ mtl_new_render_pipeline(mtl_compiler *compiler, mtl_render_pass_descriptor *desc
+       MTL4RenderPipelineDescriptor *desc = (MTL4RenderPipelineDescriptor *)descriptor;
+ 
+       NSError *error = nil;
+-      id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc compilerTaskOptions:nil
++      id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc
++                                                                   compilerTaskOptions:mtl_compiler_task_options(comp)
+                                                                                  error:&error];
+ 
+       if (pipeline == nil && report_failure) {
+diff --git a/src/kosmickrisp/bridge/mtl_types.h b/src/kosmickrisp/bridge/mtl_types.h
+index c425e44..8a26445 100644
+--- a/src/kosmickrisp/bridge/mtl_types.h
++++ b/src/kosmickrisp/bridge/mtl_types.h
+@@ -45,6 +45,8 @@ typedef void mtl_render_pass_attachment_descriptor;
+ typedef void mtl_residency_set;
+ typedef void mtl_allocation;
+ typedef void mtl_compiler;
++typedef void mtl_pipeline_serializer;
++typedef void mtl_archive;
+ typedef void mtl_argument_table_descriptor;
+ typedef void mtl_argument_table;
+ typedef void mtl_commit_options;
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_compiler.c b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+index 355f496..81a8c9b 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_compiler.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+@@ -10,11 +10,36 @@
+ 
+ /* Compiler */
+ mtl_compiler *
+-mtl_new_compiler(mtl_device *device)
++mtl_new_compiler(mtl_device *device, mtl_pipeline_serializer *serializer)
+ {
+    return NULL;
+ }
+ 
++mtl_pipeline_serializer *
++mtl_new_pipeline_serializer(mtl_device *device)
++{
++   return NULL;
++}
++
++bool
++mtl_pipeline_serializer_write(mtl_pipeline_serializer *serializer,
++                              const char *path)
++{
++   return false;
++}
++
++mtl_archive *
++mtl_new_archive(mtl_device *device, const char *path)
++{
++   return NULL;
++}
++
++void
++mtl_compiler_set_lookup_archives(mtl_compiler *compiler,
++                                 mtl_archive *const *archives, uint32_t count)
++{
++}
++
+ /* Library */
+ mtl_library *
+ mtl_new_library(mtl_compiler *compiler, const char *src,
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index 438728f..29d4a2b 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -15,6 +15,7 @@
+ #include "kk_image.h"
+ #include "kk_image_view.h"
+ #include "kk_instance.h"
++#include "kk_metal_archive.h"
+ #include "kk_physical_device.h"
+ #include "kk_query_pool.h"
+ #include "kk_shader.h"
+@@ -35,6 +36,7 @@
+ 
+ struct kk_mtl_compiler {
+    mtl_compiler *handle;
++   struct kk_metal_archive *archive;
+    uint32_t refcount;
+ };
+ 
+@@ -55,7 +57,7 @@ kk_acquire_compiler(struct kk_device *dev)
+    /* KK_WORKAROUND_11 */
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+    if (pdev->settings.disabled_workarounds & BITFIELD64_BIT(11)) {
+-      return mtl_new_compiler(dev->mtl_handle);
++      return mtl_new_compiler(dev->mtl_handle, NULL);
+    }
+ 
+    call_once(&compilers_ht_once, kk_init_compiler_table);
+@@ -72,13 +74,18 @@ kk_acquire_compiler(struct kk_device *dev)
+          return NULL;
+       }
+ 
+-      compiler->handle = mtl_new_compiler(dev->mtl_handle);
++      /* One per process, as the compiler is: the application's archive */
++      compiler->archive = kk_metal_archive_create(pdev);
++      compiler->handle = mtl_new_compiler(
++         dev->mtl_handle, kk_metal_archive_serializer(compiler->archive));
+       if (compiler->handle == NULL) {
++         kk_metal_archive_destroy(compiler->archive);
+          ralloc_free(compiler);
+          simple_mtx_unlock(&compilers_ht_lock);
+          return NULL;
+       }
+ 
++      kk_metal_archive_set_lookups(compiler->archive, compiler->handle);
+       compiler->refcount = 1;
+       _mesa_hash_table_insert(&compilers_ht, dev->mtl_handle, compiler);
+    } else {
+@@ -87,6 +94,7 @@ kk_acquire_compiler(struct kk_device *dev)
+    }
+ 
+    simple_mtx_unlock(&compilers_ht_lock);
++   dev->mtl_archive = compiler->archive;
+    return compiler->handle;
+ }
+ 
+@@ -111,6 +119,7 @@ kk_release_compiler(struct kk_device *dev)
+       if (compiler->refcount == 0) {
+          _mesa_hash_table_remove(&compilers_ht, ent);
+          mtl_release(compiler->handle);
++         kk_metal_archive_destroy(compiler->archive);
+          ralloc_free(compiler);
+       }
+    }
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index 4042b94..27fe8bf 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -84,6 +84,8 @@ struct kk_device {
+ 
+    mtl_device *mtl_handle;
+    mtl_compiler *mtl_compiler_handle;
++   /* The process's Metal archive, kept with the compiler; NULL for none */
++   struct kk_metal_archive *mtl_archive;
+ 
+    /* Dispatch table exposed to the user. Required since we need to record all
+     * commands due to Metal limitations */
+diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.c b/src/kosmickrisp/vulkan/kk_metal_archive.c
+new file mode 100644
+index 0000000..f6241d0
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_metal_archive.c
+@@ -0,0 +1,356 @@
++/*
++ * Copyright 2026 Protium
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "kk_metal_archive.h"
++
++#include "kk_instance.h"
++#include "kk_physical_device.h"
++
++#include "kosmickrisp/bridge/mtl_bridge.h"
++#include "kosmickrisp/bridge/mtl_device.h"
++
++#include "util/mesa-blake3.h"
++#include "util/os_misc.h"
++#include "util/os_time.h"
++#include "util/simple_mtx.h"
++#include "util/u_math.h"
++
++#include <dirent.h>
++#include <errno.h>
++#include <limits.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <sys/sysctl.h>
++#include <time.h>
++#include <unistd.h>
++
++#define KK_ARCHIVE_KEY_PREFIX "kk-"
++#define KK_ARCHIVE_SUFFIX     ".mtl4a"
++/* What the earlier starts' files may take, newest first; the rest is
++ * deleted. A count and a size, so that a launcher's small files do not push
++ * the game's out. */
++#define KK_ARCHIVE_MAX_FILES 16
++#define KK_ARCHIVE_MAX_BYTES (2ull << 30)
++/* The first write is this long after the first new pipeline; each later one
++ * waits twice as long as the one before, up to the most. */
++#define KK_ARCHIVE_FIRST_WRITE_NS (15ll * 1000000000ll)
++#define KK_ARCHIVE_MAX_WRITE_NS   (120ll * 1000000000ll)
++/* A pipeline made faster than this was not compiled (as KK_COMPILE_STATS) */
++#define KK_ARCHIVE_COMPILED_NS (5ll * 1000000ll)
++/* A temporary file older than this is left from a process that died */
++#define KK_ARCHIVE_STALE_TMP_S (10 * 60)
++
++struct kk_metal_archive {
++   simple_mtx_t lock;
++   char dir[PATH_MAX];  /* the key's folder */
++   char path[PATH_MAX]; /* this process's file */
++   mtl_pipeline_serializer *serializer;
++   mtl_archive *lookups[KK_ARCHIVE_MAX_FILES];
++   uint32_t lookup_count;
++   uint32_t unwritten; /* pipelines compiled since the last write */
++   int64_t due_ns;     /* 0: nothing to write */
++   int64_t interval_ns;
++   bool writing;
++   uint32_t writes;
++};
++
++struct kk_archive_file {
++   char name[NAME_MAX + 1];
++   time_t mtime;
++   uint64_t size;
++};
++
++static bool
++has_suffix(const char *name, const char *suffix)
++{
++   size_t n = strlen(name), s = strlen(suffix);
++   return n > s && strcmp(name + n - s, suffix) == 0;
++}
++
++static int
++newest_first(const void *a, const void *b)
++{
++   const struct kk_archive_file *fa = a, *fb = b;
++   if (fa->mtime != fb->mtime)
++      return fa->mtime < fb->mtime ? 1 : -1;
++   return strcmp(fb->name, fa->name);
++}
++
++/* Deletes our files in a folder of another key, then the folder if empty */
++static void
++remove_key_dir(const char *path)
++{
++   DIR *d = opendir(path);
++   if (d == NULL)
++      return;
++   struct dirent *e;
++   while ((e = readdir(d)) != NULL) {
++      if (strstr(e->d_name, KK_ARCHIVE_SUFFIX) == NULL)
++         continue;
++      char file[PATH_MAX];
++      snprintf(file, sizeof(file), "%s/%s", path, e->d_name);
++      unlink(file);
++   }
++   closedir(d);
++   rmdir(path);
++}
++
++static void
++compute_key(struct kk_physical_device *pdev, char *key, size_t key_size)
++{
++   struct kk_instance *instance = kk_physical_device_instance(pdev);
++   struct mesa_blake3 ctx;
++   _mesa_blake3_init(&ctx);
++
++   _mesa_blake3_update(&ctx, instance->driver_build_sha,
++                       sizeof(instance->driver_build_sha));
++
++   char gpu[256] = {0};
++   mtl_device_get_name(pdev->mtl_dev_handle, gpu);
++   _mesa_blake3_update(&ctx, gpu, strlen(gpu));
++   _mesa_blake3_update(&ctx, &pdev->info.gpu_apple_family,
++                       sizeof(pdev->info.gpu_apple_family));
++   _mesa_blake3_update(&ctx, &pdev->info.msl_version,
++                       sizeof(pdev->info.msl_version));
++
++   /* The macOS build, such as 26A434: a new Metal compiler comes with it */
++   char os[64] = {0};
++   size_t os_len = sizeof(os) - 1;
++   if (sysctlbyname("kern.osversion", os, &os_len, NULL, 0) == 0)
++      _mesa_blake3_update(&ctx, os, strlen(os));
++
++   blake3_hash hash;
++   _mesa_blake3_final(&ctx, hash);
++   int n = snprintf(key, key_size, KK_ARCHIVE_KEY_PREFIX);
++   for (unsigned i = 0; i < 16 && n + 2 < (int)key_size; i++)
++      n += snprintf(key + n, key_size - n, "%02x", hash[i]);
++}
++
++/* Opens the files of earlier starts, newest first within the limits, and
++ * deletes the rest */
++static void
++open_earlier_files(struct kk_metal_archive *archive, mtl_device *device)
++{
++   DIR *d = opendir(archive->dir);
++   if (d == NULL)
++      return;
++
++   struct kk_archive_file *files = NULL;
++   uint32_t count = 0, capacity = 0;
++   time_t now = time(NULL);
++   struct dirent *e;
++   while ((e = readdir(d)) != NULL) {
++      if (strstr(e->d_name, KK_ARCHIVE_SUFFIX) == NULL)
++         continue;
++      char path[PATH_MAX];
++      snprintf(path, sizeof(path), "%s/%s", archive->dir, e->d_name);
++      struct stat st;
++      if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
++         continue;
++      if (!has_suffix(e->d_name, KK_ARCHIVE_SUFFIX)) {
++         /* "<file>.mtl4a.tmp": a write that never finished */
++         if (now - st.st_mtime > KK_ARCHIVE_STALE_TMP_S)
++            unlink(path);
++         continue;
++      }
++      if (count == capacity) {
++         capacity = MAX2(capacity * 2, 16);
++         struct kk_archive_file *grown =
++            realloc(files, capacity * sizeof(*files));
++         if (grown == NULL)
++            break;
++         files = grown;
++      }
++      snprintf(files[count].name, sizeof(files[count].name), "%s", e->d_name);
++      files[count].mtime = st.st_mtime;
++      files[count].size = st.st_size;
++      count++;
++   }
++   closedir(d);
++
++   if (count > 1)
++      qsort(files, count, sizeof(*files), newest_first);
++
++   uint64_t bytes = 0;
++   for (uint32_t i = 0; i < count; i++) {
++      char path[PATH_MAX];
++      snprintf(path, sizeof(path), "%s/%s", archive->dir, files[i].name);
++      if (archive->lookup_count == KK_ARCHIVE_MAX_FILES ||
++          bytes + files[i].size > KK_ARCHIVE_MAX_BYTES) {
++         unlink(path);
++         continue;
++      }
++      mtl_archive *a = mtl_new_archive(device, path);
++      if (a == NULL) {
++         unlink(path);
++         continue;
++      }
++      archive->lookups[archive->lookup_count++] = a;
++      bytes += files[i].size;
++   }
++   free(files);
++
++   fprintf(stderr,
++           "MESA: info: KosmicKrisp: Metal archive %s: %u earlier file(s), "
++           "%.1f MB\n",
++           archive->dir, archive->lookup_count, bytes / 1e6);
++}
++
++struct kk_metal_archive *
++kk_metal_archive_create(struct kk_physical_device *pdev)
++{
++   const char *root_option = os_get_option("KK_METAL_ARCHIVE_DIR");
++   if (root_option == NULL || root_option[0] == '\0')
++      return NULL;
++   char root[PATH_MAX];
++   snprintf(root, sizeof(root), "%s", root_option);
++
++   struct kk_metal_archive *archive = calloc(1, sizeof(*archive));
++   if (archive == NULL)
++      return NULL;
++   simple_mtx_init(&archive->lock, mtx_plain);
++   archive->interval_ns = KK_ARCHIVE_FIRST_WRITE_NS;
++
++   char key[64];
++   compute_key(pdev, key, sizeof(key));
++   snprintf(archive->dir, sizeof(archive->dir), "%s/%s", root, key);
++   if ((mkdir(root, 0755) != 0 && errno != EEXIST) ||
++       (mkdir(archive->dir, 0755) != 0 && errno != EEXIST)) {
++      fprintf(stderr,
++              "MESA: warning: KosmicKrisp: no Metal archive, cannot make "
++              "%s: %s\n",
++              archive->dir, strerror(errno));
++      goto fail;
++   }
++
++   /* Files of another driver, GPU or macOS build are of no use */
++   DIR *d = opendir(root);
++   if (d != NULL) {
++      struct dirent *e;
++      while ((e = readdir(d)) != NULL) {
++         if (strncmp(e->d_name, KK_ARCHIVE_KEY_PREFIX,
++                     strlen(KK_ARCHIVE_KEY_PREFIX)) != 0 ||
++             strcmp(e->d_name, key) == 0)
++            continue;
++         char path[PATH_MAX];
++         snprintf(path, sizeof(path), "%s/%s", root, e->d_name);
++         remove_key_dir(path);
++      }
++      closedir(d);
++   }
++
++   open_earlier_files(archive, pdev->mtl_dev_handle);
++
++   archive->serializer = mtl_new_pipeline_serializer(pdev->mtl_dev_handle);
++   if (archive->serializer == NULL)
++      goto fail;
++
++   snprintf(archive->path, sizeof(archive->path), "%s/%lld-%d" KK_ARCHIVE_SUFFIX,
++            archive->dir, (long long)time(NULL), (int)getpid());
++   return archive;
++
++fail:
++   for (uint32_t i = 0; i < archive->lookup_count; i++)
++      mtl_release(archive->lookups[i]);
++   simple_mtx_destroy(&archive->lock);
++   free(archive);
++   return NULL;
++}
++
++mtl_pipeline_serializer *
++kk_metal_archive_serializer(struct kk_metal_archive *archive)
++{
++   return archive ? archive->serializer : NULL;
++}
++
++void
++kk_metal_archive_set_lookups(struct kk_metal_archive *archive,
++                             mtl_compiler *compiler)
++{
++   if (archive && archive->lookup_count)
++      mtl_compiler_set_lookup_archives(compiler, archive->lookups,
++                                       archive->lookup_count);
++}
++
++/* Writes the record to a temporary file and renames it over this process's
++ * file, so that a process killed while writing leaves the last whole one */
++static void
++kk_metal_archive_write(struct kk_metal_archive *archive, bool last)
++{
++   simple_mtx_lock(&archive->lock);
++   if (archive->writing || archive->unwritten == 0) {
++      simple_mtx_unlock(&archive->lock);
++      return;
++   }
++   archive->writing = true;
++   uint32_t pipelines = archive->unwritten;
++   archive->unwritten = 0;
++   archive->due_ns = 0;
++   simple_mtx_unlock(&archive->lock);
++
++   char tmp[PATH_MAX + 8];
++   snprintf(tmp, sizeof(tmp), "%s.tmp", archive->path);
++   int64_t start = os_time_get_nano();
++   bool ok = mtl_pipeline_serializer_write(archive->serializer, tmp) &&
++             rename(tmp, archive->path) == 0;
++   double seconds = (os_time_get_nano() - start) / 1e9;
++   if (!ok)
++      unlink(tmp);
++
++   struct stat st;
++   uint64_t size = ok && stat(archive->path, &st) == 0 ? st.st_size : 0;
++   fprintf(stderr,
++           "MESA: info: KosmicKrisp: Metal archive %s%s: %u new pipeline(s), "
++           "%.1f MB in %.2f s%s\n",
++           archive->path, ok ? " written" : " NOT written", pipelines,
++           size / 1e6, seconds, last ? " (last)" : "");
++
++   simple_mtx_lock(&archive->lock);
++   archive->writing = false;
++   archive->writes++;
++   if (!ok)
++      archive->unwritten += pipelines;
++   archive->interval_ns = MIN2(archive->interval_ns * 2, KK_ARCHIVE_MAX_WRITE_NS);
++   if (archive->unwritten && archive->due_ns == 0)
++      archive->due_ns = os_time_get_nano() + archive->interval_ns;
++   simple_mtx_unlock(&archive->lock);
++}
++
++void
++kk_metal_archive_note_pipeline(struct kk_metal_archive *archive,
++                               int64_t elapsed_ns)
++{
++   if (archive == NULL)
++      return;
++
++   int64_t now = os_time_get_nano();
++   bool due = false;
++   simple_mtx_lock(&archive->lock);
++   if (elapsed_ns > KK_ARCHIVE_COMPILED_NS) {
++      archive->unwritten++;
++      if (archive->due_ns == 0)
++         archive->due_ns = now + archive->interval_ns;
++   }
++   due = archive->due_ns != 0 && now >= archive->due_ns && !archive->writing;
++   simple_mtx_unlock(&archive->lock);
++
++   if (due)
++      kk_metal_archive_write(archive, false);
++}
++
++void
++kk_metal_archive_destroy(struct kk_metal_archive *archive)
++{
++   if (archive == NULL)
++      return;
++   kk_metal_archive_write(archive, true);
++   for (uint32_t i = 0; i < archive->lookup_count; i++)
++      mtl_release(archive->lookups[i]);
++   mtl_release(archive->serializer);
++   simple_mtx_destroy(&archive->lock);
++   free(archive);
++}
+diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.h b/src/kosmickrisp/vulkan/kk_metal_archive.h
+new file mode 100644
+index 0000000..a7f7866
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_metal_archive.h
+@@ -0,0 +1,48 @@
++/*
++ * Copyright 2026 Protium
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef KK_METAL_ARCHIVE_H
++#define KK_METAL_ARCHIVE_H 1
++
++#include "kosmickrisp/bridge/mtl_types.h"
++
++#include <stdint.h>
++
++struct kk_physical_device;
++struct kk_metal_archive;
++
++/* A folder of Metal archives that one application keeps between starts,
++ * named by KK_METAL_ARCHIVE_DIR (unset: none, and NULL here).
++ *
++ * Mesa's disk cache keeps each pipeline's Metal source, but the GPU code
++ * that Metal compiles from it lives only in Metal's own cache, one folder
++ * for every game run under the same bundle id, which Metal empties as it
++ * likes. The archive keeps that code for this application alone: the
++ * compiler records each pipeline it makes, the record is written to a file
++ * of this process now and then (games are more often killed than closed),
++ * and at the next start the files of earlier starts are where the compiler
++ * looks first.
++ *
++ * The files are in a subfolder named by what the code depends on: the
++ * driver build, the GPU and the macOS build. Other subfolders are deleted. */
++struct kk_metal_archive *kk_metal_archive_create(struct kk_physical_device *pdev);
++
++/* The serializer to give the compiler, and the archives it is to look in
++ * (mtl_compiler_set_lookup_archives) */
++mtl_pipeline_serializer *
++kk_metal_archive_serializer(struct kk_metal_archive *archive);
++void kk_metal_archive_set_lookups(struct kk_metal_archive *archive,
++                                  mtl_compiler *compiler);
++
++/* A pipeline was made in elapsed_ns; one that took long enough to have been
++ * compiled is new to the archive, and the record is written when due.
++ * archive may be NULL. */
++void kk_metal_archive_note_pipeline(struct kk_metal_archive *archive,
++                                    int64_t elapsed_ns);
++
++/* Writes what is not yet written, and frees the archive */
++void kk_metal_archive_destroy(struct kk_metal_archive *archive);
++
++#endif /* KK_METAL_ARCHIVE_H */
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 3ef2753..c4ddd2f 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -12,6 +12,7 @@
+ #include "kk_descriptor_set_layout.h"
+ #include "kk_device.h"
+ #include "kk_format.h"
++#include "kk_metal_archive.h"
+ #include "kk_nir_lower_vbo.h"
+ #include "kk_physical_device.h"
+ #include "kk_sampler.h"
+@@ -2341,7 +2342,7 @@ kk_compile_compute_pipeline(struct kk_device *device,
+ {
+    struct kk_physical_device *pdev = kk_device_physical(device);
+    const bool stats = kk_compile_stats_enabled();
+-   const int64_t start = stats ? os_time_get_nano() : 0;
++   const int64_t start = os_time_get_nano();
+ 
+    mtl_library *library = mtl_new_library(
+       device->mtl_compiler_handle, data->code, pdev->info.msl_version,
+@@ -2361,6 +2362,8 @@ kk_compile_compute_pipeline(struct kk_device *device,
+ 
+    if (stats)
+       kk_compile_stats_note(false, start, 0.0);
++   kk_metal_archive_note_pipeline(device->mtl_archive,
++                                  os_time_get_nano() - start);
+ 
+    *pipe = pipeline;
+ 
+@@ -2603,7 +2606,7 @@ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+    struct kk_physical_device *pdev = kk_device_physical(device);
+    mtl_render_pipeline_state *render = NULL;
+    const bool stats = kk_compile_stats_enabled();
+-   const int64_t start = stats ? os_time_get_nano() : 0;
++   const int64_t start = os_time_get_nano();
+    double refused_seconds = 0.0;
+ 
+    uint32_t raster_stages = vs->info.vs.additional_stages_bits &
+@@ -2703,6 +2706,10 @@ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+ 
+    if (stats && render != NULL)
+       kk_compile_stats_note(true, start, refused_seconds);
++   if (render != NULL)
++      kk_metal_archive_note_pipeline(
++         device->mtl_archive,
++         os_time_get_nano() - start - (int64_t)(refused_seconds * 1e9));
+ 
+    mtl_release(pipeline_descriptor);
+    mtl_release(fragment_function);
+diff --git a/src/kosmickrisp/vulkan/meson.build b/src/kosmickrisp/vulkan/meson.build
+index 09b04e8..3da1b67 100644
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -78,6 +78,8 @@ kk_files = files(
+   'kk_device_memory.c',
+   'kk_device.h',
+   'kk_device.c',
++  'kk_metal_archive.h',
++  'kk_metal_archive.c',
+   'kk_event.h',
+   'kk_event.c',
+   'kk_format.h',
