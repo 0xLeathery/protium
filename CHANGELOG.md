@@ -19,6 +19,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 - Clicking Stop in Steam could leave a game's process running in the background, keeping Steam
   stuck on "Stopping" and the game in the Dock. Protium now waits briefly for the game to finish
   shutting down and then ends the rest of that game's session.
+- A game's first start now writes the registry entries its install script keeps for 32-bit or
+  64-bit programs only (STAR WARS Jedi: Survivor's install folder). They were skipped before.
 - Games Steam starts through the EA app (Titanfall 2, STAR WARS Jedi: Survivor and other EA
   games) stopped before they started, saying their program was missing (issue 1).
 
