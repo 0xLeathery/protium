@@ -10,6 +10,12 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-13
+
+EA games now start: Protium installs the EA app into the game's setup the first time, and with
+it Wine Mono, Wine's stand-in for .NET. Also a fix for Direct3D 12 games that stalled for hours
+preparing shaders, and for Stop in Steam leaving a game running.
+
 ### Added
 
 - Wine Mono, Wine's stand-in for Microsoft's .NET, is now part of Protium, as it is of Proton.
@@ -29,6 +35,19 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   64-bit programs only (STAR WARS Jedi: Survivor's install folder). They were skipped before.
 - Games Steam starts through the EA app (Titanfall 2, STAR WARS Jedi: Survivor and other EA
   games) stopped before they started, saying their program was missing (issue 1).
+
+### Changed
+
+- When Steam hasn't finished its first start, Diagnostics now names the Steam files it found
+  missing.
+
+### Known problems
+
+- EA games were tried with STAR WARS Jedi: Survivor only, as far as its opening logo. Titanfall
+  2 and other EA games were not tried. In one of seven first starts on a new setup, the EA app's
+  installer ended at once without installing anything; why is not known. If an EA game still
+  does nothing, use Start fresh on its page in Protium's window and start it again.
+- Protium is about 225 MB larger, for Wine Mono.
 
 ## [0.7.1] - 2026-12-08
 
@@ -553,7 +572,8 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
 - `steamplay discover` ranks the games in your library by how likely they are to work, and says
   why.
 
-[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.1...macos-port
+[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.2...macos-port
+[0.7.2]: https://github.com/0xLeathery/protium/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/0xLeathery/protium/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/0xLeathery/protium/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/0xLeathery/protium/compare/v0.6.1...v0.6.2
