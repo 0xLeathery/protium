@@ -21,6 +21,24 @@ commit() { git -C "$1" rev-parse --short=8 HEAD 2>/dev/null || echo unknown; }
 # the section, without the blank lines around it
 awk -v v="[$VERSION]" '/^## /{on = ($2 == v); next} /^\[[^]]*\]: /{on = 0} on' "${CHANGELOG:-$PROTON_DIR/CHANGELOG.md}" \
     | awk 'NF {for (; blank > 0; blank--) print ""; print; seen = 1; next} seen {blank++}'
+
+# The pull requests merged since the last release: those whose merge commit is in this release
+# and not in the one before it (the newest v* tag below HEAD that is not this version's own)
+prev=$(git -C "$PROTON_DIR" tag --merged HEAD --sort=-creatordate --list 'v*' | grep -v -x "v$VERSION" | head -1)
+[ -n "$prev" ] || { echo "release-notes.sh: no earlier v* tag below HEAD" >&2; exit 1; }
+prs=$(gh pr list -R "${REPO:-0xLeathery/protium}" --state merged --limit 200 \
+        --json number,title,author,mergeCommit \
+        --jq '.[] | select(.mergeCommit != null) | "\(.mergeCommit.oid)\t\(.number)\t\(.author.login)\t\(.title)"') \
+    || { echo "release-notes.sh: could not list the pull requests with gh" >&2; exit 1; }
+merged=$(while IFS=$'\t' read -r oid number login title; do
+    [ -n "$oid" ] || continue
+    git -C "$PROTON_DIR" merge-base --is-ancestor "$oid" HEAD 2>/dev/null || continue
+    git -C "$PROTON_DIR" merge-base --is-ancestor "$oid" "$prev" 2>/dev/null && continue
+    printf -- '- #%s %s, by @%s\n' "$number" "$title" "$login"
+done <<<"$prs" | sort -t'#' -k2 -n)
+if [ -n "$merged" ]; then
+    printf '\n## Pull requests\n\nMerged since %s:\n\n%s\n' "$prev" "$merged"
+fi
 cat <<EOF
 
 ## Requirements
