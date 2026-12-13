@@ -12,15 +12,17 @@ minutes of its first start there, about 1.6 s of compiler time per render
 pipeline, and nothing makes sure a later start finds that work again.
 
 With KK_METAL_ARCHIVE_DIR set, the process's Metal compiler records the
-pipelines it makes (MTL4PipelineDataSetSerializer, descriptors and
-binaries), and the record is written to a file of this process, first 15 s
-after the first new pipeline, then at twice the wait each time up to 2
-minutes, and when the last device goes; games are more often killed than
-closed. Each write goes to a temporary file renamed into place. At the next
-start the files of earlier starts, newest first, up to 16 files and 2 GiB,
-are opened (MTL4Archive) and every compute and render pipeline call looks
-in them first (MTL4CompilerTaskOptions.lookupArchives); older files are
-deleted. The files are kept in a subfolder named by the driver build, the
+pipelines it makes (MTL4PipelineDataSetSerializer, binaries only: with
+descriptors as well the write fails without an error), and the record is
+written 15 s after the first pipeline, then at twice the wait each time up
+to 2 minutes, and when the last device goes; games are more often killed
+than closed. Each write empties Metal's record, so each goes to a new file,
+a temporary one renamed into place. Metal records the pipelines it found in
+an archive as well, so a start's files hold what the game uses at that
+start. At the next start the files of earlier starts, newest first, up to
+128 files and 2 GiB, are opened (MTL4Archive) and every compute and render
+pipeline call looks in them first (MTL4CompilerTaskOptions.lookupArchives);
+older files are deleted. The files are kept in a subfolder named by the driver build, the
 GPU and the macOS build, and other subfolders are deleted.
 
 Not changed: Metal source is still compiled to a library at each start
@@ -33,10 +35,10 @@ Generated-by: LLM
 
 ---
 diff --git a/src/kosmickrisp/bridge/mtl_compiler.h b/src/kosmickrisp/bridge/mtl_compiler.h
-index 52d185a..1311e8c 100644
+index 52d185a..229b165 100644
 --- a/src/kosmickrisp/bridge/mtl_compiler.h
 +++ b/src/kosmickrisp/bridge/mtl_compiler.h
-@@ -15,8 +15,26 @@
+@@ -15,8 +15,27 @@
  /* Bridge enums */
  enum mtl_pixel_format;
  
@@ -52,7 +54,8 @@ index 52d185a..1311e8c 100644
 + * process opens that file with mtl_new_archive, and a compiler told to look
 + * in it takes a pipeline from it instead of compiling it again. */
 +mtl_pipeline_serializer *mtl_new_pipeline_serializer(mtl_device *device);
-+/* Writes all that the serializer recorded to path. */
++/* Writes what the serializer recorded since its last write to path, and
++ * empties the record: each write is a file of its own. */
 +bool mtl_pipeline_serializer_write(mtl_pipeline_serializer *serializer,
 +                                   const char *path);
 +/* NULL when the file is not an archive this device can use. */
@@ -66,7 +69,7 @@ index 52d185a..1311e8c 100644
  /* Library */
  mtl_library *
 diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
-index 9d5aca0..76554f1 100644
+index 9d5aca0..f9e9301 100644
 --- a/src/kosmickrisp/bridge/mtl_compiler.m
 +++ b/src/kosmickrisp/bridge/mtl_compiler.m
 @@ -7,11 +7,14 @@
@@ -99,7 +102,7 @@ index 9d5aca0..76554f1 100644
  
        NSError *error;
        id<MTL4Compiler> compiler = [dev newCompilerWithDescriptor:desc error:&error];
-@@ -39,6 +43,80 @@ mtl_new_compiler(mtl_device *device)
+@@ -39,6 +43,79 @@ mtl_new_compiler(mtl_device *device)
     }
  }
  
@@ -111,10 +114,9 @@ index 9d5aca0..76554f1 100644
 +      id<MTLDevice> dev = (id<MTLDevice>)device;
 +      MTL4PipelineDataSetSerializerDescriptor *desc =
 +         [[MTL4PipelineDataSetSerializerDescriptor new] autorelease];
-+      /* Binaries are what a later process needs; descriptors are what Metal
-+       * finds them by */
-+      desc.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors |
-+                           MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
++      /* Binaries alone: with descriptors as well, the write returns NO and
++       * no error (M4 Pro, macOS 27.2) */
++      desc.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
 +      return [dev newPipelineDataSetSerializerWithDescriptor:desc];
 +   }
 +}
@@ -180,7 +182,7 @@ index 9d5aca0..76554f1 100644
  /* Library */
  mtl_library *
  mtl_new_library(mtl_compiler *compiler, const char *src,
-@@ -111,7 +189,8 @@ mtl_new_compute_pipeline_state(mtl_compiler *compiler,
+@@ -111,7 +188,8 @@ mtl_new_compute_pipeline_state(mtl_compiler *compiler,
        desc.maxTotalThreadsPerThreadgroup = max_total_threads_per_threadgroup;
  
        NSError *error;
@@ -190,7 +192,7 @@ index 9d5aca0..76554f1 100644
                                                                                     error:&error];
  
        if (pipeline == nil) {
-@@ -268,7 +347,8 @@ mtl_new_render_pipeline(mtl_compiler *compiler, mtl_render_pass_descriptor *desc
+@@ -268,7 +346,8 @@ mtl_new_render_pipeline(mtl_compiler *compiler, mtl_render_pass_descriptor *desc
        MTL4RenderPipelineDescriptor *desc = (MTL4RenderPipelineDescriptor *)descriptor;
  
        NSError *error = nil;
@@ -335,10 +337,10 @@ index 4042b94..27fe8bf 100644
      * commands due to Metal limitations */
 diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.c b/src/kosmickrisp/vulkan/kk_metal_archive.c
 new file mode 100644
-index 0000000..f6241d0
+index 0000000..6686b9a
 --- /dev/null
 +++ b/src/kosmickrisp/vulkan/kk_metal_archive.c
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,364 @@
 +/*
 + * Copyright 2026 Protium
 + * SPDX-License-Identifier: MIT
@@ -373,14 +375,16 @@ index 0000000..f6241d0
 +#define KK_ARCHIVE_SUFFIX     ".mtl4a"
 +/* What the earlier starts' files may take, newest first; the rest is
 + * deleted. A count and a size, so that a launcher's small files do not push
-+ * the game's out. */
-+#define KK_ARCHIVE_MAX_FILES 16
++ * the game's out. A start writes several files (each write empties Metal's
++ * record), and records the pipelines it found in older files again, so the
++ * newest files hold what the game uses now. */
++#define KK_ARCHIVE_MAX_FILES 128
 +#define KK_ARCHIVE_MAX_BYTES (2ull << 30)
 +/* The first write is this long after the first new pipeline; each later one
 + * waits twice as long as the one before, up to the most. */
 +#define KK_ARCHIVE_FIRST_WRITE_NS (15ll * 1000000000ll)
 +#define KK_ARCHIVE_MAX_WRITE_NS   (120ll * 1000000000ll)
-+/* A pipeline made faster than this was not compiled (as KK_COMPILE_STATS) */
++/* A pipeline made slower than this was compiled (as KK_COMPILE_STATS) */
 +#define KK_ARCHIVE_COMPILED_NS (5ll * 1000000ll)
 +/* A temporary file older than this is left from a process that died */
 +#define KK_ARCHIVE_STALE_TMP_S (10 * 60)
@@ -388,11 +392,11 @@ index 0000000..f6241d0
 +struct kk_metal_archive {
 +   simple_mtx_t lock;
 +   char dir[PATH_MAX];  /* the key's folder */
-+   char path[PATH_MAX]; /* this process's file */
++   char path[PATH_MAX]; /* this process's files: <path>-<n>.mtl4a */
 +   mtl_pipeline_serializer *serializer;
 +   mtl_archive *lookups[KK_ARCHIVE_MAX_FILES];
 +   uint32_t lookup_count;
-+   uint32_t unwritten; /* pipelines compiled since the last write */
++   uint32_t unwritten, unwritten_compiled; /* since the last write */
 +   int64_t due_ns;     /* 0: nothing to write */
 +   int64_t interval_ns;
 +   bool writing;
@@ -590,8 +594,8 @@ index 0000000..f6241d0
 +   if (archive->serializer == NULL)
 +      goto fail;
 +
-+   snprintf(archive->path, sizeof(archive->path), "%s/%lld-%d" KK_ARCHIVE_SUFFIX,
-+            archive->dir, (long long)time(NULL), (int)getpid());
++   snprintf(archive->path, sizeof(archive->path), "%s/%lld-%d", archive->dir,
++            (long long)time(NULL), (int)getpid());
 +   return archive;
 +
 +fail:
@@ -617,8 +621,10 @@ index 0000000..f6241d0
 +                                       archive->lookup_count);
 +}
 +
-+/* Writes the record to a temporary file and renames it over this process's
-+ * file, so that a process killed while writing leaves the last whole one */
++/* Writes the record to a new file: a temporary one renamed into place, so
++ * that a process killed while writing leaves no half file. Metal empties its
++ * record at each write, so each write is a file of its own; one that fails
++ * loses what it held. */
 +static void
 +kk_metal_archive_write(struct kk_metal_archive *archive, bool last)
 +{
@@ -629,32 +635,33 @@ index 0000000..f6241d0
 +   }
 +   archive->writing = true;
 +   uint32_t pipelines = archive->unwritten;
++   uint32_t compiled = archive->unwritten_compiled;
++   uint32_t n = archive->writes++;
 +   archive->unwritten = 0;
++   archive->unwritten_compiled = 0;
 +   archive->due_ns = 0;
 +   simple_mtx_unlock(&archive->lock);
 +
-+   char tmp[PATH_MAX + 8];
-+   snprintf(tmp, sizeof(tmp), "%s.tmp", archive->path);
++   char path[PATH_MAX + 32], tmp[PATH_MAX + 40];
++   snprintf(path, sizeof(path), "%s-%u" KK_ARCHIVE_SUFFIX, archive->path, n);
++   snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 +   int64_t start = os_time_get_nano();
 +   bool ok = mtl_pipeline_serializer_write(archive->serializer, tmp) &&
-+             rename(tmp, archive->path) == 0;
++             rename(tmp, path) == 0;
 +   double seconds = (os_time_get_nano() - start) / 1e9;
 +   if (!ok)
 +      unlink(tmp);
 +
 +   struct stat st;
-+   uint64_t size = ok && stat(archive->path, &st) == 0 ? st.st_size : 0;
++   uint64_t size = ok && stat(path, &st) == 0 ? st.st_size : 0;
 +   fprintf(stderr,
-+           "MESA: info: KosmicKrisp: Metal archive %s%s: %u new pipeline(s), "
-+           "%.1f MB in %.2f s%s\n",
-+           archive->path, ok ? " written" : " NOT written", pipelines,
++           "MESA: info: KosmicKrisp: Metal archive %s%s: %u pipeline(s), %u "
++           "compiled, %.1f MB in %.2f s%s\n",
++           path, ok ? " written" : " NOT written", pipelines, compiled,
 +           size / 1e6, seconds, last ? " (last)" : "");
 +
 +   simple_mtx_lock(&archive->lock);
 +   archive->writing = false;
-+   archive->writes++;
-+   if (!ok)
-+      archive->unwritten += pipelines;
 +   archive->interval_ns = MIN2(archive->interval_ns * 2, KK_ARCHIVE_MAX_WRITE_NS);
 +   if (archive->unwritten && archive->due_ns == 0)
 +      archive->due_ns = os_time_get_nano() + archive->interval_ns;
@@ -668,15 +675,18 @@ index 0000000..f6241d0
 +   if (archive == NULL)
 +      return;
 +
++   /* Metal records every pipeline the compiler makes, those it found in an
++    * archive too, so every one is counted: the files of this start then hold
++    * what the game uses, and older files can go. */
 +   int64_t now = os_time_get_nano();
 +   bool due = false;
 +   simple_mtx_lock(&archive->lock);
-+   if (elapsed_ns > KK_ARCHIVE_COMPILED_NS) {
-+      archive->unwritten++;
-+      if (archive->due_ns == 0)
-+         archive->due_ns = now + archive->interval_ns;
-+   }
-+   due = archive->due_ns != 0 && now >= archive->due_ns && !archive->writing;
++   archive->unwritten++;
++   if (elapsed_ns > KK_ARCHIVE_COMPILED_NS)
++      archive->unwritten_compiled++;
++   if (archive->due_ns == 0)
++      archive->due_ns = now + archive->interval_ns;
++   due = now >= archive->due_ns && !archive->writing;
 +   simple_mtx_unlock(&archive->lock);
 +
 +   if (due)
@@ -697,10 +707,10 @@ index 0000000..f6241d0
 +}
 diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.h b/src/kosmickrisp/vulkan/kk_metal_archive.h
 new file mode 100644
-index 0000000..a7f7866
+index 0000000..e3c2c8a
 --- /dev/null
 +++ b/src/kosmickrisp/vulkan/kk_metal_archive.h
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,47 @@
 +/*
 + * Copyright 2026 Protium
 + * SPDX-License-Identifier: MIT
@@ -723,10 +733,10 @@ index 0000000..a7f7866
 + * that Metal compiles from it lives only in Metal's own cache, one folder
 + * for every game run under the same bundle id, which Metal empties as it
 + * likes. The archive keeps that code for this application alone: the
-+ * compiler records each pipeline it makes, the record is written to a file
-+ * of this process now and then (games are more often killed than closed),
-+ * and at the next start the files of earlier starts are where the compiler
-+ * looks first.
++ * compiler records each pipeline it makes, the record is written now and
++ * then (games are more often killed than closed) to a new file each time, as
++ * a write empties it, and at the next start the files of earlier starts are
++ * where the compiler looks first.
 + *
 + * The files are in a subfolder named by what the code depends on: the
 + * driver build, the GPU and the macOS build. Other subfolders are deleted. */
@@ -739,9 +749,8 @@ index 0000000..a7f7866
 +void kk_metal_archive_set_lookups(struct kk_metal_archive *archive,
 +                                  mtl_compiler *compiler);
 +
-+/* A pipeline was made in elapsed_ns; one that took long enough to have been
-+ * compiled is new to the archive, and the record is written when due.
-+ * archive may be NULL. */
++/* A pipeline was made in elapsed_ns (to count those Metal compiled); the
++ * record is written when due. archive may be NULL. */
 +void kk_metal_archive_note_pipeline(struct kk_metal_archive *archive,
 +                                    int64_t elapsed_ns);
 +

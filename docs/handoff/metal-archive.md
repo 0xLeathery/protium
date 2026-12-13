@@ -15,28 +15,30 @@ Metal 4, and KosmicKrisp needs Metal 4 (`MTL4Compiler`), so nothing of KosmicKri
     `<compatdata>/kk-metal-archive` (empty in `env.<appid>` turns it off).
   - Layout: `<dir>/kk-<key>/<unix time>-<pid>.mtl4a`, key = blake3(driver build id, GPU name,
     Apple family, MSL version, `kern.osversion`). Other `kk-*` folders are deleted at start.
-  - At start: earlier files newest first, up to 16 files / 2 GiB, go into `lookupArchives`; the
+  - At start: earlier files newest first, up to 128 files / 2 GiB, go into `lookupArchives`; the
     rest and unreadable ones are deleted.
-  - Writes: tmp file + rename, 15 s after the first newly compiled pipeline (> 5 ms), then
-    doubling to 2 min; last write when the shared compiler is released. Each write logs
-    `Metal archive ... written: N new pipeline(s), X MB in Y s`.
+  - Serializer captures binaries only (with descriptors too, the write fails with no error, per the
+    M4 Pro probe).
+  - Writes: each write empties Metal's record, so each is a new file `<time>-<pid>-<n>.mtl4a`
+    (tmp + rename), 15 s after the first pipeline, then doubling to 2 min; last write when the
+    shared compiler is released. Every pipeline counts, archive hits too, since Metal records those
+    as well: a start's files hold the game's working set and older files can age out. Each write
+    logs `Metal archive ... written: N pipeline(s), M compiled, X MB in Y s`.
   - Only the shared-compiler path (default) gets an archive, not KK_WORKAROUND_11 disabled.
 - `0013-kk-Remember-which-shaders-Metal-refuses-indirect-command-buffers-for.patch`: a refused ICB
   attempt is stored in Mesa's disk cache (key: both shaders' MSL + entry points); later starts skip
   the attempt.
 
-## Open questions only a Mac answers
+## Answered on the M4 Pro (see 007-first-light.md on wip/007-blackscreen)
 
-1. **Does a write empty the serializer's record?** (`serializeAsArchiveAndFlushToURL`.) The code
-   assumes it does not: each write rewrites this process's whole file. If it does, later writes
-   lose the earlier pipelines. `macos/tests/check-metal-archive.sh` answers it (MIDWRITE step).
-2. **Does a new process's record include pipelines it found in the archive?** If yes, the newest
-   file holds everything; if not, coverage relies on keeping 16 files. Same script (steps b, c).
+1. A write empties the serializer's record. [Certain] 0012 now writes a new file each time.
+2. A record includes pipelines found in lookup archives. [Certain]
 3. **How much does it save?** The archive skips the pipeline step (`mtl_new_render_pipeline`,
    MTLCompilerService), not MSL -> library (`mtl_new_library`). The 007 sample had ~6 of 10 compile
    threads in `mtl_new_library`. If that step dominates on a warm-Mesa-cache start, the archive alone
    will not make 007 fast; the script's timings split the two.
-4. Write cost with ~1,600 pipelines (size, seconds), from the log lines.
+4. Open: write cost with ~1,600 pipelines (size, seconds), from the log lines, and whether
+   lookups across ~20 files slow pipeline creation.
 
 ## To test on the Mac
 

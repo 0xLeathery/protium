@@ -15,7 +15,7 @@
 //       each pipeline made by a compiler with <in> in lookupArchives (or none), timed.
 //
 // Prints one line "<mode> ... hits=<n> library=<s> pipeline=<s>". BODY (default 40) sets how long
-// each fragment shader is. MIDWRITE=1 with record also writes <out>.half after the first half,
+// each fragment shader is; SALT, a comment that makes the source new to Metal's own cache. MIDWRITE=1 with record also writes <out>.half after the first half,
 // which says whether a write empties the serializer's record.
 #import <Metal/Metal.h>
 #include <mach/mach_time.h>
@@ -34,12 +34,12 @@ static double now(void)
 static NSString *make_src(int i, int body)
 {
    NSMutableString *s = [NSMutableString stringWithFormat:
-      @"#include <metal_stdlib>\nusing namespace metal;\n"
+      @"// salt %s\n#include <metal_stdlib>\nusing namespace metal;\n"
        "struct V { float4 p [[position]]; float2 uv; };\n"
        "vertex V vs_main(uint vid [[vertex_id]], constant float4 *b [[buffer(0)]]) {\n"
        "  V o; o.p = b[vid] * %d.0; o.uv = o.p.xy; return o; }\n"
        "fragment float4 fs_main(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler sm [[sampler(0)]], constant float4 *c [[buffer(0)]]) {\n"
-       "  float4 a = float4(%d.0, 1.0, 0, 1);\n", i + 1, i];
+       "  float4 a = float4(%d.0, 1.0, 0, 1);\n", getenv("SALT") ? getenv("SALT") : "", i + 1, i];
    for (int k = 0; k < body; k++)
       [s appendFormat:@"  a = fma(a, t.sample(sm, in.uv + float2(%d.0/97.0, a.x)), c[%d]); a = sin(a) * %d.0 + cos(a.yzwx);\n",
                       k, k % 16, (i * 31 + k) % 13 + 1];
@@ -80,8 +80,8 @@ int main(int argc, char **argv)
       id<MTL4PipelineDataSetSerializer> ser = nil;
       if (record) {
          MTL4PipelineDataSetSerializerDescriptor *sd = [MTL4PipelineDataSetSerializerDescriptor new];
-         sd.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors |
-                            MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+         /* With CaptureDescriptors as well, the write returns NO and no error (M4 Pro, macOS 27.2) */
+         sd.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
          ser = [dev newPipelineDataSetSerializerWithDescriptor:sd];
          if (!ser)
             fail("newPipelineDataSetSerializerWithDescriptor", nil);

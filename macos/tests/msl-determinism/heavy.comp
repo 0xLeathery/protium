@@ -1,7 +1,7 @@
 #version 450
 // Branches, loops, shared memory, atomics, barriers and a switch: many NIR passes have work to do.
 layout(local_size_x = 64) in;
-layout(std430, set = 0, binding = 0) buffer B { vec4 d[]; uint counter; };
+layout(std430, set = 0, binding = 0) buffer B { uint counter; vec4 d[]; };
 layout(std140, set = 0, binding = 1) uniform U { vec4 k[16]; int mode; };
 layout(push_constant) uniform P { uint variant; };
 shared vec4 tile[64];
