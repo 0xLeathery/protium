@@ -1,0 +1,310 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] kk: Keep color attachments a pipeline has no format for
+
+Metal loses what a render pass holds in a color attachment when the bound
+render pipeline has no pixel format for it: on an M4 Pro the attachment
+came out all zeros, whether the fragment shader wrote that output or not.
+Vulkan keeps it, and Direct3D 12 lets a game bind render targets its
+pipeline has no formats for; vkd3d-proton hands such draws on as they are
+(it asks for VK_EXT_dynamic_rendering_unused_attachments and warns that it
+is "required for correct operation" without it).
+
+A draw whose pass has an attachment where the pipeline has no format now
+binds the same pipeline built again with the pass's format in that slot and
+a write mask of none. Those pipelines are made at the first such draw and
+kept with the shader, one for each set of formats (and statistics), and they
+are not used for indirect command buffers. A fragment shader no longer
+writes an output whose attachment has no format, which Vulkan discards
+anyway, so the type of the output never has to match the filled format.
+
+Protium's macos/tests/vk_unused_rt_test.c, 64x64 RGBA8 images on an M4 Pro:
+  before 3 of 6 cases wrong (the attachment the pipeline lacks: 0 of 4096
+         pixels kept)
+  after  0 wrong
+
+Generated-by: LLM
+
+---
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 05f97ed632a..df1bcfa3d71 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -178,6 +178,9 @@ struct kk_graphics_state {
+ 
+    mtl_depth_stencil_state *depth_stencil_state;
+    bool fs_stats_bound;
++   /* The bound render pipeline fills attachments of the pass it has no
++    * format for, see kk_shader_get_rt_fill_pipeline() */
++   bool rt_fill_bound;
+    mtl_render_pass_descriptor *render_pass_descriptor;
+    bool is_depth_stencil_dynamic;
+    bool is_cull_front_and_back;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index f8d0e3a1b21..135aa44fea3 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1060,7 +1060,32 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
+    if (IS_SHADER_DIRTY(VERTEX) || fs_stats != gfx->fs_stats_bound) {
+       struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
+       mtl_render_pipeline_state *render = vs->pipeline.gfx.render;
+-      if (fs_stats) {
++
++      /* Attachments of the pass the pipeline has no format for */
++      enum mtl_pixel_format fill[MAX_DRAW_BUFFERS];
++      bool needs_fill = false;
++      for (uint32_t i = 0u; i < MAX_DRAW_BUFFERS; ++i)
++         fill[i] = MTL_PIXEL_FORMAT_INVALID;
++      for (uint32_t i = 0u; i < gfx->render.color_att_count; ++i) {
++         uint8_t index = gfx->render.color_map[i];
++         if (!gfx->render.color_att[i].iview ||
++             index == MESA_VK_ATTACHMENT_UNUSED || index >= MAX_DRAW_BUFFERS ||
++             vs->info.vs.rt_formats[index] != MTL_PIXEL_FORMAT_INVALID)
++            continue;
++         fill[index] =
++            vk_format_to_mtl_pixel_format(gfx->render.color_att[i].vk_format);
++         needs_fill |= fill[index] != MTL_PIXEL_FORMAT_INVALID;
++      }
++
++      if (needs_fill) {
++         mtl_render_pipeline_state *filled =
++            kk_shader_get_rt_fill_pipeline(device, vs, fill, fs_stats);
++         if (filled)
++            render = filled;
++         else
++            vk_command_buffer_set_error(&cmd->vk,
++                                        VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      } else if (fs_stats) {
+          mtl_render_pipeline_state *counted =
+             kk_shader_get_stats_pipeline(device, vs);
+          if (counted)
+@@ -1069,6 +1094,7 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
+             vk_command_buffer_set_error(&cmd->vk,
+                                         VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       }
++      gfx->rt_fill_bound = needs_fill;
+       mtl_render_set_pipeline_state(enc, render);
+       gfx->fs_stats_bound = fs_stats;
+       if (gfx->depth_stencil_state)
+@@ -2774,7 +2800,8 @@ kk_can_draw_icb(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    /* The bound pipeline has to support indirect command buffers. Statistics
+     * use another pipeline. */
+    if (!dev->icbs.fill || !vs || !vs->pipeline.gfx.render_icb ||
+-       cmd->state.stats.active || kk_stats_fs_counter(cmd))
++       cmd->state.gfx.rt_fill_bound || cmd->state.stats.active ||
++       kk_stats_fs_counter(cmd))
+       return false;
+ 
+    return !cmd->state.shaders[MESA_SHADER_TESS_EVAL] && !kk_gs_info(cmd) &&
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 48195ecbfb0..7acec9ee107 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -370,6 +370,33 @@ kk_nir_swizzle_fragment_output(nir_builder *b, nir_intrinsic_instr *intrin,
+    return false;
+ }
+ 
++/* A color output whose attachment has no format in the pipeline is
++ * discarded (VK_EXT_dynamic_rendering_unused_attachments). The render
++ * pipeline may still name that attachment's format, so that Metal keeps what
++ * the pass holds there (see kk_shader_get_rt_fill_pipeline), and the shader
++ * must then not write it.
++ */
++static bool
++kk_nir_remove_unused_fragment_output(nir_builder *b, nir_intrinsic_instr *intrin,
++                                     void *data)
++{
++   if (intrin->intrinsic != nir_intrinsic_store_output)
++      return false;
++
++   unsigned slot = nir_intrinsic_io_semantics(intrin).location;
++   if (slot < FRAG_RESULT_DATA0)
++      return false;
++
++   const struct vk_render_pass_state *rp = data;
++   unsigned index = slot - FRAG_RESULT_DATA0;
++   if (index < rp->color_attachment_count &&
++       rp->color_attachment_formats[index] != VK_FORMAT_UNDEFINED)
++      return false;
++
++   nir_instr_remove(&intrin->instr);
++   return true;
++}
++
+ static bool
+ kk_is_possible_both_depth_clip_clamp(
+    const struct vk_graphics_pipeline_state *state, bool enabled)
+@@ -949,6 +976,12 @@ kk_lower_fs(struct kk_device *dev, nir_shader *nir,
+    if (nir->info.fs.uses_sample_shading)
+       NIR_PASS(_, nir, msl_nir_lower_sample_shading);
+ 
++   /* After alpha to coverage, which reads output 0 with or without an
++    * attachment */
++   NIR_PASS(_, nir, nir_shader_intrinsics_pass,
++            kk_nir_remove_unused_fragment_output, nir_metadata_control_flow,
++            (void *)state->rp);
++
+    if (state->cb)
+       kk_lower_fs_blend(nir, state, metal_atoc);
+ 
+@@ -1445,6 +1478,12 @@ kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
+       if (pipe->gfx.render_stats)
+          mtl_release(pipe->gfx.render_stats);
+       pipe->gfx.render_stats = NULL;
++      while (pipe->gfx.rt_fill) {
++         struct kk_rt_fill_pipeline *v = pipe->gfx.rt_fill;
++         pipe->gfx.rt_fill = v->next;
++         mtl_release(v->render);
++         free(v);
++      }
+       if (pipe->gfx.ds_handle)
+          mtl_release(pipe->gfx.ds_handle);
+       pipe->gfx.render = NULL;
+@@ -2430,7 +2469,8 @@ gather_graphics_pipeline_create_info(
+  * that for its shaders, and *icb says whether it does. */
+ static mtl_render_pipeline_state *
+ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+-                       const struct msl_compile_data *fs_data, bool *icb)
++                       const struct msl_compile_data *fs_data, bool *icb,
++                       const enum mtl_pixel_format *fill)
+ {
+    struct kk_physical_device *pdev = kk_device_physical(device);
+    mtl_render_pipeline_state *render = NULL;
+@@ -2475,9 +2515,18 @@ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+     * color_attachment_count entries.
+     */
+    for (uint8_t i = 0; i < MAX_DRAW_BUFFERS; ++i) {
+-      if (vs->info.vs.rt_formats[i] != MTL_PIXEL_FORMAT_INVALID)
++      if (vs->info.vs.rt_formats[i] != MTL_PIXEL_FORMAT_INVALID) {
+          mtl_render_pipeline_descriptor_set_color_attachment_format(
+             pipeline_descriptor, i, vs->info.vs.rt_formats[i]);
++      } else if (fill && fill[i] != MTL_PIXEL_FORMAT_INVALID) {
++         /* An attachment of the pass the pipeline has no format for: named,
++          * and never written, see kk_shader_get_rt_fill_pipeline */
++         static const struct mtl_color_attachment_blend no_write = {0};
++         mtl_render_pipeline_descriptor_set_color_attachment_format(
++            pipeline_descriptor, i, fill[i]);
++         mtl_render_pipeline_descriptor_set_color_attachment_blend(
++            pipeline_descriptor, i, &no_write);
++      }
+    }
+ 
+    if (vs->info.vs.view_mask) {
+@@ -2589,8 +2638,9 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+    pipe->gfx.render_icb = !(vs->info.vs.additional_stages_bits &
+                             (BITFIELD_BIT(MESA_SHADER_TESS_EVAL) |
+                              BITFIELD_BIT(MESA_SHADER_GEOMETRY)));
+-   pipe->gfx.render = kk_new_render_pipeline(
+-      device, vs, &vs->msl_data[MESA_SHADER_FRAGMENT], &pipe->gfx.render_icb);
++   pipe->gfx.render =
++      kk_new_render_pipeline(device, vs, &vs->msl_data[MESA_SHADER_FRAGMENT],
++                             &pipe->gfx.render_icb, NULL);
+    if (pipe->gfx.render == NULL)
+       result = VK_ERROR_INVALID_SHADER_NV;
+ 
+@@ -2604,7 +2654,7 @@ kk_shader_get_stats_pipeline(struct kk_device *dev, struct kk_shader *vs)
+    if (render || !vs->info.has_fs_stats)
+       return render;
+ 
+-   render = kk_new_render_pipeline(dev, vs, &vs->fs_stats, NULL);
++   render = kk_new_render_pipeline(dev, vs, &vs->fs_stats, NULL, NULL);
+    if (render == NULL)
+       return NULL;
+ 
+@@ -2617,6 +2667,61 @@ kk_shader_get_stats_pipeline(struct kk_device *dev, struct kk_shader *vs)
+    return render;
+ }
+ 
++/* Metal loses what a pass holds in a color attachment when the bound render
++ * pipeline has no format for it: on an M4 Pro the attachment came out all
++ * zeros, whether the shader wrote that output or not. Vulkan keeps it
++ * (VK_EXT_dynamic_rendering_unused_attachments), and vkd3d-proton hands
++ * Direct3D 12's mismatched render targets and pipelines on as they are, so
++ * for such a pass the pipeline is built again with the pass's formats in its
++ * empty slots and nothing written to them. fill gives the format of each
++ * slot to fill, MTL_PIXEL_FORMAT_INVALID for the others. The pipelines are
++ * kept with the shader, one for each set of formats and statistics.
++ */
++mtl_render_pipeline_state *
++kk_shader_get_rt_fill_pipeline(struct kk_device *dev, struct kk_shader *vs,
++                               const enum mtl_pixel_format *fill, bool stats)
++{
++   struct kk_rt_fill_pipeline *head =
++      p_atomic_read(&vs->pipeline.gfx.rt_fill);
++   for (struct kk_rt_fill_pipeline *v = head; v; v = v->next) {
++      if (v->stats == stats && !memcmp(v->fill, fill, sizeof(v->fill)))
++         return v->render;
++   }
++
++   if (stats && !vs->info.has_fs_stats)
++      return NULL;
++
++   struct kk_rt_fill_pipeline *v = calloc(1, sizeof(*v));
++   if (!v)
++      return NULL;
++   memcpy(v->fill, fill, sizeof(v->fill));
++   v->stats = stats;
++   v->render = kk_new_render_pipeline(
++      dev, vs, stats ? &vs->fs_stats : &vs->msl_data[MESA_SHADER_FRAGMENT],
++      NULL, fill);
++   if (!v->render) {
++      free(v);
++      return NULL;
++   }
++
++   /* Another thread may have added pipelines, this one among them */
++   for (;;) {
++      for (struct kk_rt_fill_pipeline *o = head; o; o = o->next) {
++         if (o->stats == stats && !memcmp(o->fill, fill, sizeof(o->fill))) {
++            mtl_release(v->render);
++            free(v);
++            return o->render;
++         }
++      }
++      v->next = head;
++      struct kk_rt_fill_pipeline *old =
++         p_atomic_cmpxchg(&vs->pipeline.gfx.rt_fill, head, v);
++      if (old == head)
++         return v->render;
++      head = old;
++   }
++}
++
+ static bool
+ move_primitive_id(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+ {
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index adfc0bbfb2d..c9faaf19acd 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -133,12 +133,28 @@ struct kk_shader_info {
+  * dispatched with */
+ #define KK_POLY_WG_SIZE 64u
+ 
++/* A render pipeline built again for a pass with attachments it has no format
++ * for, see kk_shader_get_rt_fill_pipeline() */
++struct kk_rt_fill_pipeline {
++   struct kk_rt_fill_pipeline *next;
++   enum mtl_pixel_format fill[MAX_DRAW_BUFFERS];
++   bool stats;
++   mtl_render_pipeline_state *render;
++};
++
++struct kk_device;
++struct kk_shader;
++mtl_render_pipeline_state *
++kk_shader_get_rt_fill_pipeline(struct kk_device *dev, struct kk_shader *vs,
++                               const enum mtl_pixel_format *fill, bool stats);
++
+ /* Metal handles for binding. */
+ struct kk_pipeline_handles {
+    union {
+       struct {
+          mtl_render_pipeline_state *render;
+          mtl_render_pipeline_state *render_stats;
++         struct kk_rt_fill_pipeline *rt_fill;
+          /* VS, TCS, TES and the GS compute pass at most run before the render
+           * pipeline. */
+          mtl_compute_pipeline_state *pre_render[4];

@@ -160,6 +160,10 @@
 #      icon of at least 512 pixels, and its id is still the one the loader's provisioning profile
 #      names, with a valid signature. It was "Wine" without an icon (issue 19). LOADER_APP names
 #      another wine.app to look at
+#  34  a colour attachment the bound pipeline has no format for keeps what the pass holds:
+#      vk_unused_rt_test.exe, x86_64, no window, draws into two RGBA8 images with pipelines that
+#      name both, one or the other, as Direct3D 12 games do through vkd3d-proton. Metal wiped the
+#      attachment the pipeline lacked to zeros (3 of 6 cases wrong) until Mesa patch 0011
 # The build comes first ("build", which takes long and can be left out with CHECK_ITEMS); the test
 # programs are compiled on every run.
 #
@@ -217,7 +221,7 @@ mkdir -p "$EVIDENCE_DIR"
 RESULTS=()
 FAILED=0
 TODO=0
-CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33"}
+CHECK_ITEMS=${CHECK_ITEMS:-"build 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34"}
 want() { case " $CHECK_ITEMS " in *" $1 "*) return 0 ;; esac; return 1; }
 pass() { RESULTS+=("PASS  item $1: $2"); echo "PASS  item $1: $2"; }
 fail() { RESULTS+=("FAIL  item $1: $2"); echo "FAIL  item $1: $2"; FAILED=1; }
@@ -322,8 +326,9 @@ if true; then
     # and one second of Windows Media Video 8 with WMA 2, in ASF
     "$FFMPEG_CLI" -loglevel error -y -f lavfi -i color=c=0x3366cc:s=320x240:r=30:d=1 -f lavfi -i sine=f=440:d=1 \
         -c:v wmv2 -c:a wmav2 -shortest "$T/wmv2_wma2.wmv" >>"$T/build.log" 2>&1
-    # vk_pacing_test.exe and vk_helper_test.exe are items 26's and 32's own, built there
-    n=$(ls "$T"/*.exe 2>/dev/null | grep -E -v -c '/vk_(pacing|helper)_test\.exe$')
+    # vk_pacing_test.exe, vk_helper_test.exe and vk_unused_rt_test.exe are items 26's, 32's and
+    # 34's own, built there
+    n=$(ls "$T"/*.exe 2>/dev/null | grep -E -v -c '/vk_(pacing|helper|unused_rt)_test\.exe$')
     [ "$n" -eq 44 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
         && pass programs "44 test programs and 3 video files ($T)" || fail programs "$n of 44 test programs ($T/build.log)"
 fi
@@ -907,6 +912,22 @@ if want 32; then
         [ $s -eq 0 ] && [ "$line" = "vk helper: 8 cases, 0 wrong" ] \
             && pass 32 "'$line' ($log.out)" \
             || fail 32 "'${line:-no result, exit $s}' ${bad:+first wrong: '$bad' }($log.out)"
+    fi
+fi
+
+if want 34; then
+    log=$EVIDENCE_DIR/item34
+    MESA_SRC=${MESA_SRC:-$BUILD_ROOT/mesa-src}
+    if ! "$MINGW_BIN/x86_64-w64-mingw32-clang" -O2 -Wall -I"$MESA_SRC/include" -o "$T/vk_unused_rt_test.exe" \
+            "$SCRIPT_DIR/vk_unused_rt_test.c" >"$log.build" 2>&1; then
+        fail 34 "vk_unused_rt_test.c did not build: $(head -1 "$log.build" | cut -c1-120) ($log.build)"
+    else
+        winrun "$log" "$T/vk_unused_rt_test.exe"; s=$?
+        line=$(tr -d '\r' <"$log.out" | grep '^vk unused rt: [0-9]* cases' | head -1)
+        bad=$(tr -d '\r' <"$log.out" | grep -E '^vk unused rt: .* pixels right' | grep -v ' 4096 of 4096 ' | head -1)
+        [ $s -eq 0 ] && [ "$line" = "vk unused rt: 6 cases, 0 wrong" ] \
+            && pass 34 "'$line' ($log.out)" \
+            || fail 34 "'${line:-no result, exit $s}' ${bad:+first wrong: '$bad' }($log.out)"
     fi
 fi
 
