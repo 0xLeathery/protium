@@ -320,6 +320,18 @@ def steam_user_config():
     return best
 
 
+def steam_missing():
+    """What of the above a Steam that has started and been signed in to has, and this one lacks:
+    paths under Steam's folder, for Diagnostics (issue 1: a Steam that runs games was reported as
+    not finished with its first start, and which file was missing could not be told)."""
+    missing = [f for f in (os.path.join("appcache", "appinfo.vdf"), os.path.join("config", "config.vdf"),
+                           os.path.join("steamapps", "libraryfolders.vdf"))
+               if not os.path.isfile(os.path.join(STEAM_ROOT, f))]
+    if not signed_in_user_config():
+        missing.append(os.path.join("userdata", "<id>", "config", "localconfig.vdf"))
+    return missing
+
+
 def steam_ready():
     """None when this Steam has what setup reads, else a sentence for the player that says what to
     do. Steam writes its app cache, its settings and its library list on its first start, and a
@@ -327,9 +339,7 @@ def steam_ready():
     if not os.path.isdir(STEAM_ROOT):
         return ("Steam isn't installed, or hasn't been opened yet. Install Steam, open it and sign in, "
                 "then press Set up Steam again.")
-    needed = [os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf"), os.path.join(STEAM_ROOT, "config", "config.vdf"),
-              os.path.join(STEAM_ROOT, "steamapps", "libraryfolders.vdf")]
-    if not all(os.path.isfile(f) for f in needed) or not signed_in_user_config():
+    if steam_missing():
         return ("Steam hasn't finished its first start. Open Steam, sign in, wait for your library to appear, "
                 "quit Steam, then press Set up Steam again.")
     return None
@@ -4440,9 +4450,10 @@ def cmd_diagnose():
         present = [t for t in TOOLS if os.access(os.path.join(TOOLS_DIR, t, "run"), os.X_OK)]
         loaded = subprocess.run(["/bin/launchctl", "print", "gui/%d/%s" % (os.getuid(), GUARD_LABEL)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-        return ("ready for setup: %s\nSteam is %s\nswitch: %s (next to Steam's executables), %s (Steam's folder)\n"
+        missing = steam_missing() if os.path.isdir(STEAM_ROOT) else []
+        return ("ready for setup: %s%s\nSteam is %s\nswitch: %s (next to Steam's executables), %s (Steam's folder)\n"
                 "tools in %s: %s\nguard: %s%s\n"
-                % (steam_ready() or "yes", "running" if steam_running() else "not running", bundle or "none", root or "none",
+                % (steam_ready() or "yes", " (not there: %s)" % ", ".join(missing) if missing else "", "running" if steam_running() else "not running", bundle or "none", root or "none",
                    TOOLS_DIR, ", ".join(present) or "none", "loaded" if loaded else "not loaded",
                    ", and it gave up on a Steam session that started %s" % guard_gave_up()[:21] if guard_gave_up() else ""))
 

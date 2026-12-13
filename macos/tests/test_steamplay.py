@@ -1572,5 +1572,24 @@ class AppState(unittest.TestCase):
             self.assertIsNone(sp.cached_newer_release())
 
 
+class SteamReady(unittest.TestCase):
+    def test_diagnostics_can_say_which_of_steams_files_is_missing(self):
+        root = tempfile.mkdtemp(dir=TEMP)
+        with mock.patch.object(sp, "STEAM_ROOT", root):
+            self.assertEqual(sp.steam_missing(), [os.path.join("appcache", "appinfo.vdf"), os.path.join("config", "config.vdf"),
+                                                  os.path.join("steamapps", "libraryfolders.vdf"),
+                                                  os.path.join("userdata", "<id>", "config", "localconfig.vdf")])
+            self.assertIn("hasn't finished its first start", sp.steam_ready())
+            for f in (("appcache", "appinfo.vdf"), ("config", "config.vdf"), ("steamapps", "libraryfolders.vdf"),
+                      ("userdata", "1234", "config", "localconfig.vdf")):
+                os.makedirs(os.path.join(root, *f[:-1]), exist_ok=True)
+                open(os.path.join(root, *f), "w").close()
+            os.remove(os.path.join(root, "appcache", "appinfo.vdf"))
+            self.assertEqual(sp.steam_missing(), [os.path.join("appcache", "appinfo.vdf")])
+            open(os.path.join(root, "appcache", "appinfo.vdf"), "w").close()
+            self.assertEqual(sp.steam_missing(), [])
+            self.assertIsNone(sp.steam_ready())
+
+
 if __name__ == "__main__":
     unittest.main()
