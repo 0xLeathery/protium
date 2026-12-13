@@ -266,7 +266,7 @@ $(echo "$too_new" | head -20)"
 ########################################################################
 log "licenses"
 L=$C/SharedSupport/licenses
-mkdir -p "$L"/{protium,wine,dxmt,vkd3d-proton,fex,mesa,mtld3d,python,gstreamer}
+mkdir -p "$L"/{protium,wine,dxmt,vkd3d-proton,fex,mesa,mtld3d,wine-mono,python,gstreamer}
 cp "$PROTON_DIR/LICENSE" "$PROTON_DIR/LICENSE.protium" "$PROTON_DIR/LICENSE.proton" "$L/protium/"
 cp "$PROTON_DIR/wine/LICENSE" "$PROTON_DIR/wine/COPYING.LIB" "$L/wine/"
 cp "$BUILD_ROOT/dxmt-src/COPYING.LIB" "$L/dxmt/"
@@ -275,6 +275,12 @@ cp "$BUILD_ROOT/fex-src/LICENSE" "$L/fex/"
 cp "$BUILD_ROOT/mesa-src/docs/license.rst" "$L/mesa/"
 tar -xJf "$MTLD3D_TARBALL" -C "$L/mtld3d" --strip-components 1 '*/LICENSE' 2>/dev/null \
     || tar -xJf "$MTLD3D_TARBALL" -C "$L/mtld3d" LICENSE 2>/dev/null || log "no LICENSE in $MTLD3D_TARBALL"
+# Wine Mono's release has no license text in it: it is kept next to the tarball, from the
+# repository at the release's tag (COPYING lists each part's license)
+if [ -d "$C/SharedSupport/runtime/share/wine/mono" ]; then
+    cp "$BUILD_ROOT/third-party/wine-mono/licenses/COPYING" "$L/wine-mono/" \
+        || die "no $BUILD_ROOT/third-party/wine-mono/licenses/COPYING for the Wine Mono in the runtime"
+fi
 cp "$py/lib/python3.14/LICENSE.txt" "$L/python/"
 for d in gstreamer orc ffmpeg; do
     for f in "$BUILD_ROOT/gst-src/$d"/COPYING* "$BUILD_ROOT/gst-src/$d"/LICENSE*; do
@@ -302,6 +308,7 @@ Protium $VERSION is built from:
   FEX                                     https://github.com/athei/FEX  $(commit "$BUILD_ROOT/fex-src")  + macos/patches/fex
   Mesa (KosmicKrisp, Zink, EGL)           https://github.com/athei/mesa  $(commit "$BUILD_ROOT/mesa-src")  + macos/patches/mesa
   mtld3d                                  https://github.com/athei/mtld3d  v0.15.3 (release)
+  Wine Mono                               https://github.com/madewokherd/wine-mono  wine-mono-11.2.0 (release)
   GStreamer, ORC, FFmpeg                  Proton's submodules at the commits of this Protium
   CPython                                 https://github.com/astral-sh/python-build-standalone  $PYTHON_BUILD
 The libraries in runtime/lib/external that are not built above come from Homebrew; their licenses

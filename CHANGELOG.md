@@ -10,6 +10,12 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Added
+
+- Wine Mono, Wine's stand-in for Microsoft's .NET, is now part of Protium, as it is of Proton.
+  Games and installers with .NET code in them can run. The EA app's installer is one, so EA
+  games now get the EA app on their first start. It installs with no window to click through.
+
 ### Fixed
 
 - Direct3D 12 games with large shaders (such as Dragon Quest Monsters 4 Demo on Apple M4) could
