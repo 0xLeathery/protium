@@ -1,6 +1,6 @@
 # Handoff: per-game Metal archive (2026-12-13)
 
-Branch `wip/metal-archive` (from `wip/shader-cache`). Numbered 0014/0015: PR #18 takes 0012/0013 (user, 13 Dec). Written in a cloud session while the Mac was away:
+Branch `wip/metal-archive` (from `wip/shader-cache`). Numbered 0014/0015; PR #18 merged as 0009/0010, so the cache patches are 0011 (disk cache), 0012 (KK_COMPILE_STATS), 0013 (unused attachments). Written in a cloud session while the Mac was away:
 **built on the macOS CI runner, never run.** The runner's GPU ("Apple Paravirtual device") has no
 Metal 4, and KosmicKrisp needs Metal 4 (`MTL4Compiler`), so nothing of KosmicKrisp can run in CI.
 
@@ -56,7 +56,7 @@ Metal 4, and KosmicKrisp needs Metal 4 (`MTL4Compiler`), so nothing of KosmicKri
   `newLibraryWithData:`/`newLibraryWithURL:` take a `.metallib`, which only the offline `metal`
   compiler makes (Xcode, not on players' Macs). [Certain for the headers; Likely for the rest]
 - What remains for that step is Metal's own cache, which finds a library only for source it has
-  seen byte for byte. Patch 0009 already hands a later start the earlier start's exact source
+  seen byte for byte. Patch 0011 already hands a later start the earlier start's exact source
   from Mesa's disk cache, so the source is identical whenever Mesa's cache hits. Determinism only
   matters for shaders Mesa's cache lost. nir_to_msl names values by NIR SSA index and its one hash
   table is only searched, never walked, so the output should be deterministic. [Likely]
@@ -78,6 +78,6 @@ Metal 4, and KosmicKrisp needs Metal 4 (`MTL4Compiler`), so nothing of KosmicKri
 ## Mesa disk cache per game (13 Dec)
 
 Mesa's shared cache (`~/.cache/mesa_shader_cache`) caps at 1 GB for all games; 007 makes ~3.5 GB of
-MSL, so 0009 could not keep it between starts. `steamplay-run.sh` now sets `MESA_SHADER_CACHE_DIR`
+MSL, so 0011 could not keep it between starts. `steamplay-run.sh` now sets `MESA_SHADER_CACHE_DIR`
 to `<compatdata>/mesa-shader-cache` and `MESA_SHADER_CACHE_MAX_SIZE=8G` (both overridable in
 `env.<appid>`). No Mesa change needed. The emitter fix builds on PR #18, not our own.

@@ -9,7 +9,7 @@ A D3D12 shader goes DXIL -> SPIR-V (vkd3d-proton) -> NIR -> MSL (KosmicKrisp) ->
 - vkd3d-proton keeps SPIR-V only in `vkd3d-proton.cache` next to the game, by design
   ("we expect the driver cache deals with PSO blobs"). It loads fine.
 - KosmicKrisp never opened Mesa's disk cache and had no device pipeline cache, so SPIR-V -> MSL
-  ran again for every pipeline at every start. Fixed by patch 0009.
+  ran again for every pipeline at every start. Fixed by patch 0011 (was 0009 before PR #18 took 0009/0010).
 - Metal's own cache works with the MTL4Compiler KosmicKrisp uses (synthetic test: 39.5 s cold,
   0.02 s warm). But it is one folder for every game, because every game runs as the bundle id
   `com.redshot.proton.wine`, in `$(getconf DARWIN_USER_CACHE_DIR)com.redshot.proton.wine/com.apple.metal`.
@@ -17,11 +17,11 @@ A D3D12 shader goes DXIL -> SPIR-V (vkd3d-proton) -> NIR -> MSL (KosmicKrisp) ->
 
 ## Patches on this branch
 
-- `macos/patches/mesa/0009-kk-Keep-pipelines-Metal-source-in-Mesa-s-disk-cache.patch`:
+- `macos/patches/mesa/0011-kk-Keep-pipelines-Metal-source-in-Mesa-s-disk-cache.patch`:
   `disk_cache_create` in `kk_physical_device.c` (key: GPU family, MSL version, workarounds,
   debug and experimental flags; the build id as timestamp), and a device `mem_cache` in
   `kk_device.c` so that pipelines made without a VkPipelineCache reach the disk cache.
-- `macos/patches/mesa/0010-kk-Say-in-the-log-what-making-pipelines-cost.patch`:
+- `macos/patches/mesa/0012-kk-Say-in-the-log-what-making-pipelines-cost.patch`:
   `KK_COMPILE_STATS=<seconds>` prints a line per interval and totals at vkDestroyDevice: render
   and compute pipelines, time, how many Metal compiled (over 5 ms) or found in its cache, refused
   indirect-command-buffer attempts and their time, shaders that came from a pipeline cache.
@@ -33,7 +33,7 @@ A D3D12 shader goes DXIL -> SPIR-V (vkd3d-proton) -> NIR -> MSL (KosmicKrisp) ->
   the bundled KosmicKrisp and `MESA_SHADER_CACHE_DIR` at an empty folder: the second start took
   all 40 shaders from the cache, 0.77 s -> 0.17 s.
 - `macos/tests/check-wave5.sh` item 32 passes, twice.
-- 007 First Light, first start on a build with 0009 + 0010 + 0011 (`KK_COMPILE_STATS=30`):
+- 007 First Light, first start on a build with 0011 + 0012 + 0013 (then numbered 0009-0011; `KK_COMPILE_STATS=30`):
   - The refused indirect-command-buffer retry costs under 1 s in all. It is not the cause.
   - Metal compiles render pipelines from scratch: 100 to 140 per 30 s, about 1.6 s each, the
     longest 20 to 27 s. Compute pipelines are cheap (900 in 5 s).

@@ -26,7 +26,7 @@
  *   vk unused rt: pass-lacks: A 4096 of 4096 pixels right
  * then "vk unused rt: 6 cases, N wrong". Exits 0 when none is wrong. No window is shown.
  *
- * On an M4 Pro before Mesa patch 0011, B came out all zeros in pipeline-lacks and
+ * On an M4 Pro before Mesa patch 0013, B came out all zeros in pipeline-lacks and
  * pipeline-lacks-unwritten, and on the left half in alternate: Metal loses an attachment the
  * bound render pipeline has no format for, written or not.
  *

@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Is the Metal source KosmicKrisp makes the same at every start? Metal's own cache finds a
-# compiled library only for source it has seen byte for byte. Mesa's disk cache (patch 0009) hands
+# compiled library only for source it has seen byte for byte. Mesa's disk cache (patch 0011) hands
 # a later start the source of the earlier one, but a shader it lost is made again, and then only
 # deterministic source hits Metal's cache.
 #

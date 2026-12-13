@@ -4,7 +4,7 @@ trailer below); never sent upstream.
 From: Protium
 Subject: [PATCH] kk: Keep each application's compiled pipelines in a Metal archive
 
-With patch 0009 a later start gets each pipeline's Metal source from Mesa's
+With patch 0011 a later start gets each pipeline's Metal source from Mesa's
 disk cache, but the GPU code Metal compiles from it lives only in Metal's
 own cache: one folder for every game, as all of them run under the same
 bundle id, which Metal rotates as it likes. 007 First Light spends some 20

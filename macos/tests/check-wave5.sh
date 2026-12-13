@@ -163,7 +163,7 @@
 #  34  a colour attachment the bound pipeline has no format for keeps what the pass holds:
 #      vk_unused_rt_test.exe, x86_64, no window, draws into two RGBA8 images with pipelines that
 #      name both, one or the other, as Direct3D 12 games do through vkd3d-proton. Metal wiped the
-#      attachment the pipeline lacked to zeros (3 of 6 cases wrong) until Mesa patch 0011
+#      attachment the pipeline lacked to zeros (3 of 6 cases wrong) until Mesa patch 0013
 # The build comes first ("build", which takes long and can be left out with CHECK_ITEMS); the test
 # programs are compiled on every run.
 #
