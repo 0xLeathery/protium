@@ -10,6 +10,12 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Fixed
+
+- Direct3D 9 games crashed on their first frame with Steam's overlay on, which it is by default
+  since 0.7.1 (MudRunner, issue 23). They now give the overlay the colour information it expects,
+  which also shows their colours as sRGB, the way they were made.
+
 ## [0.7.1] - 2026-12-08
 
 Fixes for games made with Godot, and Protium's own name and icon where macOS showed a blank

@@ -4,7 +4,7 @@
 # (wine/dlls/winemac.drv/cocoa_main.m). Valve can change the library with any Steam client
 # update, so run this after one.
 #
-#   macos/tests/check-overlay.sh [game=<app id>] [steam=<app id>] [picture=<prefix>] [open] [noannounce]
+#   macos/tests/check-overlay.sh [game=<app id>] [steam=<app id>] [picture=<prefix>] [open] [noannounce] [d3d9]
 #
 # Builds macos/tests/overlay_probe.m (see its head) and runs it in its two orders: the library
 # loaded before the application object is made, which is what Wine's Mac driver does, and after
@@ -36,7 +36,9 @@ fi
 
 library="$HOME/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/gameoverlayrenderer.dylib"
 steam=
-for a in "$@"; do case $a in steam=*) steam=${a#steam=} ;; esac; done
+d3d9=
+for a in "$@"; do case $a in steam=*) steam=${a#steam=} ;; d3d9) d3d9=1 ;; esac; done
+set -- $(for a in "$@"; do [ "$a" = d3d9 ] || printf '%s\n' "$a"; done)
 WINE=${WINE:-$BUILD_ROOT/install-aarch64/bin/wine}
 PREFIX=${PREFIX:-$BUILD_ROOT/evidence/wave5/prefix}
 TOOLCHAIN_DIR=${TOOLCHAIN_DIR:-$HOME/projects/proton-macos-toolchain/llvm-mingw-20261020-ucrt-macos-universal}
@@ -92,11 +94,49 @@ in_wine() {
     [ -f "$valve" ] && mv "$valve" "$E/wine.valve.log"
 }
 
+# d3d9: Direct3D 9 (mtld3d) in a window that is shown, with the library loaded, once with each of
+# mtld3d's layer colour spaces. The library reads the name of the colour space of the layer of a
+# window on the screen and crashes when it has none; mtld3d's default, the screen's own, often has
+# none (issue 23), and steamplay-run.sh sets "accurate" (sRGB) whenever the overlay is on. The
+# window takes the focus for a few seconds: run it while nobody is using the Mac.
+in_wine_d3d9() {
+    local game=$E/game space status out
+    mkdir -p "$game"
+    "$TOOLCHAIN_DIR/bin/x86_64-w64-mingw32-clang" -O2 -Wall -o "$game/d3d9_window_test.exe" "$SCRIPT_DIR/d3d9_window_test.c" \
+        -ld3d9 -luser32 >"$E/d3d9.build" 2>&1 || { echo "overlay probe: FAIL d3d9_window_test.c builds ($E/d3d9.build)"; return; }
+    for space in passthrough accurate; do
+        WINEPREFIX=$PREFIX WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" WINE_STEAM_OVERLAY=$library \
+            WINE_STEAM_OVERLAY_DIR="Z:${game//\//\\}\\" SteamGameId=${steam:-480} SteamOverlayGameId=${steam:-480} \
+            SteamAppId=${steam:-480} MTLD3D_CONFIG="color.space=$space" \
+            "$WINE" "$game/d3d9_window_test.exe" 120 >"$E/d3d9-$space.out" 2>"$E/d3d9-$space.err" </dev/null
+        status=$?
+        out=$(tr -d '\r' <"$E/d3d9-$space.out" | grep '^d3d9 window:' | tail -1)
+        case $space:$out in
+            accurate:*"presented 120/120")
+                echo "overlay probe: PASS in Wine: Direct3D 9 with color.space=accurate showed its 120 frames with the library loaded" ;;
+            accurate:*)
+                echo "overlay probe: FAIL in Wine: Direct3D 9 with color.space=accurate: '${out:-no line}', status $status ($E/d3d9-$space.err)" ;;
+            passthrough:*"presented 120/120")
+                echo "overlay probe: note in Wine: Direct3D 9 with the screen's colour space showed its 120 frames (this screen's colour space has a name, or Valve changed the library)" ;;
+            passthrough:*)
+                echo "overlay probe: note in Wine: Direct3D 9 with the screen's colour space did not finish ('${out:-no line}', status $status): the crash steamplay-run.sh avoids" ;;
+        esac
+    done
+}
+
 {
     echo "== the library first, then the application object (Wine's order) $*"
     "$E/overlay_probe" "$@"
     echo "== the application object first"
     "$E/overlay_probe" late
+    if [ -n "$d3d9" ] && [ -f "$library" ]; then
+        if [ -x "$WINE" ] && [ -d "$PREFIX" ]; then
+            echo "== Direct3D 9 in a shown window, in Wine"
+            in_wine_d3d9
+        else
+            echo "overlay probe: note no Wine at $WINE or no prefix at $PREFIX: the Direct3D 9 run was left out"
+        fi
+    fi
     if [ -n "$steam" ] && [ -f "$library" ]; then
         if [ -x "$WINE" ] && [ -d "$PREFIX" ]; then
             echo "== in a Wine process, as game $steam"

@@ -938,16 +938,24 @@ class RunScriptLog(unittest.TestCase):
         open(library, "w").close()
         with open(os.path.join(self.dir, "wine/bin/wine"), "w") as f:
             f.write('#!/bin/sh\n[ "$1" = wineboot ] && exit 0\n'
-                    'echo "GAME overlay=${WINE_STEAM_OVERLAY:-none} dir=${WINE_STEAM_OVERLAY_DIR:+set}"\n')
+                    'echo "GAME overlay=${WINE_STEAM_OVERLAY:-none} dir=${WINE_STEAM_OVERLAY_DIR:+set}"\n'
+                    'echo "GAME mtld3d=${MTLD3D_CONFIG:-unset}"\n')
         steam_list = "/usr/lib/other.dylib:" + library
         status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", STEAM_DYLD_INSERT_LIBRARIES=steam_list)
         self.assertEqual(status, 0)
         self.assertIn("GAME overlay=%s dir=set\n" % library, log)
+        # with the overlay, Direct3D 9's layer gets a colour space with a name (issue 23), and a
+        # game's own mtld3d settings come after it
+        self.assertIn("GAME mtld3d=color.space=accurate\n", log)
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", STEAM_DYLD_INSERT_LIBRARIES=steam_list,
+                                 MTLD3D_CONFIG="color.space=passthrough")
+        self.assertIn("GAME mtld3d=color.space=accurate;color.space=passthrough\n", log)
         with open(os.path.join(self.dir, "home", "game-settings.json"), "w") as f:
             json.dump({"123": {"overlay": "off"}}, f)
         status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", STEAM_DYLD_INSERT_LIBRARIES=steam_list)
         self.assertEqual(status, 0)
         self.assertIn("GAME overlay=none dir=\n", log)
+        self.assertIn("GAME mtld3d=unset\n", log)
         self.assertNotIn("Steam passed no overlay library", log)
         # no overlay library in Steam's list: nothing loaded, and nothing to say about it
         os.remove(os.path.join(self.dir, "home", "game-settings.json"))

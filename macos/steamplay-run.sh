@@ -431,5 +431,11 @@ if [ -n "$overlay_lib" ]; then
         export WINE_STEAM_OVERLAY_DIR="Z:${game_dir//\//\\}\\"
         log "Steam's overlay library goes into the programs in $WINE_STEAM_OVERLAY_DIR (PROTIUM_OVERLAY=1)"
     fi
+    # Valve's library reads the name of the game layer's colour space (CGColorSpaceCopyName, then
+    # CFStringHasSuffix on it) and crashes when it has none. mtld3d (Direct3D 9) gives the layer
+    # the screen's own colour space by default, which often has no name (issue 23: MudRunner
+    # crashed on its first frame); "accurate" gives it sRGB, which has one. A game's own
+    # MTLD3D_CONFIG comes after this, so its color.space wins.
+    export MTLD3D_CONFIG="color.space=accurate${MTLD3D_CONFIG:+;$MTLD3D_CONFIG}"
 fi
 exec "$WINE_INSTALL/bin/wine" 'c:\windows\system32\steam.exe' "Z:${exe//\//\\}" "$@" >&3 2>&3 3>&- </dev/null
