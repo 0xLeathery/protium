@@ -1,12 +1,12 @@
 # Handoff: per-game Metal archive (2026-12-13)
 
-Branch `wip/metal-archive` (from `wip/shader-cache`). Written in a cloud session while the Mac was away:
+Branch `wip/metal-archive` (from `wip/shader-cache`). Numbered 0014/0015: PR #18 takes 0012/0013 (user, 13 Dec). Written in a cloud session while the Mac was away:
 **built on the macOS CI runner, never run.** The runner's GPU ("Apple Paravirtual device") has no
 Metal 4, and KosmicKrisp needs Metal 4 (`MTL4Compiler`), so nothing of KosmicKrisp can run in CI.
 
 ## Patches
 
-- `0012-kk-Keep-each-application-s-compiled-pipelines-in-a-Metal-archive.patch`
+- `0014-kk-Keep-each-application-s-compiled-pipelines-in-a-Metal-archive.patch`
   - New `kk_metal_archive.c/.h`; bridge calls in `mtl_compiler.m` (`mtl_new_pipeline_serializer`,
     `mtl_pipeline_serializer_write`, `mtl_new_archive`, `mtl_compiler_set_lookup_archives`).
     `mtl_new_compiler` takes a serializer. Lookup archives ride on the compiler object
@@ -25,13 +25,13 @@ Metal 4, and KosmicKrisp needs Metal 4 (`MTL4Compiler`), so nothing of KosmicKri
     as well: a start's files hold the game's working set and older files can age out. Each write
     logs `Metal archive ... written: N pipeline(s), M compiled, X MB in Y s`.
   - Only the shared-compiler path (default) gets an archive, not KK_WORKAROUND_11 disabled.
-- `0013-kk-Remember-which-shaders-Metal-refuses-indirect-command-buffers-for.patch`: a refused ICB
+- `0015-kk-Remember-which-shaders-Metal-refuses-indirect-command-buffers-for.patch`: a refused ICB
   attempt is stored in Mesa's disk cache (key: both shaders' MSL + entry points); later starts skip
   the attempt.
 
 ## Answered on the M4 Pro (see 007-first-light.md on wip/007-blackscreen)
 
-1. A write empties the serializer's record. [Certain] 0012 now writes a new file each time.
+1. A write empties the serializer's record. [Certain] 0014 now writes a new file each time.
 2. A record includes pipelines found in lookup archives. [Certain]
 3. **How much does it save?** The archive skips the pipeline step (`mtl_new_render_pipeline`,
    MTLCompilerService), not MSL -> library (`mtl_new_library`). The 007 sample had ~6 of 10 compile

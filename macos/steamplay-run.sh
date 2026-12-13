@@ -239,7 +239,7 @@ fi
 # holds modules for whatever GLib Homebrew has; it gets a folder of the bundle's own instead
 export GIO_MODULE_DIR=${GIO_MODULE_DIR:-$WINE_INSTALL/lib/external/gio/modules}
 # KosmicKrisp keeps the GPU code Metal compiled for this game in the game's compatdata (Mesa
-# patch 0012), out of reach of other games and of macOS clearing Metal's cache. Set empty in
+# patch 0014), out of reach of other games and of macOS clearing Metal's cache. Set empty in
 # env.<app id> to keep none.
 export KK_METAL_ARCHIVE_DIR=${KK_METAL_ARCHIVE_DIR-$compat/kk-metal-archive}
 # Mesa's disk cache (KosmicKrisp's Metal source, patch 0009) per game as well: the shared one in

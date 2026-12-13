@@ -9,7 +9,7 @@ and Metal refuses that for some pairs of shaders ("AGX: second-level
 indirections not handled in EI uniform ABI") only after compiling them; the
 pipeline is then made a second time without. A refusal is now kept in Mesa's
 disk cache, keyed by the two shaders' Metal source and entry points, so a
-later start asks once. With patch 0012 the second request is what the
+later start asks once. With patch 0014 the second request is what the
 Metal archive holds; the refused one is never archived.
 
 007 First Light, first start: 2 to 4 refusals per 30 s, under 1 s lost in
