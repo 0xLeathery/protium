@@ -1,0 +1,267 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] wsi/metal: Save a presented frame now and then when asked
+
+KK_PRESENT_DUMP=<folder> copies a presented frame out of its drawable every
+KK_PRESENT_DUMP_EVERY seconds (10 by default) and saves it in the folder as
+a picture at most 1280 pixels across. For each one a line on stderr says how
+many pixels were not black, the average and brightest red, green and blue,
+and how many pixels were not a number.
+
+It is for finding out what a game draws when the screen stays black (007
+First Light's demo under Wine, a D3D12 game through vkd3d-proton) without
+taking the screen to look. The copy runs on the command buffer path Steam's
+overlay already uses, after the frame's work and before its present; the
+layer stops being framebuffer-only while the switch is set. Without the
+switch nothing changes.
+
+Generated-by: LLM
+---
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -15,8 +15,15 @@
+ #include <dlfcn.h>
+ #include <stdatomic.h>
+ #include <stdlib.h>
++#include <stdio.h>
++#include <string.h>
++#include <math.h>
++#include <limits.h>
++#include <unistd.h>
+ 
+ #include "util/macros.h"
++
++static const char *wsi_metal_layer_dump_dir(void);
+ 
+ const CAMetalLayer *
+ wsi_metal_layer_retain(const CAMetalLayer *metal_layer)
+@@ -244,7 +251,9 @@
+ 
+       /* So acquire timeout works */
+       metal_layer.allowsNextDrawableTimeout = YES;
+-      metal_layer.framebufferOnly = framebuffer_only;
++      /* A frame is copied out of the drawable to be saved. */
++      metal_layer.framebufferOnly = framebuffer_only &&
++                                    !wsi_metal_layer_dump_dir();
+ 
+       /* Three drawables whatever the image count. The surface reports a
+        * minimum of 3 images, but an application may ask for fewer all the same
+@@ -579,7 +588,8 @@
+ {
+    static atomic_uint_fast64_t frames;
+ 
+-   if (!mtl4_queue || !drawable_ptr || !wsi_metal_layer_overlay_loaded())
++   if (!mtl4_queue || !drawable_ptr ||
++       (!wsi_metal_layer_overlay_loaded() && !wsi_metal_layer_dump_dir()))
+       return;
+ 
+    @autoreleasepool {
+@@ -604,16 +614,195 @@
+    }
+ }
+ 
++/* KK_PRESENT_DUMP=<folder> saves a presented frame there now and then (every
++ * KK_PRESENT_DUMP_EVERY seconds, 10 by default), as a picture of at most 1280
++ * pixels across, and says on stderr how dark the whole frame was. For finding
++ * out what a game draws when the screen shows nothing, without taking the
++ * screen. */
++static const char *
++wsi_metal_layer_dump_dir(void)
++{
++   static const char *dir;
++   static atomic_int state = -1;
++
++   if (atomic_load(&state) < 0) {
++      const char *env = getenv("KK_PRESENT_DUMP");
++      dir = env && *env ? env : NULL;
++      atomic_store(&state, dir != NULL);
++   }
++   return dir;
++}
++
++static bool
++wsi_metal_layer_dump_due(void)
++{
++   static atomic_uint_fast64_t next_ms;
++
++   if (!wsi_metal_layer_dump_dir())
++      return false;
++
++   const char *every_env = getenv("KK_PRESENT_DUMP_EVERY");
++   double every = every_env ? atof(every_env) : 10.0;
++   uint64_t now = (uint64_t)(CACurrentMediaTime() * 1000.0);
++   uint64_t next = atomic_load(&next_ms);
++
++   if (now < next)
++      return false;
++   return atomic_compare_exchange_strong(&next_ms, &next,
++                                         now + (uint64_t)(every * 1000.0));
++}
++
++/* One pixel as 0-255 red, green, blue and whether it was not a number. */
++static bool
++wsi_metal_layer_dump_pixel(const uint8_t *p, MTLPixelFormat format,
++                           float rgb[3])
++{
++   switch (format) {
++   case MTLPixelFormatBGRA8Unorm:
++   case MTLPixelFormatBGRA8Unorm_sRGB:
++      rgb[0] = p[2]; rgb[1] = p[1]; rgb[2] = p[0];
++      return false;
++   case MTLPixelFormatRGBA8Unorm:
++   case MTLPixelFormatRGBA8Unorm_sRGB:
++      rgb[0] = p[0]; rgb[1] = p[1]; rgb[2] = p[2];
++      return false;
++   case MTLPixelFormatRGB10A2Unorm:
++   case MTLPixelFormatBGR10A2Unorm: {
++      uint32_t v;
++      memcpy(&v, p, 4);
++      float a = (v & 0x3ff) * (255.0f / 1023.0f);
++      float b = ((v >> 10) & 0x3ff) * (255.0f / 1023.0f);
++      float c = ((v >> 20) & 0x3ff) * (255.0f / 1023.0f);
++      bool bgr = format == MTLPixelFormatBGR10A2Unorm;
++      rgb[0] = bgr ? c : a; rgb[1] = b; rgb[2] = bgr ? a : c;
++      return false;
++   }
++   case MTLPixelFormatRGBA16Float: {
++      __fp16 h[3];
++      memcpy(h, p, sizeof(h));
++      bool nan = false;
++      for (int i = 0; i < 3; i++) {
++         float f = h[i];
++         nan |= f != f;
++         rgb[i] = f != f ? 0.0f : fminf(fmaxf(f, 0.0f), 1.0f) * 255.0f;
++      }
++      return nan;
++   }
++   default:
++      rgb[0] = rgb[1] = rgb[2] = 0.0f;
++      return false;
++   }
++}
++
++static void
++wsi_metal_layer_dump_write(id<MTLBuffer> copy, NSUInteger width,
++                           NSUInteger height, NSUInteger row_bytes,
++                           NSUInteger pixel_bytes, MTLPixelFormat format)
++{
++   static atomic_uint frames;
++   unsigned n = atomic_fetch_add(&frames, 1);
++   const uint8_t *data = copy.contents;
++   NSUInteger step = (width + 1279) / 1280;
++   NSUInteger out_w = width / step, out_h = height / step;
++   uint8_t *out = malloc(out_w * out_h * 3);
++   double sum[3] = {0}, max[3] = {0};
++   uint64_t lit = 0, nans = 0;
++
++   if (!out)
++      return;
++
++   for (NSUInteger y = 0; y < height; y++) {
++      for (NSUInteger x = 0; x < width; x++) {
++         float rgb[3];
++         nans += wsi_metal_layer_dump_pixel(data + y * row_bytes +
++                                            x * pixel_bytes, format, rgb);
++         for (int i = 0; i < 3; i++) {
++            sum[i] += rgb[i];
++            if (rgb[i] > max[i])
++               max[i] = rgb[i];
++         }
++         lit += rgb[0] >= 1.0f || rgb[1] >= 1.0f || rgb[2] >= 1.0f;
++         if (y % step == 0 && x % step == 0 && y / step < out_h &&
++             x / step < out_w) {
++            uint8_t *o = out + ((y / step) * out_w + x / step) * 3;
++            for (int i = 0; i < 3; i++)
++               o[i] = (uint8_t)rgb[i];
++         }
++      }
++   }
++
++   char path[PATH_MAX];
++   snprintf(path, sizeof(path), "%s/%s-%d-%03u.ppm",
++            wsi_metal_layer_dump_dir(), getprogname(), getpid(), n);
++   FILE *f = fopen(path, "wb");
++   if (f) {
++      fprintf(f, "P6\n%lu %lu\n255\n", (unsigned long)out_w,
++              (unsigned long)out_h);
++      fwrite(out, 1, out_w * out_h * 3, f);
++      fclose(f);
++   }
++   free(out);
++
++   double count = (double)width * height;
++   fprintf(stderr,
++           "MESA: info: KosmicKrisp: frame %u (%s) %s: %lux%lu, pixel format "
++           "%lu, %llu of %.0f pixels not black, average red %.1f green %.1f "
++           "blue %.1f, brightest %.0f %.0f %.0f, not a number %llu\n",
++           n, getprogname(), f ? path : "could not be saved",
++           (unsigned long)width, (unsigned long)height, (unsigned long)format,
++           (unsigned long long)lit, count, sum[0] / count, sum[1] / count,
++           sum[2] / count, max[0], max[1], max[2], (unsigned long long)nans);
++}
++
++/* Copies the drawable's texture out in `buffer`, after the frame's work and
++ * before its present, and saves it once the copy is done. */
++static void
++wsi_metal_layer_dump_encode(id<MTLCommandBuffer> buffer,
++                            id<MTLTexture> texture)
++{
++   MTLPixelFormat format = texture.pixelFormat;
++   NSUInteger pixel_bytes = format == MTLPixelFormatRGBA16Float ? 8 : 4;
++   NSUInteger width = texture.width, height = texture.height;
++   NSUInteger row_bytes = width * pixel_bytes;
++   id<MTLBuffer> copy =
++      [[buffer.device newBufferWithLength:row_bytes * height
++                                  options:MTLResourceStorageModeShared]
++         autorelease];
++
++   if (!copy || texture.framebufferOnly)
++      return;
++
++   id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
++   [blit copyFromTexture:texture
++             sourceSlice:0
++             sourceLevel:0
++            sourceOrigin:MTLOriginMake(0, 0, 0)
++              sourceSize:MTLSizeMake(width, height, 1)
++                toBuffer:copy
++       destinationOffset:0
++  destinationBytesPerRow:row_bytes
++destinationBytesPerImage:row_bytes * height];
++   [blit endEncoding];
++
++   [buffer addCompletedHandler:^(id<MTLCommandBuffer> done) {
++      if (done.status == MTLCommandBufferStatusCompleted)
++         wsi_metal_layer_dump_write(copy, width, height, row_bytes,
++                                    pixel_bytes, format);
++   }];
++}
++
+ void
+ wsi_metal_layer_present(CAMetalDrawable **drawable_ptr, double min_duration)
+ {
+    @autoreleasepool {
+       id<CAMetalDrawable> drawable = [(id<CAMetalDrawable>)*drawable_ptr autorelease];
+-      NSArray *frame = wsi_metal_layer_overlay_loaded() ?
++      bool overlay = wsi_metal_layer_overlay_loaded();
++      bool dump = wsi_metal_layer_dump_due();
++      NSArray *frame = overlay || wsi_metal_layer_dump_dir() ?
+          objc_getAssociatedObject(drawable, &overlay_frame_key) : nil;
+       id<MTLCommandBuffer> buffer = nil;
+ 
+-      if (frame) {
++      if (frame && (overlay || dump)) {
+          /* Through a command buffer, whose present and commit the overlay
+           * library hooks, once the frame's own work is done. */
+          id<MTLDevice> device = drawable.layer.device;
+@@ -637,6 +826,8 @@
+       if (buffer) {
+          [buffer encodeWaitForEvent:frame[0]
+                               value:[frame[1] unsignedLongLongValue]];
++         if (dump)
++            wsi_metal_layer_dump_encode(buffer, drawable.texture);
+          if (min_duration > 0.0)
+             [buffer presentDrawable:drawable afterMinimumDuration:min_duration];
+          else
