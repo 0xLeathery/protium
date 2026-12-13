@@ -1,0 +1,24 @@
+#version 450
+// Branches, loops, shared memory, atomics, barriers and a switch: many NIR passes have work to do.
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) buffer B { vec4 d[]; uint counter; };
+layout(std140, set = 0, binding = 1) uniform U { vec4 k[16]; int mode; };
+layout(push_constant) uniform P { uint variant; };
+shared vec4 tile[64];
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  vec4 a = d[i];
+  tile[gl_LocalInvocationIndex] = a;
+  barrier();
+  for (int j = 0; j < 16; j++) {
+    vec4 n = tile[(gl_LocalInvocationIndex + j) & 63u];
+    switch ((mode + j) & 3) {
+    case 0: a = fma(a, n, k[j]); break;
+    case 1: a = max(a, sin(n) * k[j].x); break;
+    case 2: a += vec4(packHalf2x16(n.xy)) * 1e-6; break;
+    default: a = mix(a, n.wzyx, k[j].y);
+    }
+    if (a.x > float(variant)) atomicAdd(counter, 1u);
+  }
+  d[i] = a;
+}

@@ -45,3 +45,30 @@ Metal 4, and KosmicKrisp needs Metal 4 (`MTL4Compiler`), so nothing of KosmicKri
    "compiled by Metal" should be near 0, and `<compatdata>/kk-metal-archive/kk-*/` should hold a file.
 3. Clear Metal's cache (`$(getconf DARWIN_USER_CACHE_DIR)com.redshot.proton.wine/com.apple.metal`)
    before the second start, to see the archive alone.
+
+## The library step (Metal source -> MTLLibrary), checked 13 Dec
+
+- **No public API keeps a compiled executable library.** From the macOS 27 SDK headers (CI log):
+  `MTLDynamicLibrary` is the only library with `serializeToURL:`, and it "contains no qualified
+  functions" (`MTLLibrary.h`), so no vertex, fragment or kernel entry point can live in one.
+  `newLibraryWithData:`/`newLibraryWithURL:` take a `.metallib`, which only the offline `metal`
+  compiler makes (Xcode, not on players' Macs). [Certain for the headers; Likely for the rest]
+- What remains for that step is Metal's own cache, which finds a library only for source it has
+  seen byte for byte. Patch 0009 already hands a later start the earlier start's exact source
+  from Mesa's disk cache, so the source is identical whenever Mesa's cache hits. Determinism only
+  matters for shaders Mesa's cache lost. nir_to_msl names values by NIR SSA index and its one hash
+  table is only searched, never walked, so the output should be deterministic. [Likely]
+- The one route left [Guessing, big change]: move each shader's body into an unqualified function
+  in a dynamic library (serializable, per game), with a small entry point that calls it. The entry
+  point still compiles at every start, but is small. Needs dynamic linking for render pipelines and
+  rewrites how nir_to_msl emits entry points; not started.
+
+## Test: is the source the same at every start
+
+- `macos/tests/check-msl-determinism.sh` builds `kk_msl_test.c` (loads the driver directly, no
+  loader), compiles `msl-determinism/heavy.{comp,vert,frag}` with glslangValidator, makes the
+  pipelines twice in two processes with `KK_DEBUG=msl MESA_SHADER_CACHE_DISABLE=true` and compares
+  the printed source (`msl_blocks.py`). PASS = byte-identical.
+- For a real game: start it twice with `KK_DEBUG=msl` and `MESA_SHADER_CACHE_DISABLE=true` in
+  `env.<appid>`, then `check-msl-determinism.sh --logs <first.log> <second.log>` says how many of the
+  second run's shaders appeared byte for byte in the first, and shows the first difference.
