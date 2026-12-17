@@ -21,12 +21,17 @@ Valve Corporation, and Mac and Metal are trademarks of Apple Inc.
 
 What changed in each release is in [CHANGELOG.md](../CHANGELOG.md).
 
-Protium asks GitHub once a day whether a newer version is out, tells you in its window and with
+Protium automatically asks GitHub once a day whether a newer version is out, tells you in its window and with
 a short banner over the game when you start one, and can update itself. The request is a plain look at the
 list of releases at `api.github.com`, with nothing about your Mac or your games in it. The
 checkbox "Tell me about new versions" in Protium's window, or `steamplay updates off`, turns it
 off, and then no request is made. [PRIVACY.md](PRIVACY.md) lists everything Protium sends and keeps,
 and what its Diagnostics file holds.
+
+Starting with the 0.7.3 betas, **Include beta updates** in the Protium tab lets you try
+signed GitHub prereleases. It starts off. Click **Check Now** to refresh the list, then
+**Update** to install the offered version. See [Beta builds](../macos/BETA.md) for the first
+install and how to return to stable releases.
 
 ## Status
 
@@ -56,9 +61,9 @@ Steam Play itself works on Mac Steam:
 
 Missing so far:
 <!-- missing: written by "macos/steamplay docs" from macos/compat/parity.json -->
-- Steam's screenshots, Remote Play and broadcast (the overlay itself is on for every game since the release after 0.7.0);
+- Steam's screenshots, Remote Play and broadcast (the overlay itself is on for every game since 0.7.1);
 - OpenGL above 2.1, unless the newer OpenGL is turned on for a game (since 0.7.0, see the changelog);
-- .NET programs (wine-mono);
+- full .NET compatibility (Wine Mono supports some .NET Framework programs since 0.7.2);
 - embedded web views in launchers (wine-gecko).
 <!-- missing end -->
 

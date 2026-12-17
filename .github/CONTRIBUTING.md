@@ -6,11 +6,11 @@ license requires you to publish your changes anyway.
 
 ## Reporting a game
 
-Update Protium to its newest release first (its window offers the update), then open an issue
-with the *Game report* template: the game, how far it gets, your Mac and macOS
-version, the Protium version, the file Protium's Diagnostics button saves on your Desktop, and the
-`steamplay-run.log` from the game's `steamapps/compatdata/<app id>/` folder (for a game in Steam's
-own library, `~/Library/Application Support/Steam/steamapps/compatdata/<app id>/`).
+Update Protium, try the game again and choose **Report a problem** on the game's page.
+Select the run that showed the problem, describe what happened and review the draft. You
+can copy it into a blank GitHub issue or use the *Game report* template. Read the selected
+log before attaching it. Use **Diagnostics** for broader Steam setup problems. That file
+also lists other games you have installed.
 
 ## Sending a change
 
@@ -20,8 +20,9 @@ own library, `~/Library/Application Support/Steam/steamapps/compatdata/<app id>/
 - A change to DXMT, vkd3d-proton, FEX or Mesa goes in as a patch in `macos/patches/<project>/`,
   applied by that project's build script. Its head says what it fixes.
 - Say how you tested it: which game or `macos/tests/check-wave*.sh` item, on which Mac.
-- A change to `macos/steamplay` keeps `python3 -B -m unittest macos/tests/test_steamplay.py`
-  passing, and adds a test there when it changes how Steam's files are read or written.
+- Run `python3 -B -m unittest discover -s macos/tests` for the launcher, release scripts and
+  overlay checks. Linux skips the three tests that require `kqueue`. Add a test in
+  `macos/tests/test_steamplay.py` when changing how Steam's files are read or written.
 - Send your own work. Do not copy code from other projects into a pull request.
 
 ## The status documents

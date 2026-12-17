@@ -51,11 +51,14 @@
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=macos/release-package.sh
+source "$SCRIPT_DIR/release-package.sh"
 PROTON_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 BUILD_ROOT=${BUILD_ROOT:-$HOME/projects/proton-macos-build}
 INSTALL_DIR=${INSTALL_DIR:-$BUILD_ROOT/install-aarch64}
 RELEASE_DIR=${RELEASE_DIR:-$BUILD_ROOT/release}
 VERSION=${VERSION:-$(cat "$SCRIPT_DIR/app/VERSION")}
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Use make-beta.sh for beta builds" >&2; exit 1; }
 LOADER_PROFILE=${LOADER_PROFILE:-$BUILD_ROOT/signing/loader-developer-id.provisionprofile}
 # CPython from github.com/astral-sh/python-build-standalone, release 20261123
 PYTHON_BUILD=cpython-3.14.10+20261123-aarch64-apple-darwin-install_only_stripped.tar.gz
@@ -94,17 +97,15 @@ done
 [ -x "$TOOLCHAIN_DIR/bin/llvm-strip" ] || die "no llvm-strip in $TOOLCHAIN_DIR/bin"
 [ -f "$PYTHON_TARBALL" ] || die "no $PYTHON_TARBALL: download $PYTHON_BUILD from github.com/astral-sh/python-build-standalone release 20261123"
 [ "$(shasum -a 256 "$PYTHON_TARBALL" | cut -d' ' -f1)" = "$PYTHON_SHA256" ] || die "$PYTHON_TARBALL does not have the pinned SHA-256"
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VERSION $VERSION is not x.y.z"
-# the release's section of CHANGELOG.md: what the app and the release's page say is new
 CHANGELOG=${CHANGELOG:-$PROTON_DIR/CHANGELOG.md}
-# (Keep a Changelog: "## [1.2.3] - 2026-01-31", and the links at the end of the file are not part of it)
-changes() { awk -v v="[$VERSION]" '/^## /{on = ($2 == v); next} /^\[[^]]*\]: /{on = 0} on' "$CHANGELOG"; }
-[ -n "$(changes | tr -d '[:space:]')" ] || die "CHANGELOG.md has no section \"## [$VERSION] - <date>\": move what is under [Unreleased] into one first"
+CHANGELOG=$CHANGELOG "$SCRIPT_DIR/release-notes.sh" "$VERSION" --check
 
 # A release does not go out saying that something works which no game has shown lately: the
 # rows of macos/compat/parity.json against the games that were run ("steamplay evidence").
 # EVIDENCE_CHECK=0 leaves this out, for a build that is not a release (check-update.sh's).
 if [ "${EVIDENCE_CHECK:-1}" != 0 ]; then
+    [ -s "$INSTALL_DIR/share/wine/mono/wine-mono/support/winemono-support.msi" ] \
+        || die "the release needs Wine Mono: run macos/bundle-wine.sh with the Wine Mono tarball"
     /usr/bin/python3 -B "$SCRIPT_DIR/steamplay" evidence --check \
         || die "PARITY.md says more than the games show: play a game that uses the feature, or change its row in macos/compat/parity.json (macos/steamplay evidence lists them)"
     /usr/bin/python3 -B "$SCRIPT_DIR/steamplay" docs --check \
@@ -151,9 +152,7 @@ C=$app/Contents
 rm -rf "$app"
 mkdir -p "$C/MacOS" "$C/Resources/steamplay" "$C/SharedSupport/licenses"
 
-log "the window"
-swiftc -swift-version 5 -O -target "arm64-apple-macos$MIN_MACOS" -framework AppKit -framework UserNotifications \
-    -o "$C/MacOS/Protium" "$SCRIPT_DIR/app/Protium.swift"
+build_window
 log "the icon"
 icon_work=$(mktemp -d)
 swiftc -swift-version 5 -O -o "$icon_work/make-icon" "$SCRIPT_DIR/app/make-icon.swift"
@@ -188,14 +187,7 @@ cat >"$C/Info.plist" <<EOF
 </plist>
 EOF
 
-log "the Steam Play scripts"
-for f in steamplay steamplay-launch steamplay-run.sh; do
-    cp "$SCRIPT_DIR/$f" "$C/Resources/steamplay/$f"
-done
-rsync -a --exclude .DS_Store "$SCRIPT_DIR/steamplay-tools" "$SCRIPT_DIR/compat" "$C/Resources/steamplay/"
-# what "steamplay version" answers with, and the app compares the newest release to
-echo "$VERSION" >"$C/Resources/steamplay/VERSION"
-cp "$CHANGELOG" "$C/Resources/steamplay/CHANGELOG.md"
+copy_steamplay
 
 log "the Wine install"
 rsync -a --exclude .DS_Store "$INSTALL_DIR/" "$C/SharedSupport/runtime/"
@@ -319,8 +311,6 @@ EOF
 ########################################################################
 # 4. Sign: every Mach-O file, then the loader app, then Protium.app
 ########################################################################
-sign() { codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$@"; }
-
 log "signing $(macho_files "$C" | grep -v -c "/wine.app/Contents/MacOS/") Mach-O files"
 while IFS= read -r f; do
     case "$f" in */wine.app/Contents/MacOS/*|"$C/MacOS/Protium") continue ;; esac
@@ -337,44 +327,4 @@ cp "$LOADER_PROFILE" "$rt_loader/Contents/embedded.provisionprofile"
 sign --entitlements "$ents" "$rt_loader" || die "could not sign the loader"
 rm -f "$ents"
 
-log "signing Protium.app"
-sign "$C/MacOS/Protium"
-sign "$app"
-codesign --verify --deep --strict "$app" || die "the signature of $app does not verify"
-
-########################################################################
-# 5. Notarize the app, make the disk image, notarize it
-########################################################################
-notarize() {
-    log "notarizing $(basename "$1")"
-    xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json >"$1.notary.json" \
-        || die "notarytool failed for $1"
-    grep -q '"status" *: *"Accepted"' "$1.notary.json" || die "$1 was not accepted: $(cat "$1.notary.json")"
-}
-if [ "$NOTARIZE" = 1 ]; then
-    zip=$RELEASE_DIR/Protium-$VERSION.zip
-    rm -f "$zip"
-    ditto -c -k --keepParent "$app" "$zip"
-    notarize "$zip"
-    xcrun stapler staple "$app"
-    rm -f "$zip"
-fi
-
-log "disk image"
-dmg=$RELEASE_DIR/Protium-$VERSION.dmg
-stage=$RELEASE_DIR/dmg-stage
-rm -rf "$stage" "$dmg"
-mkdir -p "$stage"
-ditto "$app" "$stage/Protium.app"
-ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname "Protium $VERSION" -srcfolder "$stage" -fs APFS -format ULMO "$dmg"
-rm -rf "$stage"
-sign "$dmg"
-if [ "$NOTARIZE" = 1 ]; then
-    notarize "$dmg"
-    xcrun stapler staple "$dmg"
-    spctl -a -vv -t open --context context:primary-signature "$dmg" 2>&1 | sed 's/^/:: /' >&2 || true
-fi
-# the release's page, for macos/publish-release.sh
-CHANGELOG=$CHANGELOG "$SCRIPT_DIR/release-notes.sh" "$VERSION" "$dmg" >"$RELEASE_DIR/Protium-$VERSION.notes.md"
-log "done: $dmg ($(du -h "$dmg" | cut -f1); app $(du -sh "$app" | cut -f1))"
+finish_release "$app"

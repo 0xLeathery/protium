@@ -175,7 +175,6 @@ appid=$1; shift
 if [ -n "${STEAM_COMPAT_DATA_PATH:-}${STEAMPLAY_LOG:-}" ]; then
     start_log "${STEAM_COMPAT_DATA_PATH:-}"
 fi
-[ -x "$WINE_INSTALL/bin/wine" ] || die "no Wine in $WINE_INSTALL"
 CLIENT_DIR="$STEAM_ROOT/Steam.AppBundle/Steam/Contents/MacOS"
 [ -f "$CLIENT_DIR/steamclient.dylib" ] || die "no steamclient.dylib in $CLIENT_DIR"
 pgrep -f steam_osx >/dev/null || die "Mac Steam is not running; start it and sign in first"
@@ -220,14 +219,6 @@ export STEAM_COMPAT_CLIENT_INSTALL_PATH="$CLIENT_DIR"
 export STEAM_COMPAT_INSTALL_PATH="$game_dir"
 export STEAM_COMPAT_LIBRARY_PATHS="$library/steamapps"
 export SteamAppId=$appid SteamGameId=$appid SteamOverlayGameId=$appid
-# .NET (mscoree) runs on the Wine Mono this Wine came with; a runtime without it has .NET off, as
-# before. Gecko (mshtml), Wine's web engine, is not shipped and stays off.
-mono_support="$WINE_INSTALL/share/wine/mono/wine-mono/support/winemono-support.msi"
-if [ -f "$mono_support" ]; then
-    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mshtml=}"
-else
-    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
-fi
 # What the player chose for this game in Protium's window ("macos/steamplay game"), as lines of
 # "export NAME=value", and with them whether a game is told a HiDPI screen's pixels or its points
 # ("macos/steamplay hires"). Wine's Mac driver reads that in every process, and all that run in a
@@ -255,14 +246,23 @@ if [ -f "$game_env" ]; then
 }$(cat "$game_env")"
     wine_before=$WINE_INSTALL
     set -a
+    # shellcheck source=/dev/null
     . "$game_env"
     set +a
     # the file may name another Wine for this game (a trial build): everything of Wine's starts
     # after this, so it is the one that runs
     if [ "$WINE_INSTALL" != "$wine_before" ]; then
-        [ -x "$WINE_INSTALL/bin/wine" ] || die "no Wine in $WINE_INSTALL, which $game_env names"
         log "this game's Wine is $WINE_INSTALL, as $game_env says (not $wine_before)"
     fi
+fi
+# Either settings source can select another Wine. Use that same Wine for the support MSI
+# and the .NET default. An explicit DLL override (even an empty one) still wins.
+[ -x "$WINE_INSTALL/bin/wine" ] || die "no Wine in $WINE_INSTALL"
+mono_support="$WINE_INSTALL/share/wine/mono/wine-mono/support/winemono-support.msi"
+if [ -f "$mono_support" ]; then
+    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES-mshtml=}"
+else
+    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES-mscoree,mshtml=}"
 fi
 # GLib in lib/external would load GIO modules from Homebrew's folder, which on a player's Mac
 # holds modules for whatever GLib Homebrew has; it gets a folder of the bundle's own instead
@@ -376,7 +376,7 @@ FONTS
 # them before a game's first start, Mac Steam does not (see "installscript" in macos/steamplay).
 # Red Dead Redemption 2's installs the Vulkan runtime that the option below is about.
 STEAMPLAY_WINE="$WINE_INSTALL/bin/wine" WINEDEBUG=-all "$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" installscript "$appid" \
-    || log "app $appid: an install script step did not finish (macos/steamplay installscript $appid --again repeats them)"
+    || log "app $appid: an install step failed. To retry manually, choose 'Install its Windows components again' in Protium."
 # Steam's own compatibility options for the game, which Proton's script takes the same way.
 # nativevulkanloader: the game is to load Khronos's vulkan-1.dll, which its own installer puts
 # into the prefix (Red Dead Redemption 2; wine.inf says the same for RDR2.exe): only that loader
@@ -385,7 +385,7 @@ STEAMPLAY_WINE="$WINE_INSTALL/bin/wine" WINEDEBUG=-all "$PROTIUM_PYTHON" "$SCRIP
 case ",${STEAM_COMPAT_CONFIG:-}," in
     *,nativevulkanloader,*)
         vulkan_dll="$prefix/drive_c/windows/system32/vulkan-1.dll"
-        if [ -f "$vulkan_dll" ] && ! head -c 128 "$vulkan_dll" | grep -qa -e 'Wine builtin DLL' -e 'Wine placeholder DLL'; then
+        if [ -f "$vulkan_dll" ] && ! head -c 128 "$vulkan_dll" | grep -a -e 'Wine builtin DLL' -e 'Wine placeholder DLL' >/dev/null; then
             WINEDLLOVERRIDES="$WINEDLLOVERRIDES;vulkan-1=n"
         else
             WINEDLLOVERRIDES="$WINEDLLOVERRIDES;vulkan-1=b"
@@ -483,6 +483,12 @@ if [ -n "$overlay_lib" ]; then
     else
         export WINE_STEAM_OVERLAY_DIR="Z:${game_dir//\//\\}\\"
         log "Steam's overlay library goes into the programs in $WINE_STEAM_OVERLAY_DIR (PROTIUM_OVERLAY=1)"
+    fi
+    # The Steam overlay reads the name of the Metal layer's colour space. A display
+    # profile without one can crash it on the first Direct3D 9 frame (MudRunner, #23).
+    # Use mtld3d's named sRGB space unless the game already specified one.
+    if ! [[ ";${MTLD3D_CONFIG:-}" =~ \;[[:space:]]*color\.space[[:space:]]*= ]]; then
+        export MTLD3D_CONFIG="color.space=accurate${MTLD3D_CONFIG:+;$MTLD3D_CONFIG}"
     fi
 fi
 if [ -n "$url" ]; then set -- "$url" "$@"; else set -- "Z:${exe//\//\\}" "$@"; fi

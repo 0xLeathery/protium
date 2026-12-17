@@ -6,10 +6,13 @@ it keeps on your Mac, and exactly what the **Diagnostics** button puts in its fi
 
 ## What Protium sends over the network
 
-- **The update check.** Once a day at most, Protium asks GitHub for the list of Protium releases
+- **The update check.** Protium asks GitHub for the list of Protium releases automatically
+  once a day and when you click **Check Now**, enable checks, change the beta setting or
+  start an update
   (`api.github.com/repos/0xLeathery/protium/releases`). The request says nothing about your Mac
   or your games. "Tell me about new versions" in Protium's window, or `steamplay updates off`,
-  turns it off, and then no request is ever made.
+  turns it off, and then no request is ever made. Protium filters beta releases on your Mac.
+  The request is the same for both settings.
 - **An update**, when you press Update: the new version's disk image, downloaded from GitHub.
 - **Valve's Windows Steam client files**, when you press Set up Steam: `steamclient.dll` and its
   companions, downloaded from Valve's own servers (`client-update.steamstatic.com`), as Steam
@@ -22,16 +25,33 @@ change what they send.
 
 ## What Protium keeps on your Mac
 
-Nothing of this leaves your Mac unless you attach it to a report yourself.
+You choose which details and files to share in a report.
 
 - **Each game's log**, `steamplay-run.log`, in the game's `steamapps/compatdata/<app id>/` folder,
   with the logs of its last five runs before (`steamplay-run.prev.log` to `.prev5.log`). It holds
   what Protium did to start the game and what Wine and the game printed while it ran.
 - **A record of each run** in `~/Library/Application Support/SteamPlay/results.jsonl` (when and how
   long a game ran, how it ended, how fast it drew, how busy it kept the Mac), with the details in
-  `SteamPlay/runs/<app id>/`, the newest 100 runs of each game.
+  `SteamPlay/runs/<app id>/`, the newest 100 runs of each game. Run records include the
+  settings used at launch, including any custom values, and a local file identifier to
+  match a run to its log.
 - **Protium's own logs** in `~/Library/Logs/SteamPlay` and `~/Library/Logs/Protium`, and the backups
   of Steam settings files it changed, in `SteamPlay/backups`.
+
+## Reporting a problem with a game
+
+**Report a problem** prepares an editable draft on your Mac. You can choose the launch
+that showed the problem. The draft includes the game name and Steam app ID, your current
+Mac model, chip, memory, macOS and Protium versions. It also includes the selected log's
+filename, launch time and version where available. When the run matches a local record,
+the draft lists its graphics libraries, known Protium settings and outcome. Custom names
+and values, file paths and unrelated games stay out of the draft.
+
+**Copy and Open GitHub** copies the text to your clipboard, opens a blank GitHub issue
+without the report in the address and shows the selected log in Finder if available.
+Cancel leaves your clipboard alone. GitHub receives anything you paste or upload there.
+Issues are public. Read the log first and remove any personal details. The separate
+**Diagnostics** button creates a broader file only when you ask for one.
 
 ## What the Diagnostics button puts in its file
 
@@ -67,5 +87,6 @@ nothing. Open it and read it before you attach it to a report.
 - **Whatever a game printed in its log.** Most games print only technical lines. A game could
   print, for example, your in-game name; that is why the file says to read it first.
 
-It never includes your Steam account name, your e-mail address, your Mac's name, passwords,
-tokens or the contents of your saved games.
+Protium does not read your passwords or saved games for diagnostics. Logs can contain private
+text printed by a game or launcher, including account details or tokens. Review any file
+before sharing it.

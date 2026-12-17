@@ -10,6 +10,36 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Added
+
+- Choose **Include beta updates** in the Protium tab to try signed test builds through
+  **Update**. Use **Check Now** to look for a new build at any time. Beta updates start
+  off. Turning them off keeps your installed version until a newer stable release arrives.
+
+### Changed
+
+- **Report a problem** lets you choose from the last six launches and edit a draft on your
+  Mac. You can copy it and open a blank GitHub issue. The report leaves out custom settings
+  and the full list of installed games. You decide what to paste and which files to attach.
+- With the Steam overlay on, Direct3D 9 now defaults to sRGB to address a possible crash on
+  the first frame in MudRunner. Your own colour space setting still takes precedence.
+
+### Fixed
+
+- A failed or timed-out Windows component installation gets one more try the next time
+  you start the game. Protium also checks for the EA launcher even if an older version
+  marked its installation complete. You can still choose **Install its Windows components
+  again** in Troubleshooting.
+- A game set to use a different Wine installation now uses that installation's Wine Mono
+  package for .NET Framework programs.
+- Game recommendations account for the Wine Mono included since 0.7.2 and flag games
+  that may need a newer .NET runtime separately.
+
+### Security
+
+- Opening the GitHub issue form used to include game settings and Mac details in the
+  address before you submitted the issue. The address now contains no report data.
+
 ## [0.7.2] - 2026-12-13
 
 EA games now start: Protium installs the EA app into the game's setup the first time, and with

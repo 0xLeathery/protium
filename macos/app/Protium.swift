@@ -37,6 +37,14 @@ struct Game {
     let verdict: String
 }
 
+/// A report stays on this Mac until the player chooses what to paste into GitHub.
+struct GameReport: Decodable {
+    let label: String
+    let body: String
+    let log: String
+    let inode: String
+}
+
 /// A Windows folder nothing uses any more, as "steamplay leftovers --json" lists it.
 struct Leftover {
     let path: String
@@ -272,6 +280,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var updateVersion = ""
     var updateHasImage = false
     var tellCheckbox: NSButton!
+    var betaCheckbox: NSButton!
+    var checkNowButton: NSButton!
+    var updateRequest = 0
     var hiresCheckbox: NSButton!
     var hudCheckbox: NSButton!
     var notifyButton: NSButton!
@@ -281,7 +292,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ProcessInfo.processInfo.environment["STEAMPLAY_HOME"]
             ?? NSHomeDirectory() + "/Library/Application Support/SteamPlay"
     }
-    var ownVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+    var ownVersion: String {
+        let path = contents.appendingPathComponent("Resources/steamplay/VERSION")
+        if let text = try? String(contentsOf: path, encoding: .utf8) {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
 
     let contents = Bundle.main.bundleURL.appendingPathComponent("Contents")
     var steamplay: String { contents.appendingPathComponent("Resources/steamplay/steamplay").path }
@@ -384,6 +401,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menuCheckbox = NSButton(checkboxWithTitle: "Show Protium in the menu bar", target: self, action: #selector(menuChanged))
         menuCheckbox.toolTip = "Keeps a small Protium icon at the top of the screen: it says which game is running and opens a game's log, and Protium stays open for it when this window is closed."
         more.addArrangedSubview(menuCheckbox)
+        betaCheckbox = NSButton(checkboxWithTitle: "Include beta updates", target: self, action: #selector(betaChanged))
+        betaCheckbox.toolTip = "Offer signed test builds as well as stable releases. Turning this off keeps your installed version until a newer stable release arrives."
+        more.addArrangedSubview(betaCheckbox)
+        checkNowButton = NSButton(title: "Check Now", target: self, action: #selector(checkNow))
+        more.addArrangedSubview(checkNowButton)
         showSettings()
 
         let stack = NSStackView(views: [title, scroll, row, options, more])
@@ -522,7 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         logButton.toolTip = "What Protium and the game wrote the last time it ran: the file to attach when you report a problem."
         resetButton = NSButton(title: "Back to Protium's settings", target: self, action: #selector(resetGame))
         let report = NSButton(title: "Report a problem…", target: self, action: #selector(reportProblem))
-        report.toolTip = "Saves a diagnostics file, shows it and the game's log in the Finder, and opens a new report in your browser with what Protium knows filled in. Nothing is sent until you submit it there."
+        report.toolTip = "Choose a run and review a draft on this Mac. You can copy it and open a blank GitHub issue. No files are attached."
         let trouble = NSButton(title: "Troubleshooting…", target: self, action: #selector(showTrouble))
         let buttons = NSStackView(views: [logButton, report, trouble])
         buttons.orientation = .horizontal
@@ -764,28 +786,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// A report about the chosen game: the diagnostics file and the game's log in the Finder,
-    /// and a new issue in the browser with what Protium knows filled in. The player adds what
-    /// went wrong and the two files, and submits it there, or doesn't.
     @objc func reportProblem() {
         guard let game = selectedGame, !busy else { return }
         if let newer = shown.update,
-           alert("Protium \(newer) is out", "A report about an older version is often about something that is fixed since. Update first if you can, and try the game again.",
+           alert("Protium \(newer) is out", "Update first if you can, then try the game again.",
                  buttons: ["Report anyway", "Cancel"]) != .alertFirstButtonReturn { return }
         setBusy(true)
-        runQuiet(["diagnose"]) { _, said in
-            let mark = "diagnostics saved: "
-            var files = said.components(separatedBy: "\n").filter { $0.hasPrefix(mark) }.map { URL(fileURLWithPath: String($0.dropFirst(mark.count))) }
-            if !game.log.isEmpty { files.append(URL(fileURLWithPath: game.log)) }
-            self.runQuiet(["game", String(game.app), "report"]) { status, address in
-                self.setBusy(false)
-                if !files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(files) }
-                guard status == 0, let url = URL(string: address), url.scheme == "https", url.host == "github.com" else {
-                    _ = self.alert("The report couldn't be opened", address)
-                    return
-                }
-                NSWorkspace.shared.open(url)
+        runQuiet(["game", String(game.app), "report", "--json"]) { status, text in
+            defer { self.setBusy(false) }
+            guard status == 0, let drafts = try? JSONDecoder().decode([GameReport].self, from: Data(text.utf8)),
+                  !drafts.isEmpty else {
+                _ = self.alert("Protium couldn't prepare the report", status == 0 ? "Try again after quitting the game." : text)
+                return
             }
+            var index = 0
+            if drafts.count > 1 {
+                let choose = NSAlert()
+                choose.messageText = "Which run of \(game.name) went wrong?"
+                choose.informativeText = "The newest run is first. Choose the one that shows the problem."
+                let runs = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 520, height: 28), pullsDown: false)
+                runs.addItems(withTitles: drafts.map { $0.label })
+                runs.selectItem(at: 0)
+                choose.accessoryView = runs
+                choose.addButton(withTitle: "Review Draft")
+                choose.addButton(withTitle: "Cancel")
+                guard choose.runModal() == .alertFirstButtonReturn else { return }
+                index = runs.indexOfSelectedItem
+            }
+            if drafts.indices.contains(index) { self.reviewReport(drafts[index]) }
+        }
+    }
+
+    func reviewReport(_ draft: GameReport) {
+        let review = NSAlert()
+        review.messageText = "Review your report"
+        review.informativeText = "Edit this draft here, then paste it into a blank GitHub issue. GitHub issues are public. Copying opens the form without sending the draft."
+        if !draft.log.isEmpty {
+            review.informativeText += " Finder will show the selected log. Read it before attaching it, as it may contain personal details."
+        }
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x: 0, y: 0, width: 520, height: 280)
+        guard let editor = scroll.documentView as? NSTextView else { return }
+        editor.isRichText = false
+        editor.font = .systemFont(ofSize: 13)
+        editor.textContainerInset = NSSize(width: 6, height: 6)
+        editor.string = draft.body
+        review.accessoryView = scroll
+        review.window.initialFirstResponder = editor
+        review.addButton(withTitle: "Copy and Open GitHub")
+        review.addButton(withTitle: "Cancel")
+        guard review.runModal() == .alertFirstButtonReturn else { return }
+
+        let clipboard = NSPasteboard.general
+        clipboard.clearContents()
+        guard clipboard.setString(editor.string, forType: .string) else {
+            _ = alert("The draft couldn't be copied", "Please try again.")
+            return
+        }
+        if !draft.log.isEmpty {
+            // A new start can rotate the logs while the draft is on screen.
+            let attributes = try? FileManager.default.attributesOfItem(atPath: draft.log)
+            if let number = attributes?[.systemFileNumber] as? NSNumber, number.stringValue == draft.inode {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: draft.log)])
+            } else {
+                _ = alert("The selected log has moved", "The draft is on the clipboard. Check the run date before attaching a log.")
+            }
+        }
+        let address = "https://github.com/0xLeathery/protium/issues/new"
+        if !NSWorkspace.shared.open(URL(string: address)!) {
+            _ = alert("The draft is on the clipboard", "Open \(address) in your browser and paste it there.")
         }
     }
 
@@ -908,7 +977,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Runs steamplay quietly and gives its exit status and all it said, on the main thread.
     func runQuiet(_ args: [String], then done: @escaping (Int32, String) -> Void) {
-        note("$ steamplay \(args.joined(separator: " ").replacingOccurrences(of: "\n", with: "; "))")
+        let logged = args.count == 5 && args[0] == "game" && args[2] == "set" && args[3] == "extra"
+            ? Array(args.prefix(4)) + ["(omitted)"] : args
+        note("$ steamplay \(logged.joined(separator: " ").replacingOccurrences(of: "\n", with: "; "))")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
         process.arguments = ["-B", steamplay] + args
@@ -980,18 +1051,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { _ in
+        do { try process.run() } catch { done(""); return }
+        // Several betas' release notes can fill the pipe before the child exits.
+        DispatchQueue.global().async {
             let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            process.waitUntilExit()
             DispatchQueue.main.async { done(text) }
         }
-        do { try process.run() } catch { done("") }
     }
 
     /// Asks, through steamplay, whether GitHub has a newer release of Protium than this one. If
     /// so it shows the row above the output and what the newer versions change. Says nothing
     /// when there is none, no network, or the player turned the asking off.
-    func checkForUpdate() {
-        askSteamplay(["version", "--check"]) { text in
+    func checkForUpdate(now: Bool = false) {
+        updateRequest += 1
+        let request = updateRequest
+        checkNowButton.isEnabled = false
+        askSteamplay(["version", "--check"] + (now ? ["--now"] : [])) { text in
+            guard request == self.updateRequest else { return }
             var fields: [String: [String]] = [:]
             var changes: [String] = []
             var inChanges = false
@@ -1002,18 +1079,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 let words = line.split(separator: " ").map(String.init)
                 if let key = words.first { fields[key] = Array(words.dropFirst()) }
             }
-            self.tellCheckbox.state = fields["check"]?.first == "off" ? .off : .on
+            let enabled = fields["check"]?.first != "off"
+            self.tellCheckbox.state = enabled ? .on : .off
+            self.betaCheckbox.state = fields["beta"]?.first == "on" ? .on : .off
+            self.betaCheckbox.isEnabled = enabled && !self.busy
+            self.checkNowButton.isEnabled = enabled && !self.busy
+            if now && enabled {
+                if fields["latest"]?.first == "unknown" || fields["latest"] == nil {
+                    self.say("\nCouldn’t check GitHub for updates. Try again later.\n")
+                } else if fields["newer"]?.first == "no" {
+                    self.say("\nNo newer release is available for your update settings.\n")
+                }
+            }
             guard fields["newer"]?.first == "yes", let latest = fields["latest"], latest.count == 2,
                   let page = URL(string: latest[1]), page.scheme == "https", page.host == "github.com" else {
                 self.updateRow.isHidden = true
                 return
             }
+            let changed = self.updateVersion != latest[0]
             self.updatePage = page
             self.updateVersion = latest[0]
             self.updateHasImage = fields["download"] != nil
             self.updateButton.title = self.updateHasImage ? "Update" : "Open its page"
             self.updateLabel.stringValue = "Protium \(latest[0]) is available. You have \(self.ownVersion)."
-            if self.updateRow.isHidden {
+            if self.updateRow.isHidden || changed {
                 self.say("\nWhat's new:\n\n" + changes.joined(separator: "\n") + "\n")
             }
             self.updateRow.isHidden = false
@@ -1083,8 +1172,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         askSteamplay(["menu", menuCheckbox.state == .on ? "on" : "off"]) { _ in self.refreshState() }
     }
 
-    @objc func tellChanged() {
-        askSteamplay(["updates", tellCheckbox.state == .on ? "on" : "off"]) { _ in self.checkForUpdate() }
+    @objc func checkNow() { checkForUpdate(now: true) }
+
+    @objc func tellChanged() { saveUpdateSetting(["updates", tellCheckbox.state == .on ? "on" : "off"]) }
+
+    @objc func betaChanged() {
+        if betaCheckbox.state == .on &&
+            alert("Include beta updates?", "Beta builds can introduce new problems. You choose when to install one. Turning this off stops beta offers and keeps the installed version until a newer stable release arrives.",
+                  buttons: ["Include Betas", "Cancel"]) != .alertFirstButtonReturn {
+            betaCheckbox.state = .off
+            return
+        }
+        saveUpdateSetting(["updates", "beta", betaCheckbox.state == .on ? "on" : "off"])
+    }
+
+    func saveUpdateSetting(_ args: [String]) {
+        updateRequest += 1
+        updateRow.isHidden = true
+        setBusy(true)
+        runQuiet(args) { status, text in
+            self.setBusy(false)
+            if status != 0 { _ = self.alert("Couldn’t save the update preference", text) }
+            self.refreshState()
+            self.checkForUpdate(now: true)
+        }
     }
 
     /// Downloads the newer release, has steamplay test it, and hands over to the helper that
@@ -1097,7 +1208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         guard inStablePlace() else { return }
         setBusy(true)
-        runSteamplay(["update", "--fetch"]) { code in
+        runSteamplay(["update", "--fetch", updateVersion]) { code in
             let words = self.lastOutput.components(separatedBy: "\n").last(where: { $0.hasPrefix("ok fetched ") })?
                 .dropFirst("ok fetched ".count).split(separator: " ").map(String.init) ?? []
             guard code == 0, words.count >= 2, let version = words.last else {
@@ -1144,8 +1255,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func whatsNew(since old: String) -> String {
         let file = contents.appendingPathComponent("Resources/steamplay/CHANGELOG.md").path
         guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return "" }
-        func key(_ v: String) -> [Int] { v.split(separator: ".").prefix(3).map { Int($0) ?? 0 } }
-        func newer(_ a: String, than b: String) -> Bool { key(a).lexicographicallyPrecedes(key(b)) == false && key(a) != key(b) }
+        func key(_ v: String) -> [Int] {
+            let parts = v.components(separatedBy: "-beta.")
+            let base = parts[0].split(separator: ".").map { Int($0) ?? 0 }
+            return base + [parts.count == 2 ? (Int(parts[1]) ?? 0) : 256]
+        }
+        func newer(_ a: String, than b: String) -> Bool { key(b).lexicographicallyPrecedes(key(a)) }
         var out: [String] = []
         var keep = false
         for line in text.components(separatedBy: "\n") {
@@ -1376,6 +1491,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func setBusy(_ on: Bool) {
         busy = on
         buttons.forEach { $0.isEnabled = !on }
+        tellCheckbox?.isEnabled = !on
+        betaCheckbox?.isEnabled = !on && tellCheckbox?.state == .on
+        checkNowButton?.isEnabled = !on && tellCheckbox?.state == .on
+        updateButton?.isEnabled = !on
     }
 
     /// Runs the app's steamplay with its own Python; the output goes to the window as it comes.

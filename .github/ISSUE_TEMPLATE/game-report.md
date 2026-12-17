@@ -22,15 +22,15 @@ A report about an older version is often about something fixed since.
 
 ## Files
 
-Please attach two files, by dragging them into this box:
+If you used **Report a problem**, paste the draft you reviewed in Protium and attach the
+log for the selected run if you can. Read it first and remove any private details. GitHub
+issues are public.
 
-1. **Diagnostics.** Start the game once more so that it goes wrong, quit it, then open Protium
-   and press **Diagnostics**. It saves a text file on your Desktop that says how Steam ran the
-   game and how its last runs ended. It names your installed games, so read it first
-   ([what it holds](https://github.com/0xLeathery/protium/blob/macos-port/.github/PRIVACY.md)).
-2. **The game's log**, `steamplay-run.log`. It is in the folder
-   `~/Library/Application Support/Steam/steamapps/compatdata/<app id>/` (in Finder, choose
-   Go > Go to Folder and paste that path, with the game's app id), or in
-   `steamapps/compatdata/<app id>/` of the Steam library the game is in, if that library is on
-   another disk. `steamplay-run.prev.log` there is the run before. If there is no such file,
-   say so: that tells us something too.
+To find the log by hand, open `steamapps/compatdata/<app id>/` in the game's Steam library.
+The newest log is `steamplay-run.log` and the five earlier ones are `steamplay-run.prev.log`
+through `steamplay-run.prev5.log`. Check the date and version on the first line. If you
+cannot find the log, mention that here.
+
+For a Steam setup problem, **Diagnostics** in Protium saves a separate file on your
+Desktop. It names your other games and disks. [Check what it includes](https://github.com/0xLeathery/protium/blob/macos-port/.github/PRIVACY.md)
+before you share it.
