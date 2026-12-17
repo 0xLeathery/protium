@@ -213,7 +213,8 @@ Nothing has to be written into a file any more.
   file you already made still counts.
 - "Report a problem" on a game's page: it saves a diagnostics file, shows it and the game's
   log in the Finder, and opens a new report in your browser with the game, your Mac and your
-  Protium version filled in. Nothing is sent until you submit it there.
+  Protium version filled in. Opening the form sends those fields to GitHub. You attach files
+  and submit the issue yourself.
 - "Troubleshooting" on a game's page, for a game that doesn't start, hangs or crashes: a
   detailed log for its next start, two slower and safer ways of running it, its Windows
   components installed again, and "Start fresh", which gives the game a new Windows folder
