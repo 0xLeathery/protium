@@ -62,7 +62,13 @@ Repository and organization rules must allow that job to create release tags.
 ## What the workflow builds
 
 This job compiles the Swift app, packages the launcher and compatibility data, and embeds
-a dated copy of the Unreleased notes. It takes Wine, the provisioned loader, Python and
+a dated copy of the Unreleased notes. Before the signing step it builds `msgothic.ttc` from
+the repository's Ume fonts and Proton name patches. The build downloads a checksum-pinned
+FontTools wheel into a temporary directory. For offline packaging, set `FONTTOOLS_WHEEL`
+to the same pure Python wheel listed in [make-fonts.py](make-fonts.py). The app needs
+no additional Python packages at runtime.
+
+The workflow takes Wine, the provisioned loader, Python and
 licenses from the official 0.7.2 image after checking its SHA-256 and app signature.
 The build stops if native inputs changed. For Wine, FEX, patches or loader changes, build
 a new runtime with [make-release.sh](make-release.sh) and review the pin before reusing it.

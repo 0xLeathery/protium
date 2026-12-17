@@ -279,8 +279,8 @@
      "feature": "Proton's fonts (Arial, Times, Courier stand-ins, CJK)",
      "linux": "bundled",
      "status": "partial",
-     "here": "Wine's fonts are linked into the prefix as Proton links them, and the Mac's Arial, Courier New, Times New Roman, Tahoma, Microsoft Sans Serif and Wingdings stand in for Proton's; the East Asian and Indic ones have no stand-in",
-     "takes": "Build Proton's `fonts/` into the bundle"
+     "here": "The app includes Proton's Ume fonts for MS Gothic, MS PGothic and MS UI Gothic. The launcher links Wine's fonts and the Mac's Arial, Courier New, Times New Roman, Tahoma, Microsoft Sans Serif and Wingdings into each prefix.",
+     "takes": "Verify Japanese text in games and add the missing Chinese, Korean and Indic fonts"
     },
     {
      "feature": "Per-game fixes and options (`proton` script: quirk lists, `PROTON_*` options, prefix template and upgrades, logs)",

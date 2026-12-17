@@ -18,6 +18,16 @@ copy_steamplay() {
     # what "steamplay version" answers with, and the app compares the newest release to
     echo "$VERSION" >"$C/Resources/steamplay/VERSION"
     cp "$CHANGELOG" "$C/Resources/steamplay/CHANGELOG.md"
+
+    # Keep these resources outside the signed Wine runtime reused by beta builds.
+    local fonts=$C/Resources/steamplay/fonts licenses=$C/SharedSupport/licenses/ume
+    mkdir -p "$fonts" "$licenses"
+    if [ "$#" = 1 ]; then
+        cp "$1" "$fonts/msgothic.ttc"
+    else
+        python3 -I -B "$SCRIPT_DIR/make-fonts.py" "$fonts/msgothic.ttc"
+    fi
+    cp "$SCRIPT_DIR"/../fonts/ume/{license.html,PROTON_NOTE.md} "$licenses/"
 }
 
 sign() { codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$@"; }
