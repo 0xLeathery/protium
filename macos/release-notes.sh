@@ -1,11 +1,13 @@
 #!/bin/bash
 #
-# Writes a release's page to stdout: its section of CHANGELOG.md (kept in the form of
-# keepachangelog.com: "## [1.2.3] - 2026-01-31"), then what every release says
-# (requirements, how to install, the disk image's checksum, where the source is).
+# Writes the matching CHANGELOG.md section (e.g. "## [1.2.3] - 2026-01-31"), merged
+# pull requests, installation instructions, checksum and source revisions to stdout
+# or the given notes file. Listing pull requests requires gh with repository read access.
 #
 #   macos/release-notes.sh <version> --check
 #   macos/release-notes.sh <version> <disk image> [notes file]
+# Keep "## Requirements" as the first shared heading. The in-app updater stops there.
+# publish-release.sh checks the command, digest and source revision before publishing.
 #
 # macos/make-release.sh runs it for $RELEASE_DIR/Protium-<version>.notes.md, which
 # macos/publish-release.sh publishes.
@@ -60,7 +62,7 @@ if [ $# = 3 ]; then
     exec >"$tmp"
 fi
 if [[ "$VERSION" == *-beta.* ]]; then
-    echo '**Beta build.** For later beta builds, enable **Include beta updates** in Protium.'
+    echo '**Beta build.** Install the first beta manually. Enable **Include beta updates** for later builds. See [Beta builds](https://github.com/0xLeathery/protium/blob/macos-port/macos/BETA.md) for details.'
     echo
 fi
 printf '%s\n' "$changes"
@@ -71,29 +73,48 @@ cat <<EOF
 
 ## Requirements
 
-- An Apple Silicon Mac
+- A Mac with Apple silicon
 - macOS $MIN_MACOS or later
 - Steam for Mac
 
 ## Install
 
-1. Download \`$(basename "$dmg")\` and open it.
-2. Drag Protium into the Applications folder, over the older one if there is one, and open it from there.
-3. The first time: quit Steam, then click **Set up Steam** in Protium's window. It asks for an administrator password once, to make the folder Steam finds its compatibility tools in.
-4. Start Steam and install a Windows game from your library.
+1. Sign in to Steam for Mac, wait for your library to appear, then quit Steam.
+2. Download and open \`$(basename "$dmg")\`. Drag Protium to **Applications** and open it from there.
+3. On the **Protium** tab, click **Set up Steam**. macOS may ask for an administrator password
+   to create Steam's compatibility tools folder. Protium downloads Windows client files
+   directly from Valve.
+4. Reopen Steam. Choose a Windows game in your library, click **Install**, then **Play**.
 
 The app is signed with a Developer ID and notarized by Apple.
 
+**Already using Protium?** Quit your games and click **Update** if Protium offers this version.
+To update manually, quit Protium and replace the app in **Applications** with the copy from the disk image.
+
+[Tested games](https://github.com/0xLeathery/protium/blob/macos-port/.github/README.md#tested-games) · [Game settings](https://github.com/0xLeathery/protium/blob/macos-port/.github/GAME_SETTINGS.md) · [Troubleshooting](https://github.com/0xLeathery/protium/blob/macos-port/.github/TROUBLESHOOTING.md)
+
 ## Verify the download
 
-\`\`\`
+Run this command in the folder containing the disk image.
+
+\`\`\`sh
 shasum -a 256 $(basename "$dmg")
+\`\`\`
+
+Compare the first value in the output with this SHA-256 checksum.
+
+\`\`\`text
 $digest
 \`\`\`
 
 ## Source and licenses
 
-Protium is GPL-3.0-or-later; its components keep their own licenses. Every component's license is in the app under \`Contents/SharedSupport/licenses\`, and \`SOURCE.txt\` there lists the repository and commit each one was built from. This release is built from \`$(commit "$PROTON_DIR")\` of this repository and \`$(git -C "$PROTON_DIR" rev-parse --short=8 HEAD:wine 2>/dev/null || echo unknown)\` of [protium-wine](https://github.com/0xLeathery/protium-wine). The changes of every release are in [CHANGELOG.md](https://github.com/0xLeathery/protium/blob/macos-port/CHANGELOG.md).
+Protium uses GPL-3.0-or-later. Each component keeps its own license. The app includes
+the licenses and a \`SOURCE.txt\` listing component revisions in \`Contents/SharedSupport/licenses\`.
+
+This release is built from \`$(commit "$PROTON_DIR")\` of this repository and
+\`$(git -C "$PROTON_DIR" rev-parse --short=8 HEAD:wine 2>/dev/null || echo unknown)\` of [protium-wine](https://github.com/0xLeathery/protium-wine).
+See the [changelog](https://github.com/0xLeathery/protium/blob/macos-port/CHANGELOG.md) for earlier releases.
 EOF
 if [ $# = 3 ]; then
     mv -f "$tmp" "$3"

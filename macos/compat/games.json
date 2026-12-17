@@ -21,7 +21,7 @@
    "app": 493520,
    "graphics": "Direct3D 11",
    "name": "GTFO",
-   "note": "Starts, and its network layer and PlayFab sign-in come up. Matches untested",
+   "note": "Networking and PlayFab sign-in start up. Matches untested",
    "tested": "2026-11",
    "verdict": "menu-only"
   },
@@ -53,7 +53,7 @@
    "app": 10090,
    "graphics": "Direct3D 9, 32-bit",
    "name": "Call of Duty: World at War",
-   "note": "Plays well; cutscenes can be skipped",
+   "note": "Runs well. You can skip cutscenes",
    "tested": "2026-11-24",
    "verdict": "works"
   },
@@ -61,7 +61,7 @@
    "app": 393080,
    "graphics": "Direct3D 11",
    "name": "Call of Duty: Modern Warfare Remastered (2017)",
-   "note": "Plays at 5120x1440 and 60 fps, mouse look even. The first load of a level takes several minutes while shaders compile",
+   "note": "60 fps at 5120×1440 with smooth mouse input. Shaders take several minutes to compile on first load",
    "tested": "2026-11-24",
    "verdict": "works"
   },
@@ -69,7 +69,7 @@
    "app": 379720,
    "graphics": "Vulkan",
    "name": "DOOM",
-   "note": "Plays into its missions on Vulkan: set the launch option +r_renderAPI 1",
+   "note": "Reaches missions with Vulkan. Set the Steam launch option `+r_renderAPI 1`",
    "tested": "2026-11-28",
    "verdict": "plays-with-problems"
   },
@@ -93,7 +93,7 @@
    "app": 265590,
    "graphics": "OpenGL 3.3, 32-bit",
    "name": "The Red Solstice",
-   "note": "A steady 60 frames a second, its own limit. Needs two ticks on its page: the newer OpenGL and, in Troubleshooting, the quicker maths",
+   "note": "Holds the game's 60 fps cap with newer OpenGL and the faster maths option under Troubleshooting",
    "tested": "2026-12-01",
    "verdict": "works"
   }

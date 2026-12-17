@@ -32,8 +32,8 @@
     macos/steamplay evidence [--write|--check]
                                       what the games that were run say about PARITY.md's rows;
                                       --write puts it into compat/parity.json and the documents,
-                                      --check fails when a row says works and no game that uses
-                                      it ran well lately (macos/make-release.sh asks this)
+                                      --check flags tracked features marked works without
+                                      recent evidence (macos/make-release.sh checks this)
     macos/steamplay survey --away [--seconds N] [--games N] [--only <app id>...]
                                       start each untried installed game for a while (takes the screen)
     macos/steamplay uninstall [--dry-run]
@@ -3829,7 +3829,7 @@ def cmd_report_show(appid, as_json):
 # ---- the games list
 #
 # macos/compat/games.json is the list of games someone has played on Protium and judged, and
-# the table under "Status" in the README is written from it, between two marker lines. "result"
+# the table under "Tested games" in the README is written from it, between two marker lines. "result"
 # adds or changes a game's entry and writes both, so that the list follows what gets tried; in a
 # checkout, the change is then one to commit. Entries can also be edited by hand ("games" writes
 # the README again): the first six came from the README as it was.
@@ -3838,15 +3838,15 @@ GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "game
 README = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github", "README.md")
 GAMES_START, GAMES_END = "<!-- games: written by \"macos/steamplay games\" from macos/compat/games.json -->", "<!-- games end -->"
 # what Steam Play does on Linux and where Protium stands on each point: the source of PARITY.md's
-# tables and of the README's "Missing so far" list ("docs" writes both)
+# tables and of the README's "Known limitations" list ("docs" writes both)
 PARITY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "parity.json")
 PARITY_DOC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "PARITY.md")
 PARITY_START, PARITY_END = "<!-- parity: written by \"macos/steamplay docs\" from macos/compat/parity.json -->", "<!-- parity end -->"
 MISSING_START, MISSING_END = "<!-- missing: written by \"macos/steamplay docs\" from macos/compat/parity.json -->", "<!-- missing end -->"
 PARITY_STATUS = ("works", "partial", "missing", "untested", "blocked")
 CAPABILITY_STATUS = {"good": "works", "partial": "partial", "missing": "missing", "blocked": "blocked"}
-VERDICT_TEXT = {"works": "Works", "plays-with-problems": "Plays, with problems",
-                "menu-only": "Starts, not played further", "broken": "Does not run"}
+VERDICT_TEXT = {"works": "Works", "plays-with-problems": "Plays with issues",
+                "menu-only": "Starts", "broken": "Does not run"}
 API_TEXT = (("d3d12", "Direct3D 12"), ("d3d11", "Direct3D 11"), ("d3d10", "Direct3D 10"), ("d3d9", "Direct3D 9"),
             ("vulkan", "Vulkan"), ("opengl", "OpenGL"))
 
@@ -3882,11 +3882,14 @@ def games_table():
     """The README's games table, from games.json."""
     games = read_json(GAMES, {}).get("games", [])
     order = {v: i for i, v in enumerate(VERDICTS)}
-    rows = ["| Game | Graphics | Verdict | Notes | Tested |", "|---|---|---|---|---|"]
+    rows = ["| Game | Result | Notes |", "|---|---|---|"]
     for g in sorted(games, key=lambda g: (order.get(g.get("verdict"), 9), g.get("name", "").lower())):
-        rows.append("| %s | %s | %s | %s | %s |" % (cell(g.get("name")), cell(g.get("graphics")),
-                                                 VERDICT_TEXT.get(g.get("verdict"), cell(g.get("verdict"))),
-                                                 cell(g.get("note")), cell(g.get("tested"))))
+        game = cell(g.get("name"))
+        details = " · ".join(cell(g[k]) for k in ("graphics", "tested") if g.get(k))
+        if details:
+            game += "<br><sub>%s</sub>" % details
+        verdict = VERDICT_TEXT.get(g.get("verdict"), cell(g.get("verdict")))
+        rows.append("| %s | **%s** | %s |" % (game, verdict, cell(g.get("note"))))
     return "\n".join(rows)
 
 
@@ -3920,19 +3923,19 @@ def parity_tables(parity):
         columns = section["columns"]
         out += ["", "## " + section["title"], "", "| %s |" % " | ".join(columns), "|" + "---|" * len(columns)]
         for row in section["rows"]:
-            here = "**%s**%s" % (row["status"], (": " + cell(row["here"])) if row.get("here") else "")
+            here = "**%s**%s" % (row["status"], ("<br>" + cell(row["here"])) if row.get("here") else "")
             if row.get("runs"):
-                here += " Runs: %s." % cell(row["runs"])
+                here += "<br><sub>%s.</sub>" % cell(row["runs"])
             cells = [cell(row["feature"])] + ([cell(row.get("linux"))] if len(columns) == 4 else []) + [here, cell(row.get("takes")) or "—"]
             out.append("| %s |" % " | ".join(cells))
     return "\n".join(out)
 
 
 def missing_list(parity):
-    """The README's "Missing so far" list: the rows of parity.json that name themselves for it."""
+    """The README's "Known limitations" list, from the rows in parity.json that name themselves for it."""
     names = [row["readme_missing"] for section in parity.get("sections", []) for row in section.get("rows", [])
              if row.get("readme_missing")]
-    return "\n".join("- %s%s" % (n, "." if i == len(names) - 1 else ";") for i, n in enumerate(names))
+    return "\n".join("- %s." % n for n in names)
 
 
 def docs():
@@ -4010,8 +4013,8 @@ def game_facts(games, runs):
 
 def evidence(parity, facts, today):
     """For each row of parity.json that names what shows it ("shown_by"): (row, runs, problem,
-    proposal). runs: the sentence for the row's "runs", from the games that used the feature and
-    ran well in the last EVIDENCE_DAYS days ("" for none). problem: the row says works and no
+    proposal). runs: the sentence for the row's "runs", from recent games that used the feature,
+    including those marked plays-with-problems ("" for none). problem: the row says works and no
     such game is there. proposal: two or more are there and the row does not say works; it is
     only said, because a status is a person's to change."""
     out = []
@@ -4030,13 +4033,13 @@ def evidence(parity, facts, today):
                 others = len(good) - len(names)
                 who = ", ".join(names) + ((" and %d more" % others) if names and others else "")
                 version = good[0]["version"]
-                runs = "%d game%s ran well, the newest on %s%s%s" % (
+                runs = "%d game%s ran, most recently on %s%s%s" % (
                     len(good), "" if len(good) == 1 else "s", good[0]["date"].isoformat(),
-                    (" with Protium " + version) if version else "", (": " + who) if who else "")
+                    (" with Protium " + version) if version else "", (" (" + who + ")") if who else "")
             newest = max((f["date"] for f in mine if f["good"] and f["date"]), default=None)
             problem = proposal = ""
             if row.get("status") == "works" and not good:
-                problem = "%s: it says works, and no game that uses it ran well in the last %d days (%s)" % (
+                problem = "%s is marked works but has no qualifying run in the last %d days (%s)" % (
                     row.get("feature"), EVIDENCE_DAYS, ("the newest on %s" % newest.isoformat()) if newest else "none on record")
             elif row.get("status") != "works" and len(good) >= 2:
                 proposal = "%s: it says %s, and %s" % (row.get("feature"), row.get("status"), runs)
@@ -4057,11 +4060,11 @@ def cmd_evidence(mode):
         for p in problems:
             print("PROBLEM: " + p)
         if not problems:
-            print("every row that says works has a game behind it that ran well in the last %d days" % EVIDENCE_DAYS)
+            print("every tracked feature marked works has a qualifying run in the last %d days" % EVIDENCE_DAYS)
         return 1 if problems else 0
     changed = 0
     for row, runs, problem, proposal in found:
-        print("%-45s %-9s %s" % (row.get("feature", "?")[:45], row.get("status"), runs or "no game that ran well lately"))
+        print("%-45s %-9s %s" % (row.get("feature", "?")[:45], row.get("status"), runs or "no recent qualifying run"))
         if mode == "--write" and row.get("runs", "") != runs:
             changed += 1
             if runs:

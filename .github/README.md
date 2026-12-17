@@ -1,243 +1,260 @@
-<img src="protium-icon.png" width="96" align="right" alt="Protium's icon: a letter P whose bowl is an orbit, with a proton at its centre">
+<div align="center">
+
+<img src="protium-icon.png" width="112" height="112" alt="Protium's P with a proton at the center">
 
 # Protium
 
-Steam Play for Apple Silicon Macs, built natively. Protium is Valve's Proton 11 with its Wine
-compiled as an arm64 macOS program, FEX inside Wine for the game's x86 code, and Direct3D drawn on
-Metal. Protium runs nothing under Rosetta and there is no virtual machine: Mac Steam installs the
-Windows build of a game and starts it through Protium, the way Steam on Linux starts Proton. A game
-that has a 64-bit Mac build of its own runs that build instead, unchanged; an Intel one runs under
-Rosetta, as it always has.
+**Play Windows games from your Mac's Steam library.**
 
-The name: protium is hydrogen-1, the lightest form of the lightest element, one proton and one
-electron. It is Proton with nothing added that it does not need: no Rosetta, no virtual machine.
-The icon is a letter P whose bowl is the electron's orbit, with the proton at its centre.
+Apple silicon · macOS 27.0 or later · Steam for Mac
 
-Protium is early. Its app installs on any Apple Silicon Mac with macOS 27, but it has been built
-and tested on one (an M4 Pro on macOS 27.2).
+**[Download Protium](https://github.com/0xLeathery/protium/releases/latest)** ·
+[Tested games](#tested-games) · [Release notes](../CHANGELOG.md) ·
+[Report a game](#report-a-game) · [Build from source](#build-from-source)
 
-Protium is not affiliated with or endorsed by Valve or Apple. Steam and Proton are trademarks of
-Valve Corporation, and Mac and Metal are trademarks of Apple Inc.
+</div>
 
-What changed in each release is in [CHANGELOG.md](../CHANGELOG.md).
-
-Protium automatically asks GitHub once a day whether a newer version is out, tells you in its window and with
-a short banner over the game when you start one, and can update itself. The request is a plain look at the
-list of releases at `api.github.com`, with nothing about your Mac or your games in it. The
-checkbox "Tell me about new versions" in Protium's window, or `steamplay updates off`, turns it
-off, and then no request is made. [PRIVACY.md](PRIVACY.md) lists everything Protium sends and keeps,
-and what its Diagnostics file holds.
-
-Starting with the 0.7.3 betas, **Include beta updates** in the Protium tab lets you try
-signed GitHub prereleases. It starts off. Click **Check Now** to refresh the list, then
-**Update** to install the offered version. See [Beta builds](../macos/BETA.md) for the first
-install and how to return to stable releases.
-
-## Status
-
-<!-- games: written by "macos/steamplay games" from macos/compat/games.json -->
-| Game | Graphics | Verdict | Notes | Tested |
-|---|---|---|---|---|
-| Call of Duty: Modern Warfare 2 (2009) | Direct3D 9 | Works | Single player plays smoothly | 2026-11-28 |
-| Call of Duty: Modern Warfare Remastered (2017) | Direct3D 11 | Works | Plays at 5120x1440 and 60 fps, mouse look even. The first load of a level takes several minutes while shaders compile | 2026-11-24 |
-| Call of Duty: World at War | Direct3D 9, 32-bit | Works | Plays well; cutscenes can be skipped | 2026-11-24 |
-| IRON NEST: Heavy Turret Simulator | Direct3D 11 and Direct3D 12 | Works | Plays from its Steam library entry, with stats and cloud saves | 2026-11 |
-| Just Die Already | Direct3D 11 | Works | Plays from Steam | 2026-11 |
-| Left 4 Dead | Direct3D 9, 32-bit | Works | Stats and Steam Cloud work | 2026-11 |
-| The Red Solstice | OpenGL 3.3, 32-bit | Works | A steady 60 frames a second, its own limit. Needs two ticks on its page: the newer OpenGL and, in Troubleshooting, the quicker maths | 2026-12-01 |
-| Call of Duty: WWII | Direct3D 11 | Plays, with problems | Loads a mission, but stutters | 2026-11 |
-| DOOM | Vulkan | Plays, with problems | Plays into its missions on Vulkan: set the launch option +r_renderAPI 1 | 2026-11-28 |
-| Red Dead Redemption 2 | Vulkan | Plays, with problems | Reaches gameplay. Its frame rate is limited by CPU time | 2026-11 |
-| GTFO | Direct3D 11 | Starts, not played further | Starts, and its network layer and PlayFab sign-in come up. Matches untested | 2026-11 |
-| Rise of Nations: Extended Edition | Direct3D 11, 32-bit | Starts, not played further | Plays its intro videos and reaches the menu. Matches untested | 2026-11-28 |
-<!-- games end -->
-
-Steam Play itself works on Mac Steam:
-- installing the Windows build of a game;
-- Play from the game's own library entry;
-- a per-game choice between the Mac build and Protium (`steamplay prefer <app id> proton`);
-- the Steamworks API (sign-in, ownership, stats, achievements);
-- Steam Cloud.
-
-Missing so far:
-<!-- missing: written by "macos/steamplay docs" from macos/compat/parity.json -->
-- Steam's screenshots, Remote Play and broadcast (the overlay itself is on for every game since 0.7.1);
-- OpenGL above 2.1, unless the newer OpenGL is turned on for a game (since 0.7.0, see the changelog);
-- full .NET compatibility (Wine Mono supports some .NET Framework programs since 0.7.2);
-- embedded web views in launchers (wine-gecko).
-<!-- missing end -->
-
-Games with kernel-level anti-cheat are not expected to work.
-
-[macos/PARITY.md](../macos/PARITY.md) compares Protium with Steam Play on Linux, point by point, and
-names the check or game behind each.
-
-## How it fits together
-
-| Layer | Component | On macOS |
-|---|---|---|
-| Windows API | Proton 11's Wine (the `wine` submodule, branch `macos-arm64`) | A native arm64 Mach-O program |
-| x86 code | [FEX](https://github.com/FEX-Emu/FEX) | Wine's ARM64EC (x86-64) and WoW64 (32-bit x86) emulator, with hardware TSO kept on for the whole game, so calls out of its code cost no switch |
-| Direct3D 9 | [mtld3d](https://github.com/athei/mtld3d) | Direct to Metal |
-| Direct3D 10 and 11 | [DXMT](https://github.com/3Shain/dxmt) | Direct to Metal |
-| Direct3D 12 | [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) | On Vulkan |
-| Vulkan | KosmicKrisp, [Mesa](https://mesa3d.org)'s Vulkan driver on Metal 4 | On Metal |
-| Steam | Mac Steam's own Steam Play, and Proton's lsteamclient bridged to Mac Steam's client library | Sign-in, ownership, stats, cloud saves |
-
-Protium builds on athei's macOS work: Mesa, DXMT, vkd3d-proton and FEX come from athei's branches
-([mesa](https://github.com/athei/mesa), [dxmt](https://github.com/athei/dxmt),
-[vkd3d-proton](https://github.com/athei/vkd3d-proton), [FEX](https://github.com/athei/FEX)) at the
-commits each build script names, and Direct3D 9 is athei's mtld3d. Protium's own fixes to those
-projects are in [macos/patches](../macos/patches), and each one says at its head what it fixes.
-
-## How Protium compares
-
-Several projects run Windows games on Apple Silicon, and most of them run more games than Protium
-does today. If you want to play tonight, use one of them. What differs is the stack underneath.
-As of November 2026, from each project's own pages:
-
-| Project | What runs the game | The game's x86 code | Steam | Cost |
-|---|---|---|---|---|
-| **Protium** | Valve's Proton 11, with Wine as a native arm64 program | FEX, inside Wine | Mac Steam's own Steam Play | Free, GPL-3.0 |
-| [Hadron](https://github.com/Broyojo/hadron) | Wine as a native arm64 program | FEX, inside Wine | Mac Steam's own Steam Play | Free, open source |
-| [CrossOver](https://www.codeweavers.com/crossover) | CodeWeavers' Wine, with Apple's D3DMetal or DXMT | Rosetta 2; a FEX build is in preview | Windows Steam, installed in a bottle | Paid |
-| [NotProton](https://github.com/NotProtonNot/NotProton) | Your copy of CrossOver | As CrossOver | Mac Steam's own Steam Play | Free, GPL-3.0; needs CrossOver |
-| [Bridgeplay](https://bridgeplay.dev) | CodeWeavers' Wine, with Apple's D3DMetal | Rosetta 2 | Mac Steam's own Steam Play | Free, GPL-3.0 |
-| [steamac](https://github.com/fxgl/steamac) | Proton on Valve's ARM64 SteamOS, in a virtual machine | FEX, in the virtual machine | Linux Steam, in the virtual machine | Free, Apache-2.0 |
-
-What Protium sets out to do differently:
-
-- **Valve's Proton tree.** Protium is built from Proton 11's own tree, with its Wine and its
-  Steam bridge, not from a separate Wine build. Proton's launcher script is not ported yet: a
-  smaller one of Protium's own starts the games.
-- **Open graphics layers.** Direct3D goes to Metal through mtld3d, DXMT and vkd3d-proton, not
-  through Apple's D3DMetal, so every layer can be read and fixed.
-- **Nothing to buy and nothing under Rosetta.** Only the game's own code is translated. Wine, the
-  Direct3D layers and the Steam bridge are arm64 code.
-- **No code added to Steam.** NotProton made it widely known that Mac Steam contains Steam Play,
-  switched off. NotProton's way of switching it on, which Bridgeplay also uses, adds a library to
-  the Steam app and signs the app again. Protium writes one line to a configuration file that
-  Steam reads itself.
-
-Hadron is the closest relative, with nearly the same parts, and
-[mach9](https://github.com/athei/mach9) is athei's own native Wine with Direct3D 9 on Metal.
-
-The price of Protium's choices is maturity: it needs macOS 27, has been played on few Macs, and
-many games do not start yet. [Status](#status) is the honest list.
+Protium brings Steam Play to macOS. It uses Valve's Proton 11 with a native arm64 build of
+Wine. FEX translates the game's x86 code and Metal handles the graphics. You can install
+and launch Windows games in Steam without Rosetta or a virtual machine.
 
 ## Install
 
-You need an Apple Silicon Mac with macOS 27.0 or later and Steam for Mac.
-
-1. Download `Protium-<version>.dmg` from the
-   [latest release](https://github.com/0xLeathery/protium/releases/latest) and open it.
-2. Drag Protium into the Applications folder and open it from there.
-3. Quit Steam, then click **Set up Steam** in Protium's window. It asks for an administrator
-   password once, to make the folder Steam finds its compatibility tools in, and it fetches Valve's
-   Windows client DLLs from Valve's own servers.
-4. Start Steam, install a Windows game from your library and press Play.
-
-Protium's window also has **Repair**, **Status** and **Uninstall**. Uninstall takes Protium out of
-Steam again; saves in Steam Cloud and the folders in `steamapps/compatdata` stay.
+1. **Sign in to Steam for Mac.** Wait for your library to appear, then quit Steam.
+2. **[Download the latest release](https://github.com/0xLeathery/protium/releases/latest).**
+   Open `Protium-<version>.dmg` and drag Protium to **Applications**. Open it from there.
+3. Click **Set up Steam** on the **Protium** tab. macOS may ask for an administrator password
+   to create Steam's compatibility tools folder. Protium downloads the Windows client files
+   directly from Valve.
+4. **Reopen Steam.** Choose a Windows game in your library, click **Install**, then **Play**.
 
 The app is signed with a Developer ID and notarized by Apple.
 
+> [!TIP]
+> If a game has a 64-bit Mac version, Steam uses it by default. Intel Mac versions still use
+> Rosetta. To try the Windows version, select the game under **Games** in Protium and change
+> **Steam runs** to **Its Windows version**. Steam downloads it in place of the Mac version.
+> See [Game settings](GAME_SETTINGS.md) for version choices, controllers and graphics.
+
+<a name="status"></a>
+
+## Tested games
+
+Protium is experimental. These results come from one M4 Pro running macOS 27.2.
+**Starts** means the game opened, but gameplay is untested. Games that require
+kernel-level anti-cheat are unlikely to work.
+
+<!-- games: written by "macos/steamplay games" from macos/compat/games.json -->
+| Game | Result | Notes |
+|---|---|---|
+| Call of Duty: Modern Warfare 2 (2009)<br><sub>Direct3D 9 · 2026-11-28</sub> | **Works** | Single player plays smoothly |
+| Call of Duty: Modern Warfare Remastered (2017)<br><sub>Direct3D 11 · 2026-11-24</sub> | **Works** | 60 fps at 5120×1440 with smooth mouse input. Shaders take several minutes to compile on first load |
+| Call of Duty: World at War<br><sub>Direct3D 9, 32-bit · 2026-11-24</sub> | **Works** | Runs well. You can skip cutscenes |
+| IRON NEST: Heavy Turret Simulator<br><sub>Direct3D 11 and Direct3D 12 · 2026-11</sub> | **Works** | Plays from its Steam library entry, with stats and cloud saves |
+| Just Die Already<br><sub>Direct3D 11 · 2026-11</sub> | **Works** | Plays from Steam |
+| Left 4 Dead<br><sub>Direct3D 9, 32-bit · 2026-11</sub> | **Works** | Stats and Steam Cloud work |
+| The Red Solstice<br><sub>OpenGL 3.3, 32-bit · 2026-12-01</sub> | **Works** | Holds the game's 60 fps cap with newer OpenGL and the faster maths option under Troubleshooting |
+| Call of Duty: WWII<br><sub>Direct3D 11 · 2026-11</sub> | **Plays with issues** | Loads a mission, but stutters |
+| DOOM<br><sub>Vulkan · 2026-11-28</sub> | **Plays with issues** | Reaches missions with Vulkan. Set the Steam launch option `+r_renderAPI 1` |
+| Red Dead Redemption 2<br><sub>Vulkan · 2026-11</sub> | **Plays with issues** | Reaches gameplay. Its frame rate is limited by CPU time |
+| GTFO<br><sub>Direct3D 11 · 2026-11</sub> | **Starts** | Networking and PlayFab sign-in start up. Matches untested |
+| Rise of Nations: Extended Edition<br><sub>Direct3D 11, 32-bit · 2026-11-28</sub> | **Starts** | Plays its intro videos and reaches the menu. Matches untested |
+<!-- games end -->
+
+Steam sign-in, ownership checks, achievements, stats and Steam Cloud work in tested games.
+The Steam overlay is on by default. Press <kbd>Shift</kbd> + <kbd>Tab</kbd> to open it,
+or turn it off for a game under **Games**.
+
+### Known limitations
+
+<!-- missing: written by "macos/steamplay docs" from macos/compat/parity.json -->
+- Steam screenshots, Remote Play and broadcasting are untested.
+- OpenGL above 2.1 requires **Give this game a newer OpenGL** in the game's settings.
+- Wine Mono supports some .NET Framework games. Others require Microsoft's implementation or a newer .NET runtime.
+- Launchers that depend on Wine Gecko for embedded web pages may fail.
+<!-- missing end -->
+
+See [Steam Play feature support](../macos/PARITY.md) for the tests behind each result and
+[the changelog](../CHANGELOG.md) for fixes and known issues by release.
+
+## Troubleshooting
+
+If Steam won't install a game, quit Steam and click **Repair** on the **Protium** tab.
+If a game won't start, select it under **Games** and open **Troubleshooting**.
+
+The [troubleshooting guide](TROUBLESHOOTING.md) covers launcher failures, black screens,
+crashes and low frame rates. [Check your local saves](TROUBLESHOOTING.md#protect-local-saves)
+before using **Start fresh** or **Clean up**.
+
+### Report a game
+
+Run the game again and note how far you get. You can always use the
+[game report template](https://github.com/0xLeathery/protium/issues/new?template=game-report.md).
+The in-app steps depend on your version.
+
+- **0.7.2 and earlier** — Use the template above to choose what to share. Opening the
+  in-app report sends GitHub game and Mac details and saved settings, including **Extra settings**.
+- **Starting with the 0.7.3 betas** — Choose **Games → Report a problem**, select the
+  affected run and review the draft locally. Click **Copy and Open GitHub** and paste
+  the text into the blank issue.
+
+[Review the game log](PRIVACY.md#what-to-check-before-sharing-files) before attaching it.
+The [reporting guide](CONTRIBUTING.md#reporting-a-game) explains how to find the right run.
+
+<details>
+<summary><strong>Updates and privacy</strong></summary>
+
+Protium caches successful update checks for 24 hours. Click **Update** to install a release,
+or uncheck **Tell me about new versions** to disable checks. You can also run
+`steamplay updates off`. See [Privacy](PRIVACY.md) for network requests, local logs and diagnostics.
+
+Protium 0.7.2 offers stable releases only. Starting with the 0.7.3 betas, select **Include
+beta updates** to opt into signed prereleases. **Check Now** refreshes the list immediately.
+See [Beta builds](../macos/BETA.md) for the first install and how to return to stable releases.
+
+</details>
+
+<details>
+<summary><strong>Uninstall Protium and keep your saves</strong></summary>
+
+Click **Uninstall** on the **Protium** tab before deleting Protium from Applications.
+Steam removes the Windows games it installed through Protium. Steam Cloud saves and local
+data in `steamapps/compatdata` stay in place. Check for local saves before using **Clean up**,
+which moves the folders you select to the Trash.
+
+</details>
+
+## How it fits together
+
+Protium enables Steam Play through Steam's configuration file and leaves the executable
+and signature intact. A background helper restores the settings and tools after Steam
+updates. The [architecture guide](../macos/ARCHITECTURE.md) follows a game from **Play**
+through Protium's launcher, Wine, FEX and the graphics drivers to Metal.
+
+Protium builds on [athei's](https://github.com/athei) macOS work, including
+[mtld3d](https://github.com/athei/mtld3d) and the
+[Mesa](https://github.com/athei/mesa), [DXMT](https://github.com/athei/dxmt),
+[vkd3d-proton](https://github.com/athei/vkd3d-proton) and [FEX](https://github.com/athei/FEX)
+branches. The build scripts pin each revision and apply [Protium's patches](../macos/patches).
+
+<details>
+<summary><strong>How Protium compares</strong></summary>
+
+Protium is free and open source. It uses Valve's Proton tree, the Mac Steam client and
+open-source graphics layers. This comparison draws on the projects' own descriptions
+from November 2026.
+
+| Project | How it runs Windows games on Apple silicon |
+| --- | --- |
+| [Hadron](https://github.com/Broyojo/hadron) | Also uses native arm64 Wine, FEX and Steam Play in the Mac client. |
+| [CrossOver](https://www.codeweavers.com/crossover) | Runs Windows Steam inside a Wine bottle with D3DMetal or DXMT. |
+| [NotProton](https://github.com/NotProtonNot/NotProton) | Connects Steam Play in the Mac client to your copy of CrossOver. |
+| [Bridgeplay](https://bridgeplay.dev) | Pairs Steam Play in the Mac client with CodeWeavers' Wine and D3DMetal. |
+| [steamac](https://github.com/fxgl/steamac) | Runs Linux Steam and Proton in an ARM64 SteamOS virtual machine. |
+
+NotProton helped bring attention to Steam Play in the Mac client. See also
+[mach9](https://github.com/athei/mach9), athei's native Wine build with Direct3D 9 on Metal.
+
+</details>
+
 ## Build from source
 
-Protium can also be built on the Mac that runs it. These are the steps, in order.
+To build the runtime for your own Mac, you'll need Xcode with the Metal toolchain, Homebrew
+and a paid Apple Developer Program membership. The [signed release](https://github.com/0xLeathery/protium/releases/latest)
+includes the runtime and needs no developer account.
 
-### 1. What you need
+<details>
+<summary><strong>Set up signing, build the runtime and connect it to Steam</strong></summary>
 
-- An Apple Silicon Mac. Only macOS 27 has been tried.
-- Xcode with its Metal toolchain, and Homebrew. Each build script names any Homebrew formula
-  it is missing. `sdl2-compat` is one of them: Wine reads game controllers through it.
-- A paid Apple Developer Program membership. Windows games are x86 code, and FEX can only run
-  them when the Wine loader is signed with the cross-architecture entitlement, which gives
-  memory below 4 GB and 4K pages (and hardware TSO, which makes FEX faster).
+### Sign the Wine loader
 
-### 2. A provisioning profile for the loader
+FEX needs the *Cross-architecture Compatibility Framework* entitlement for memory below
+4 GB, 4 KB pages and hardware support for x86 memory ordering.
 
-In the developer portal (Certificates, Identifiers & Profiles):
+1. Register an App ID for the loader in Apple's developer portal and enable that capability.
+2. Create an *Apple Development* certificate in **Xcode → Settings → Accounts → Manage Certificates**.
+3. Run `system_profiler SPHardwareDataType` and register your Mac using its Provisioning UDID.
+4. Create a *macOS App Development* profile for the App ID, certificate and Mac. Save it as
+   `~/projects/proton-macos-build/signing/loader.provisionprofile`.
 
-1. **Identifiers:** register an App ID for the loader and enable its *Cross-architecture
-   Compatibility Framework* capability.
-2. **Certificates:** an *Apple Development* certificate (Xcode → Settings → Accounts → Manage
-   Certificates → +).
-3. **Devices:** register your Mac with its Provisioning UDID (`system_profiler SPHardwareDataType`).
-4. **Profiles:** a *macOS App Development* profile for that App ID, your certificate and your Mac.
-   Save it as `~/projects/proton-macos-build/signing/loader.provisionprofile`.
+### Prepare the dependencies
 
-`macos/bundle-wine.sh` signs the loader with it and takes the bundle identifier and team from it.
-
-### 3. Downloads
-
-- [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) 20261020, the
-  `ucrt-macos-universal` build, unpacked into `~/projects/proton-macos-toolchain/` (or set
-  `TOOLCHAIN_DIR`).
-- [mtld3d](https://github.com/athei/mtld3d/releases) v0.15.3 (`mtld3d-v0.15.3.tar.xz`) in
-  `~/projects/proton-macos-build/third-party/mtld3d/`, for Direct3D 9. The bundle checks its
-  SHA-256; without it, Direct3D 9 falls back to Wine's own.
-- Valve's Windows `steamclient.dll` and `steamclient64.dll`, from the top folder of a Windows Steam
-  install, in `~/Library/Application Support/SteamPlay/steamclient-windows/` (or set
-  `WIN_STEAM_DLLS`). Mac Steam does not ship them, and Protium cannot either.
-
-### 4. Build
+The [build scripts](../macos) list their Homebrew requirements and environment overrides.
+Install `sdl2-compat` for controller support. Set up the default build directory for the downloads.
 
 ```sh
-git clone --recurse-submodules https://github.com/0xLeathery/protium
-cd protium
-macos/build-vulkan.sh          # the Vulkan loader
-macos/build-gstreamer.sh       # GStreamer, for Media Foundation audio and video
-B=~/projects/proton-macos-build
-MESA_GL=1 macos/build-mesa.sh  # KosmicKrisp, the Vulkan driver, and OpenGL on it (Zink and Mesa's EGL)
-PE_MODE=msvc WINE_ARCHS=arm64ec,aarch64,i386 VULKAN_DIST=$B/vulkan-dist EGL_DIST=$B/mesa-gl-dist \
-    BUILD_DIR=$B/wine-arm64ec macos/build-wine.sh   # Wine, native arm64, with the x86 sides games need (needs the three above)
-macos/build-fex.sh             # FEX, as Wine's ARM64EC and WoW64 emulator
-macos/build-llvm15.sh          # static LLVM 15, for DXMT's shader compiler
-macos/build-dxmt.sh            # Direct3D 10 and 11
-macos/build-vkd3d-proton.sh    # Direct3D 12
-macos/build-steam-bridge.sh    # lsteamclient and the rest of Proton's Steam bridge
-BUILD_DIR=$B/wine-arm64ec macos/bundle-wine.sh   # install everything into one bundle, with mtld3d, and sign the loader
+export BUILD_ROOT="$HOME/projects/proton-macos-build"
+mkdir -p "$BUILD_ROOT/third-party/mtld3d" "$BUILD_ROOT/third-party/wine-mono"
 ```
 
-Each script documents its inputs, outputs and environment overrides at its head. Builds go to
-`~/projects/proton-macos-build` unless `BUILD_ROOT` says otherwise. The checkout itself can live
-anywhere.
+- Unpack [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) 20261020
+  (`ucrt-macos-universal`) into `~/projects/proton-macos-toolchain/` or point `TOOLCHAIN_DIR`
+  at the extracted directory.
+- For Direct3D 9 on Metal, download `mtld3d-v0.15.3.tar.xz` from
+  [mtld3d](https://github.com/athei/mtld3d/releases) into `$BUILD_ROOT/third-party/mtld3d/`.
+- For .NET Framework programs, download `wine-mono-11.2.0-x86.tar.xz` from
+  [Wine Mono](https://github.com/madewokherd/wine-mono/releases) into `$BUILD_ROOT/third-party/wine-mono/`.
 
-### 5. Set up Steam
+[The bundler](../macos/bundle-wine.sh) verifies the SHA-256 checksums of both archives and
+signs the loader with your profile.
 
-Steam looks for compatibility tools in `/usr/local/share/steam/compatibilitytools.d`. Make that
-folder once and give it to your user:
+### Build the runtime
+
+```sh
+git clone --branch macos-port --recurse-submodules https://github.com/0xLeathery/protium.git
+cd protium
+
+macos/build-vulkan.sh
+macos/build-gstreamer.sh
+MESA_GL=1 macos/build-mesa.sh
+PE_MODE=msvc WINE_ARCHS=arm64ec,aarch64,i386 \
+  VULKAN_DIST="$BUILD_ROOT/vulkan-dist" EGL_DIST="$BUILD_ROOT/mesa-gl-dist" \
+  BUILD_DIR="$BUILD_ROOT/wine-arm64ec" macos/build-wine.sh
+macos/build-fex.sh
+macos/build-llvm15.sh
+macos/build-dxmt.sh
+macos/build-vkd3d-proton.sh
+macos/build-steam-bridge.sh
+BUILD_DIR="$BUILD_ROOT/wine-arm64ec" macos/bundle-wine.sh
+```
+
+### Set up Steam
+
+Sign in to Steam once, wait for your library to load and quit Steam. Create the compatibility
+tools folder once, then fetch Valve's Windows client files and install the tools.
 
 ```sh
 sudo mkdir -p /usr/local/share/steam/compatibilitytools.d
 sudo chown "$USER" /usr/local/share/steam/compatibilitytools.d
+macos/steamplay steamclient
+macos/steamplay setup
+macos/steamplay guard install
+macos/steamplay status
 ```
 
-Then quit Steam and run:
+Open Steam and install a Windows game. Run `macos/steamplay` without arguments for all commands.
+With Steam closed, `macos/steamplay prefer <app id> proton` selects the Windows version for one game.
 
-```sh
-macos/steamplay setup          # the two tools, Steam's platform switch, a tool for every game
-macos/steamplay guard install  # keeps the switch and the tools in place when Steam updates
-```
+</details>
 
-Start Steam, install a Windows game and press Play. `macos/steamplay status` shows the switch, the
-tools and each game's choice, and `macos/steamplay` with no arguments lists the other commands.
+See [Contributing](CONTRIBUTING.md) for tests and pull requests, and
+[macos/tests](../macos/tests) for the checks used to verify the port.
 
-`macos/tests/check-wave*.sh` are the checks each stage of the port was accepted with.
+<details>
+<summary><strong>Star history</strong></summary>
 
-## Star history
+[![Protium stars over time](https://api.star-history.com/svg?repos=0xleathery/protium&type=Date)](https://www.star-history.com/#0xleathery/protium&Date)
 
-[![Star History Chart](https://api.star-history.com/svg?repos=0xleathery/protium&type=Date)](https://www.star-history.com/#0xleathery/protium&Date)
+</details>
 
 ## Licenses
 
-Protium's own files (`macos/` and `.github/`) are under the GNU General Public License, version 3
-or later ([LICENSE.protium](../LICENSE.protium)): anyone who distributes a changed Protium must
-publish their changes under the same license. Fixes are welcome back here as pull requests; see
-[CONTRIBUTING.md](CONTRIBUTING.md).
+Protium's own files in `macos/` and `.github/` use the [GPL v3 or later](../LICENSE.protium).
+Patches follow the licenses of the projects they change. Wine uses LGPL 2.1 or later.
+[Valve's Proton license](../LICENSE.proton) and [the license overview](../LICENSE) cover the
+rest of the tree.
 
-Protium's patches in `macos/patches/<project>/` are under the license of the project they change,
-and the `wine` submodule is under Wine's license (LGPL 2.1 or later). Valve's Proton files keep
-Valve's license ([LICENSE.proton](../LICENSE.proton)), and every other component keeps its own.
-[LICENSE](../LICENSE) has the overview.
+Protium has no affiliation with or endorsement from Valve or Apple. Steam and Proton are
+trademarks of Valve Corporation. Mac and Metal are trademarks of Apple Inc.
+
+*Protium is hydrogen-1, a single proton and a single electron. The orbit forms the P in the icon.*

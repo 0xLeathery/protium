@@ -1,36 +1,36 @@
 ---
 name: Game report
-about: How a Windows game runs on Protium, or where it stops.
-
+about: Tell us how a Windows game runs on Protium, including games that work.
 ---
 
-**Please update Protium first.** Open Protium: if it shows an **Update** button, press it (an
-older version without one: download the newest from the
-[releases page](https://github.com/0xLeathery/protium/releases/latest)), then try the game again.
-A report about an older version is often about something fixed since.
+If you used **Copy and Open GitHub**, paste your reviewed draft here. Otherwise try the
+[latest Protium release](https://github.com/0xLeathery/protium/releases/latest), run the
+game again and fill in what you know. Include the full version if you tested a beta.
 
-- Game and Steam app id:
-- How far it gets (does not start, crashes at ..., menu, plays with problems, plays well):
-- What goes wrong:
-- Launch options, if you set any (the game's Properties in Steam, General):
-- Graphics API, if you know it (Direct3D 9, 11, 12, Vulkan, OpenGL):
+## Game
 
-## Mac
-- Model and chip (Apple menu, About This Mac), e.g. MacBook Air, M5:
-- macOS version:
-- Protium version (in the title of Protium's window):
+- Name and Steam app ID (the number in the Steam store URL)
+- How far you got (won't launch, menu, plays with issues, works)
+- What you did, what you expected and what happened
+- Exact error or point where it stops, if any
+- Graphics API, if known (Direct3D, Vulkan or OpenGL)
+- Steam launch options and changes under **Games** in Protium, including **Troubleshooting**
+- What helped or made it worse, if anything
+
+## Setup
+
+- Mac model, chip and memory (Apple menu → About This Mac)
+- macOS version
+- Protium version (window title)
 
 ## Files
 
-If you used **Report a problem**, paste the draft you reviewed in Protium and attach the
-log for the selected run if you can. Read it first and remove any private details. GitHub
-issues are public.
+**Issues are public.** Remove private paths, account details, tokens and sensitive settings
+from a copy of any file before attaching it.
 
-To find the log by hand, open `steamapps/compatdata/<app id>/` in the game's Steam library.
-The newest log is `steamplay-run.log` and the five earlier ones are `steamplay-run.prev.log`
-through `steamplay-run.prev5.log`. Check the date and version on the first line. If you
-cannot find the log, mention that here.
-
-For a Steam setup problem, **Diagnostics** in Protium saves a separate file on your
-Desktop. It names your other games and disks. [Check what it includes](https://github.com/0xLeathery/protium/blob/macos-port/.github/PRIVACY.md)
-before you share it.
+- For a game problem, include the log for the affected run if available. Check the date
+  and version on its first line. **Games → Show its log** opens the latest log. For older
+  runs, see [Find the logs](https://github.com/0xLeathery/protium/blob/macos-port/.github/CONTRIBUTING.md#find-the-logs).
+  If the log is missing, say so.
+- For a Steam setup problem, **Protium → Diagnostics** saves a separate report on your
+  Desktop. It can name other installed games and disks. [Check what it includes](https://github.com/0xLeathery/protium/blob/macos-port/.github/PRIVACY.md).

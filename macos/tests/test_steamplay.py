@@ -451,7 +451,7 @@ class Docs(unittest.TestCase):
     def test_a_row_is_written_with_its_status_and_a_dash_for_nothing(self):
         lines = sp.parity_tables(parity()).split("\n")
         self.assertEqual(lines[0], "Last reviewed 2026-11-25.")
-        self.assertEqual(lines[-1], "| A feature | as Linux does it | **works**: a game | — |")
+        self.assertEqual(lines[-1], "| A feature | as Linux does it | **works**<br>a game | — |")
         self.assertEqual(sp.parity_tables(parity(status="untested", here="")).split("\n")[-1],
                          "| A feature | as Linux does it | **untested** | — |")
 
@@ -463,10 +463,18 @@ class Docs(unittest.TestCase):
             self.assertEqual(len(sp.parity_problems(parity(**row), CAPS)), 1, row)
         self.assertEqual(sp.parity_problems(parity(status="partial", capability="dotnet", readme_missing="it"), CAPS), [])
 
-    def test_the_missing_list_ends_with_a_full_stop(self):
+    def test_each_limitation_ends_with_a_full_stop(self):
         data = parity(status="missing", readme_missing="one thing")
         data["sections"][0]["rows"].append(dict(data["sections"][0]["rows"][0], readme_missing="another"))
-        self.assertEqual(sp.missing_list(data), "- one thing;\n- another.")
+        self.assertEqual(sp.missing_list(data), "- one thing.\n- another.")
+
+    def test_the_games_table_keeps_graphics_and_date_with_the_game(self):
+        games = [{"name": "B", "verdict": "broken", "tested": "2026-11"},
+                 {"name": "A", "verdict": "works", "graphics": "Vulkan", "tested": "2026-12-01", "note": "a|b"}]
+        with mock.patch.object(sp, "read_json", return_value={"games": games}):
+            self.assertEqual(sp.games_table().splitlines()[2:], [
+                "| A<br><sub>Vulkan · 2026-12-01</sub> | **Works** | a/b |",
+                "| B<br><sub>2026-11</sub> | **Does not run** |  |"])
 
     def test_a_document_without_its_marker_lines_is_left_alone(self):
         self.assertIsNone(sp.between("no markers here", sp.PARITY_START, sp.PARITY_END, "x"))
@@ -1610,7 +1618,7 @@ class Evidence(unittest.TestCase):
     def test_a_row_that_says_works_needs_a_game_that_ran_well_lately(self):
         facts = sp.game_facts([listed(1, "Direct3D 11")], {})
         (row, runs, problem, proposal), = sp.evidence(shown("works", "d3d11"), facts, TODAY)
-        self.assertEqual((runs, problem, proposal), ("1 game ran well, the newest on 2026-11-20: Game 1", "", ""))
+        self.assertEqual((runs, problem, proposal), ("1 game ran, most recently on 2026-11-20 (Game 1)", "", ""))
         late = TODAY + datetime.timedelta(days=sp.EVIDENCE_DAYS)
         (_, runs, problem, _), = sp.evidence(shown("works", "d3d11"), facts, late)
         self.assertEqual(runs, "")
@@ -1628,7 +1636,8 @@ class Evidence(unittest.TestCase):
         facts = sp.game_facts([listed(1, "Vulkan"), listed(2, "Vulkan", verdict="plays-with-problems")], {})
         data = shown("partial", "vulkan")
         (row, runs, problem, proposal), = sp.evidence(data, facts, TODAY)
-        self.assertIn("it says partial, and 2 games ran well", proposal)
+        self.assertIn("it says partial, and 2 games ran,", proposal)
+        self.assertNotIn("ran well", runs)
         self.assertEqual((problem, row["status"]), ("", "partial"))
         (_, _, _, proposal), = sp.evidence(shown("partial", "vulkan"), facts[:1], TODAY)
         self.assertEqual(proposal, "")
@@ -1637,12 +1646,12 @@ class Evidence(unittest.TestCase):
         run = {"by": "run", "end": "ended", "seconds": 900, "loaded": ["d3d11"], "time": "2026-11-24T10:00:00"}
         facts = sp.game_facts([listed(1, "Direct3D 11")], {7: [run], 8: [run]})
         (_, runs, _, _), = sp.evidence(shown("works", "d3d11"), facts, TODAY)
-        self.assertEqual(runs, "3 games ran well, the newest on 2026-11-24: Game 1 and 2 more")
+        self.assertEqual(runs, "3 games ran, most recently on 2026-11-24 (Game 1 and 2 more)")
 
     def test_rows_without_shown_by_are_left_out_and_runs_are_written_into_the_table(self):
         self.assertEqual(sp.evidence(parity(), [], TODAY), [])
-        self.assertEqual(sp.parity_tables(parity(runs="1 game ran well")).split("\n")[-1],
-                         "| A feature | as Linux does it | **works**: a game Runs: 1 game ran well. | — |")
+        self.assertEqual(sp.parity_tables(parity(runs="1 game ran")).split("\n")[-1],
+                         "| A feature | as Linux does it | **works**<br>a game<br><sub>1 game ran.</sub> | — |")
 
 
 def said(command, *args):
