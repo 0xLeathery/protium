@@ -300,6 +300,7 @@ Protium $VERSION is built from:
   FEX                                     https://github.com/athei/FEX  $(commit "$BUILD_ROOT/fex-src")  + macos/patches/fex
   Mesa (KosmicKrisp, Zink, EGL)           https://github.com/athei/mesa  $(commit "$BUILD_ROOT/mesa-src")  + macos/patches/mesa
   mtld3d                                  https://github.com/athei/mtld3d  v0.15.3 (release)
+  UmeFont                                 fonts/ume in this Protium checkout (version 670, license in ume/)
   Wine Mono                               https://github.com/madewokherd/wine-mono  wine-mono-11.2.0 (release)
   GStreamer, ORC, FFmpeg                  Proton's submodules at the commits of this Protium
   CPython                                 https://github.com/astral-sh/python-build-standalone  $PYTHON_BUILD

@@ -65,7 +65,7 @@ rm -rf "$C/Resources/steamplay" "$C/_CodeSignature"
 rm -f "$C/MacOS/Protium"
 mkdir "$C/Resources/steamplay"
 build_window
-copy_steamplay
+copy_steamplay "$RUNNER_TEMP/msgothic.ttc"
 loader=$C/SharedSupport/runtime/lib/wine/aarch64-unix/wine.app
 [ -s "$loader/Contents/embedded.provisionprofile" ] || die "missing loader profile"
 codesign -d --entitlements :- "$loader" >"$work/entitlements.plist" 2>/dev/null
@@ -77,6 +77,7 @@ source_file=$C/SharedSupport/licenses/SOURCE.txt
 cp "$source_file" "$work/runtime-source"
 {
     echo "Protium $VERSION app and Steam Play scripts: https://github.com/0xLeathery/protium/commit/$(git rev-parse HEAD)"
+    echo "Japanese fonts: UmeFont 670 from fonts/ume in the same commit (license in ume/)"
     echo "Bundled runtime and dependencies from Protium v0.7.2:"
     cat "$work/runtime-source"
 } >"$source_file"

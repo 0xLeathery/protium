@@ -22,10 +22,12 @@ jobs:
           C=$RUNNER_TEMP/Protium.app/Contents
           MIN_MACOS=27.0
           CHANGELOG=$PWD/CHANGELOG.md
-          VERSION=0.7.3-beta.1
+          VERSION=0.7.3-beta.3
           mkdir -p "$C/MacOS" "$C/Resources/steamplay"
           build_window
           copy_steamplay
+          test -s "$C/SharedSupport/licenses/ume/license.html"
+          swift macos/tests/check-japanese-fonts.swift "$C/Resources/steamplay/fonts/msgothic.ttc"
           test -x "$C/MacOS/Protium"
           test "$(python3 -B "$C/Resources/steamplay/steamplay" version)" = "current $VERSION"
           for script in macos/{make-beta,make-release,release-package,release-notes,publish-release}.sh; do

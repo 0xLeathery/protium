@@ -12,7 +12,8 @@ DEFINE_GUID(IID_IDWriteFactory_, 0xb859ee5a, 0xd838, 0x4b5b, 0xa2, 0xe8, 0x1a, 0
 
 int main(void)
 {
-    static const WCHAR *names[] = { L"Tahoma", L"Arial", L"Times New Roman", L"Courier New", L"Microsoft Sans Serif" };
+    static const WCHAR *names[] = { L"Tahoma", L"Arial", L"Times New Roman", L"Courier New", L"Microsoft Sans Serif",
+                                    L"MS Gothic", L"MS PGothic", L"MS UI Gothic" };
     IDWriteFontCollection *collection;
     IDWriteFactory *factory;
     unsigned int i, missing = 0;

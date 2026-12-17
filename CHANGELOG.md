@@ -26,6 +26,9 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Fixed
 
+- Games that ask for MS Gothic, MS PGothic or MS UI Gothic now get Japanese fonts with
+  matching character widths. Existing games pick them up on the next launch. Protium also
+  keeps font files already installed in a game's Windows folder.
 - A failed or timed-out Windows component installation gets one more try the next time
   you start the game. Protium also checks for the EA launcher even if an older version
   marked its installation complete. You can still choose **Install its Windows components

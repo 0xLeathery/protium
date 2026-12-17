@@ -986,6 +986,56 @@ exec /usr/bin/stat -c "$format" "$@"
         self.assertRegex(log.splitlines()[0], r"^:: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: Protium .*, app 123, on .*, macOS ")
         self.assertIn("steamplay-run.sh: error: no Wine in", log)
 
+    def font_launch(self):
+        for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
+            Path(self.dir, "dlls", dll).touch()
+        status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1")
+        self.assertEqual(status, 0, log)
+
+    def install_font_fixture(self):
+        resources = Path(self.dir, "Protium Test.app/Contents/Resources/steamplay")
+        (resources / "fonts").mkdir(parents=True)
+        for script in ("steamplay-run.sh", "steamplay"):
+            shutil.copy(Path(HERE).parent / script, resources)
+        self.SCRIPT = str(resources / "steamplay-run.sh")
+        font = resources / "fonts/msgothic.ttc"
+        font.write_bytes(b"bundled")
+        return font, Path(self.compat, "pfx/drive_c/windows/Fonts/msgothic.ttc")
+
+    def test_japanese_fonts_follow_the_app_and_selected_runtime(self):
+        font, linked = self.install_font_fixture()
+        self.font_launch()
+        self.assertTrue(linked.is_symlink())
+        self.assertTrue(linked.samefile(font))
+        Path(self.compat, "pfx/system.reg").touch()  # already initialized
+        moved = Path(self.dir, "Moved.app")
+        font.parents[4].rename(moved)
+        resources = moved / "Contents/Resources/steamplay"
+        self.SCRIPT = str(resources / "steamplay-run.sh")
+        self.font_launch()
+        self.assertTrue(linked.samefile(resources / "fonts/msgothic.ttc"))
+        runtime = Path(self.dir, "wine/share/fonts/msgothic.ttc")
+        runtime.parent.mkdir(parents=True)
+        runtime.write_bytes(b"runtime")
+        self.font_launch()
+        self.assertTrue(linked.samefile(runtime))
+
+    def test_font_links_preserve_installed_files_and_private_links(self):
+        _, linked = self.install_font_fixture()
+        linked.parent.mkdir(parents=True)
+        linked.write_bytes(b"installed")
+        runtime = Path(self.dir, "wine/share/wine/fonts")
+        runtime.mkdir(parents=True)
+        (runtime / "custom.ttf").write_bytes(b"Wine")
+        (linked.parent / "custom.ttf").write_bytes(b"player")
+        self.font_launch()
+        self.assertEqual(linked.read_bytes(), b"installed")
+        self.assertEqual((linked.parent / "custom.ttf").read_bytes(), b"player")
+        linked.unlink()
+        linked.symlink_to(Path(self.dir, "my font.ttc"))
+        self.font_launch()
+        self.assertEqual(os.readlink(linked), str(Path(self.dir, "my font.ttc")))
+
     def test_the_games_selected_wine_supplies_mono_and_the_dll_defaults(self):
         for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
             open(os.path.join(self.dir, "dlls", dll), "w").close()
