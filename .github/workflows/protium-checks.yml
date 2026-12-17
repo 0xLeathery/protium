@@ -13,7 +13,23 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
-      - name: Type-check the macOS app
-        run: swiftc -swift-version 5 -target arm64-apple-macos27.0 -typecheck macos/app/Protium.swift
+      - name: Compile the macOS app and test its bundled launcher
+        run: |
+          set -euo pipefail
+          source macos/release-package.sh
+          log() { echo "$*"; }
+          SCRIPT_DIR=$PWD/macos
+          C=$RUNNER_TEMP/Protium.app/Contents
+          MIN_MACOS=27.0
+          CHANGELOG=$PWD/CHANGELOG.md
+          VERSION=0.7.3-beta.1
+          mkdir -p "$C/MacOS" "$C/Resources/steamplay"
+          build_window
+          copy_steamplay
+          test -x "$C/MacOS/Protium"
+          test "$(python3 -B "$C/Resources/steamplay/steamplay" version)" = "current $VERSION"
+          for script in macos/{make-beta,make-release,release-package,release-notes,publish-release}.sh; do
+            bash -n "$script"
+          done
       - name: Unit tests, and the documents against their data
         run: python3 -B -m unittest discover -s macos/tests
