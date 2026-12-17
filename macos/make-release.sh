@@ -94,17 +94,15 @@ done
 [ -x "$TOOLCHAIN_DIR/bin/llvm-strip" ] || die "no llvm-strip in $TOOLCHAIN_DIR/bin"
 [ -f "$PYTHON_TARBALL" ] || die "no $PYTHON_TARBALL: download $PYTHON_BUILD from github.com/astral-sh/python-build-standalone release 20261123"
 [ "$(shasum -a 256 "$PYTHON_TARBALL" | cut -d' ' -f1)" = "$PYTHON_SHA256" ] || die "$PYTHON_TARBALL does not have the pinned SHA-256"
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VERSION $VERSION is not x.y.z"
-# the release's section of CHANGELOG.md: what the app and the release's page say is new
 CHANGELOG=${CHANGELOG:-$PROTON_DIR/CHANGELOG.md}
-# (Keep a Changelog: "## [1.2.3] - 2026-01-31", and the links at the end of the file are not part of it)
-changes() { awk -v v="[$VERSION]" '/^## /{on = ($2 == v); next} /^\[[^]]*\]: /{on = 0} on' "$CHANGELOG"; }
-[ -n "$(changes | tr -d '[:space:]')" ] || die "CHANGELOG.md has no section \"## [$VERSION] - <date>\": move what is under [Unreleased] into one first"
+CHANGELOG=$CHANGELOG "$SCRIPT_DIR/release-notes.sh" "$VERSION" --check
 
 # A release does not go out saying that something works which no game has shown lately: the
 # rows of macos/compat/parity.json against the games that were run ("steamplay evidence").
 # EVIDENCE_CHECK=0 leaves this out, for a build that is not a release (check-update.sh's).
 if [ "${EVIDENCE_CHECK:-1}" != 0 ]; then
+    [ -s "$INSTALL_DIR/share/wine/mono/wine-mono/support/winemono-support.msi" ] \
+        || die "the release needs Wine Mono: run macos/bundle-wine.sh with the Wine Mono tarball"
     /usr/bin/python3 -B "$SCRIPT_DIR/steamplay" evidence --check \
         || die "PARITY.md says more than the games show: play a game that uses the feature, or change its row in macos/compat/parity.json (macos/steamplay evidence lists them)"
     /usr/bin/python3 -B "$SCRIPT_DIR/steamplay" docs --check \
@@ -376,5 +374,6 @@ if [ "$NOTARIZE" = 1 ]; then
     spctl -a -vv -t open --context context:primary-signature "$dmg" 2>&1 | sed 's/^/:: /' >&2 || true
 fi
 # the release's page, for macos/publish-release.sh
-CHANGELOG=$CHANGELOG "$SCRIPT_DIR/release-notes.sh" "$VERSION" "$dmg" >"$RELEASE_DIR/Protium-$VERSION.notes.md"
+CHANGELOG=$CHANGELOG MIN_MACOS=$MIN_MACOS "$SCRIPT_DIR/release-notes.sh" "$VERSION" "$dmg" \
+    "$RELEASE_DIR/Protium-$VERSION.notes.md"
 log "done: $dmg ($(du -h "$dmg" | cut -f1); app $(du -sh "$app" | cut -f1))"

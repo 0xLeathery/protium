@@ -63,7 +63,7 @@
     macos/steamplay game <app id> components
                                       install the game's Windows components again at its
                                       next start (the Microsoft runtimes, its install scripts)
-    macos/steamplay game <app id> report
+    macos/steamplay game <app id> report [--json]
                                       the address of a new issue about the game, filled in
     macos/steamplay leftovers [--json]
                                       Windows folders of games that are no longer installed,
@@ -1428,6 +1428,9 @@ def cmd_links(appids):
 # Last of Us Part II asks for. Without them such a game starts and then waits or complains.
 
 INSTALLSCRIPT_TIMEOUT = 900
+INSTALLSCRIPT_ATTEMPTS = 2     # one retry on the next launch, then wait for the player
+INSTALLSCRIPT_DONE = "steamplay-installscripts.txt"
+INSTALLSCRIPT_FAILED = "steamplay-installscripts-failed.json"
 
 
 def install_scripts(appid):
@@ -1572,12 +1575,26 @@ def install_script_steps(root, scripts):
     return steps
 
 
+def ea_installer(program):
+    return program.replace("\\", "/").rsplit("/", 1)[-1].lower() == "eaappinstaller.exe"
+
+
+def ea_installed(prefix):
+    """Link2EA is what steam.exe needs. It can also repair the link to a versioned install
+    (try_recover_eadesktop_symlink in steam_helper/steam.c)."""
+    root = os.path.join(prefix, "drive_c", "Program Files", "Electronic Arts", "EA Desktop")
+    try:
+        return any(os.path.isfile(os.path.join(root, folder, "EA Desktop", "Link2EA.exe"))
+                   for folder in [""] + os.listdir(root))
+    except OSError:
+        return False
+
+
 def quiet_installer(program, arguments):
     """The arguments to run an install script's program with. The EA app's installer, which EA
     games' scripts run before their first start, shows a window that waits for a click; Steam
     starts a game without one. Given /quiet it installs with no window (issue 1)."""
-    name = program.replace("\\", "/").rsplit("/", 1)[-1].lower()
-    if name == "eaappinstaller.exe" and not any(a.lower() in ("/quiet", "/passive", "/silent") for a in arguments):
+    if ea_installer(program) and not any(a.lower() in ("/quiet", "/passive", "/silent") for a in arguments):
         return ["/quiet"] + arguments
     return arguments
 
@@ -1614,9 +1631,13 @@ def cmd_installscript(appid, dry_run, again, mark_done):
     prefix, wine = os.environ.get("WINEPREFIX"), os.environ.get("STEAMPLAY_WINE")
     if not prefix or not os.path.isdir(prefix) or not wine or not os.access(wine, os.X_OK):
         die("installscript needs WINEPREFIX (the game's prefix) and STEAMPLAY_WINE (the wine to run) set")
-    stamps = os.path.join(prefix, "steamplay-installscripts.txt")
+    stamps = os.path.join(prefix, INSTALLSCRIPT_DONE)
+    failures = os.path.join(prefix, INSTALLSCRIPT_FAILED)
+    failed = json_file(failures, {})
+    if not isinstance(failed, dict):
+        failed = {}
     done = set()
-    if os.path.isfile(stamps) and not again:
+    if os.path.isfile(stamps):
         with open(stamps, encoding="utf-8") as f:
             done = set(f.read().splitlines())
 
@@ -1628,42 +1649,84 @@ def cmd_installscript(appid, dry_run, again, mark_done):
             return None
 
     def reg_add(key, name, kind, data):
+        ok = True
         for key, view in registry_views(key):
-            run(["reg", "add", key, "/v", name, "/t", kind, "/d", data, "/f", view])
+            if run(["reg", "add", key, "/v", name, "/t", kind, "/d", data, "/f", view]) != 0:
+                print("install script: could not set %s\\%s (%s)" % (key, name, view), flush=True)
+                ok = False
+        return ok
+
+    def install(name, program, arguments):
+        host = program[2:].replace("\\", "/") if program[:2].upper() == "Z:" else None
+        if host and not os.path.isfile(host):
+            print("install script: %s: no %s" % (name, program), flush=True)
+            return False
+        print("install script: %s: %s %s" % (name, program, " ".join(arguments)), flush=True)
+        words = [program] + arguments
+        if program.lower().endswith((".bat", ".cmd")):
+            words = ["cmd", "/c"] + words
+        code = run(words, cwd=os.path.dirname(host) if host else None)
+        print("install script: %s: %s" % (name, "stopped after %d s" % INSTALLSCRIPT_TIMEOUT if code is None
+                                          else "exit %d" % code), flush=True)
+        # Windows Installer also reports success with a reboot required (3010) or
+        # initiated (1641). A Unix process exit exposes only the low byte of these.
+        return code in (0, 3010, 1641, 3010 & 255, 1641 & 255)
 
     status = 0
+    seen = set()
     for step in steps:
         stamp = "\t".join(step[:4]) if step[0] == "run" else "\t".join(step)
-        if stamp in done:
+        if stamp in seen:
             continue
+        seen.add(stamp)
+        manual = "manual\t" + stamp
+        ea = step[0] == "run" and ea_installer(step[4])
+        # Older releases stamped even a failed EA install. Check the actual launcher
+        # before trusting those stamps, unless the player explicitly used --mark-done.
+        if not again and (manual in done or (stamp in done and (not ea or ea_installed(prefix)))):
+            continue
+        previous = {} if again or mark_done else failed.get(stamp, {})
+        if not isinstance(previous, dict) or not isinstance(previous.get("attempts", 0), int):
+            previous = {}
+        attempts = previous.get("attempts", 0)
+        # An EA installer can return success before its child finishes. If the launcher
+        # has since appeared, finish registration even after the last automatic attempt.
+        arrived = ea and previous.get("waiting", False) and ea_installed(prefix)
+        if attempts >= INSTALLSCRIPT_ATTEMPTS and not arrived:
+            print("install script: %s: waiting for a manual retry after %d failures" % (step[2], attempts), flush=True)
+            status = 1
+            continue
+        installed = waiting = False
         if step[0] == "reg":
             _, key, name, kind, data = step
             if not mark_done:
                 print("install script: %s\\%s = %s" % (key, name, data), flush=True)
-                reg_add(key, name, kind, data)
+            success = mark_done or reg_add(key, name, kind, data)
         else:
             _, done_key, name, done_value, program, arguments = step
-            if not mark_done:
-                host = program[2:].replace("\\", "/") if program[:2].upper() == "Z:" else None
-                if host and not os.path.isfile(host):
-                    print("install script: %s: no %s" % (name, program), flush=True)
-                    status = 1
-                    continue
-                print("install script: %s: %s %s" % (name, program, " ".join(arguments)), flush=True)
-                words = [program] + arguments
-                if program.lower().endswith((".bat", ".cmd")):
-                    words = ["cmd", "/c"] + words
-                code = run(words, cwd=os.path.dirname(host) if host else None)
-                # Steam counts a step as done whatever its installer returned (3010, "restart
-                # needed", is common), and so does this; one that never ends is stopped
-                print("install script: %s: %s" % (name, "stopped after %d s" % INSTALLSCRIPT_TIMEOUT if code is None
-                                                  else "exit %d" % code), flush=True)
-                if code is None:
-                    status = 1
-            reg_add(done_key, name, "REG_DWORD", done_value)
-        done.add(stamp)
-        with open(stamps, "a", encoding="utf-8") as f:
-            f.write(stamp + "\n")
+            # If only the registry write failed, don't run the same installer twice.
+            installed = arrived or (previous.get("installed") is True and (not ea or ea_installed(prefix)))
+            if not mark_done and not installed:
+                installed = install(name, program, arguments)
+                if installed and ea and not ea_installed(prefix):
+                    print("install script: %s: the EA app's Link2EA.exe is missing" % name, flush=True)
+                    installed, waiting = False, True
+            success = (mark_done or installed) and reg_add(done_key, name, "REG_DWORD", done_value)
+        old = done.copy()
+        done.discard(stamp)
+        done.discard(manual)
+        if success:
+            done.add(manual if ea and mark_done else stamp)
+        else:
+            status = 1
+        if done != old:
+            write_file(stamps, "".join(s + "\n" for s in sorted(done)), encoding="utf-8")
+        if not success or stamp in failed:
+            if success:
+                del failed[stamp]
+            else:
+                failed[stamp] = {"attempts": attempts + 1, "installed": installed, "waiting": waiting}
+            write_file(failures, json.dumps(failed), encoding="utf-8")
     return status
 
 
@@ -2339,8 +2402,9 @@ def cmd_game(appid, args):
         return game_fresh(appid)
     if args == ["components"]:
         return game_components(appid)
-    if args == ["report"]:
-        print(game_report_url(appid))
+    if args in (["report"], ["report", "--json"]):
+        drafts = game_report_drafts(appid)
+        print(json.dumps(drafts) if "--json" in args else drafts[0]["body"])
         return 0
     if len(args) == 3 and args[0] == "set":
         name, value = args[1], args[2]
@@ -2371,12 +2435,17 @@ def cmd_game(appid, args):
 
 
 def compat_folder(appid):
-    """The game's compatibility data folder, in whichever library has it, or None."""
+    """Prefer the library where the game is installed. Moving a game can leave its
+    old prefix and logs behind in a different library."""
+    found = None
     for lib in libraries():
-        path = os.path.join(lib, "steamapps", "compatdata", str(appid))
-        if os.path.isdir(path):
-            return path
-    return None
+        apps = os.path.join(lib, "steamapps")
+        path = os.path.join(apps, "compatdata", str(appid))
+        if os.path.isfile(os.path.join(apps, "appmanifest_%d.acf" % appid)):
+            return path if os.path.isdir(path) else None
+        if not found and os.path.isdir(path):
+            found = path
+    return found
 
 
 def game_fresh(appid):
@@ -2407,50 +2476,88 @@ def game_components(appid):
     prefix = os.path.join(compat or "", "pfx")
     if not compat or not os.path.isdir(prefix):
         stop("This game has no Windows folder yet. Its Windows components are installed the first time it starts.")
-    stamps = os.path.join(prefix, "steamplay-installscripts.txt")
-    if os.path.exists(stamps):
-        os.remove(stamps)
+    for name in (INSTALLSCRIPT_DONE, INSTALLSCRIPT_FAILED):
+        path = os.path.join(prefix, name)
+        if os.path.exists(path):
+            os.remove(path)
     print("The game's Windows components are installed again the next time it starts. That start takes longer.")
     return 0
 
 
-ISSUES_NEW = "https://github.com/0xLeathery/protium/issues/new"
+def log_header(first, appid):
+    """Only accept the launcher's timestamp and version, never arbitrary text from a log."""
+    return re.match(r"^:: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d): Protium "
+                    r"(\d+\.\d+\.\d+(?: from a checkout)?), app %d, " % appid, first)
 
 
-def game_report_url(appid):
-    """The address of a new issue about one game, with what Protium knows filled in, in the
-    order of .github/ISSUE_TEMPLATE/game-report.md. Opening it sends nothing: the player reads
-    it in the browser, adds what went wrong and the two files, and submits it or not."""
-    import urllib.parse
+def report_settings(lines):
+    """Describe known switches using their menu choices. Never copy a custom name or value."""
+    choices = {pair: (key, value) for key, values in GAME_CHOICES.items()
+               for value, pairs in values.items() for pair in pairs}
+    selected = {}
+    for line in lines:
+        key, _, value = line.partition("=")
+        selected[key] = value
+    known = [choices[pair] for pair in selected.items() if pair in choices]
+    parts = ["%s: %s" % pair for pair in sorted(known)]
+    if len(known) < len(selected):
+        parts.append("custom settings omitted")
+    return ", ".join(parts) or "Protium's own"
+
+
+def game_report_drafts(appid):
+    """Local, editable reports, newest first. Pair a run with its log by file identity and
+    start time, even after rotation. An older log may have no matching record."""
     try:
         name = app_cache().get(appid, {}).get("name") or "App %d" % appid
     except (OSError, ValueError, SystemExit):
         name = "App %d" % appid
     mac = mac_facts()
-    runs = [r for r in results().get(appid, []) if r.get("by") == "run"]
-    loaded = ", ".join(runs[-1].get("loaded", [])) if runs else ""
-    mine = game_settings().get(appid, {})
-    chosen = "; ".join("%s: %s" % (n, v if isinstance(v, str) else ", ".join(v)) for n, v in sorted(mine.items()))
-    body = "\n".join([
-        "- Game and Steam app id: %s, %d" % (name, appid),
-        "- How far it gets (does not start, crashes at ..., menu, plays with problems, plays well): ",
-        "- What goes wrong: ",
-        "- Launch options, if you set any (the game's Properties in Steam, General): ",
-        "- Graphics API, if you know it (Direct3D 9, 11, 12, Vulkan, OpenGL): %s"
-        % (("its last run loaded " + loaded) if loaded else ""),
-        "- Settings on the game's page in Protium: %s" % (chosen or "Protium's own"),
-        "",
-        "## Mac",
-        "- Model and chip: %s, %s, %d GB" % (mac["model"], mac["chip"], mac["memory_gb"]),
-        "- macOS version: %s" % mac["macos"],
-        "- Protium version: %s" % (protium_version() or "from a checkout"),
-        "",
-        "## Files",
-        "",
-        "Please drag in the two files Protium has just shown you in the Finder: the diagnostics file on your "
-        "Desktop (it names your installed games, so read it first) and the game's log, steamplay-run.log.",
-        ""])
-    return ISSUES_NEW + "?" + urllib.parse.urlencode({"title": name, "body": body})
+    current = protium_version() or "from a checkout"
+    runs = {r["log_id"]: r for r in results().get(appid, []) if r.get("by") == "run" and r.get("log_id")}
+
+    def draft(path, inode, header):
+        lines = [
+            "- Game and Steam app id: %s, %d" % (name, appid),
+            "- How far it gets: ",
+            "- What goes wrong: ",
+            "- Launch options, if relevant: ",
+        ]
+        if path:
+            when, version = header.groups() if header else ("unknown", "unknown")
+            label = "%s · %s · Protium %s" % (os.path.basename(path), when, version)
+            lines.append("- Selected run: " + label)
+            run = runs.get(inode + "@" + when) if header else None
+            if run:
+                loaded = [a for a in run.get("loaded", []) if a in GRAPHICS_DLLS.values()]
+                lines += ["- Graphics libraries loaded: " + (", ".join(loaded) or "unknown"),
+                          "- Settings for this run: " + report_settings(run.get("settings", {}).get("env", []))]
+                if run.get("end") in ("ended", "crash", "hang", "abort"):
+                    lines.append("- Recorded outcome: %s after %d s" % (run["end"], run["seconds"]))
+        else:
+            label = "No game log found"
+            lines += ["- " + label, "- Current settings: " + report_settings(["%s=%s" % pair for pair in game_exports(appid)])]
+        lines += ["", "## Current Mac",
+                  "- Model and chip: %s, %s, %d GB" % (mac["model"], mac["chip"], mac["memory_gb"]),
+                  "- macOS version: %s" % mac["macos"],
+                  "- Installed Protium version: " + current]
+        return {"label": label, "body": "\n".join(lines), "log": path, "inode": inode}
+
+    drafts = []
+    folder = compat_folder(appid)
+    if folder:
+        for suffix in ("", ".prev", ".prev2", ".prev3", ".prev4", ".prev5"):
+            path = os.path.join(folder, "steamplay-run%s.log" % suffix)
+            if not os.path.isfile(path) or os.path.islink(path):
+                continue
+            try:
+                with open(path, "rb") as f:
+                    inode = str(os.fstat(f.fileno()).st_ino)
+                    header = log_header(f.readline(512).decode("utf-8", errors="replace"), appid)
+            except OSError:
+                continue
+            drafts.append(draft(path, inode, header))
+    return drafts or [draft("", "", None)]
 
 
 def folder_bytes(path):
@@ -2821,7 +2928,7 @@ GRAPHICS_DLLS = {"d3d9.dll": "d3d9", "d3d10.dll": "d3d10", "d3d10_1.dll": "d3d10
 
 
 def scan_game(folder, launch_exes):
-    """What an installed game's files say: {"apis", "engine", "bits", "dotnet", "anticheat",
+    """What an installed game's files say: {"apis", "engine", "bits", "dotnet", "dotnet_runtime", "anticheat",
     "browser", "exe"}. It reads headers of the programs Steam starts and of the largest ones."""
     exes, dlls, names, dirs = [], [], set(), set()
     count, base_depth = 0, folder.rstrip("/").count("/")
@@ -2860,13 +2967,13 @@ def scan_game(folder, launch_exes):
             bits = bits or info["bits"]
             dotnet = dotnet or info["managed"] or "mscoree.dll" in info["imports"]
         apis |= {GRAPHICS_DLLS[d] for d in info["imports"] if d in GRAPHICS_DLLS}
-    dotnet = dotnet or any(n.endswith(".runtimeconfig.json") for n in names)
+    dotnet_runtime = any(n.endswith(".runtimeconfig.json") for n in names)
     engine = ""
     if "unityplayer.dll" in names:
         player = next(p for _, p in dlls if os.path.basename(p).lower() == "unityplayer.dll")
         engine = ("unity " + pe_version(player).split(".")[0]).strip()
         apis = apis - {"opengl", "vulkan"} or {"d3d11"}     # Unity for Windows draws with Direct3D 11 unless told otherwise
-        dotnet = False      # Unity brings its own Mono or IL2CPP
+        dotnet = dotnet_runtime = False      # Unity brings its own Mono or IL2CPP
     elif any(os.path.basename(p).lower().endswith("-shipping.exe") for _, p in exes) or ("engine" in dirs and "binaries" in dirs):
         shipping = next((p for _, p in sorted(exes, reverse=True) if p.lower().endswith("-shipping.exe")), None)
         major = pe_version(shipping).split(".")[0] if shipping else ""
@@ -2889,7 +2996,8 @@ def scan_game(folder, launch_exes):
         ("EA anticheat", any(n.startswith("eaanticheat") for n in names)),
         ("GameGuard", "gameguard" in dirs or "gameguard.des" in names),
         ("XIGNCODE3", any(n.startswith("xigncode") or n == "x3.xem" for n in names))) if hit)
-    return {"apis": sorted(apis), "engine": engine, "bits": bits, "dotnet": dotnet, "anticheat": anticheat,
+    return {"apis": sorted(apis), "engine": engine, "bits": bits, "dotnet": dotnet, "dotnet_runtime": dotnet_runtime,
+            "anticheat": anticheat,
             "browser": "libcef.dll" in names, "exe": os.path.basename(chosen[0]) if chosen else ""}
 
 
@@ -2927,7 +3035,9 @@ def scans(cache, installed):
         if appid not in cache or cache[appid].get("windows_only_tool"):
             continue
         entry = kept.get(str(appid))
-        if entry and entry.get("build") == build and entry.get("folder") == folder:
+        # Older scans combined modern .NET runtime configs and .NET Framework binaries.
+        if (entry and entry.get("build") == build and entry.get("folder") == folder
+                and ("dotnet_runtime" in entry or not entry.get("dotnet"))):
             continue
         found = scan_game(folder, cache[appid].get("launch", []))
         found.update(build=build, folder=folder)
@@ -3351,11 +3461,12 @@ def cmd_record(appid, start, logfile):
     path = own_log(logfile, os.environ.get("STEAMPLAY_LOG_INODE"))
     try:
         with open(path, "rb") as f:
+            inode = os.fstat(f.fileno()).st_ino
             log = f.read().decode("utf-8", errors="replace")
     except (OSError, TypeError):
         log = ""
-    # how it ended is the game's: what wineboot and the install steps said before it started
-    # (steamplay-run.sh's ":: app N: <exe> (log: ...)" line comes just before Wine's) is not
+    # Only the game counts for the outcome and loaded libraries. Wineboot or a setup
+    # program can use a different graphics API and even crash before the game starts.
     starts = [m.end() for m in re.finditer(r"^:: app \d+: .*\(log: .*\)$", log, re.M)]
     game = log[starts[-1]:] if starts else log
     if "wine: abort() in native code" in game:
@@ -3366,12 +3477,15 @@ def cmd_record(appid, start, logfile):
         end = "hang"
     else:
         end = "ended"
-    loaded = sorted({GRAPHICS_DLLS[m.lower()] for m in re.findall(r'\\\\([A-Za-z0-9_\-]+\.dll)" at ', log) if m.lower() in GRAPHICS_DLLS}
-                    | ({"dotnet"} if re.search(r'\\\\mscoree\.dll" at ', log, re.I) else set()))
+    loaded = sorted({GRAPHICS_DLLS[m.lower()] for m in re.findall(r'\\\\([A-Za-z0-9_\-]+\.dll)" at ', game) if m.lower() in GRAPHICS_DLLS}
+                    | ({"dotnet"} if re.search(r'\\\\mscoree\.dll" at ', game, re.I) else set()))
     entry = {"app": appid, "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "by": "run",
              "seconds": max(0, int(time.time()) - start), "end": end, "loaded": loaded,
              "protium": os.environ.get("PROTIUM_VERSION") or protium_version(),
              "settings": run_settings(os.environ)}
+    header = log_header(log, appid)
+    if header:
+        entry["log_id"] = "%s@%s" % (inode, header.group(1))
     rows = recorder_rows(log)
     frames = frame_times(log, rows)
     if frames:
@@ -4041,7 +4155,9 @@ def judge(appid, app, scan, caps, anticheat, protondb, runs, peers):
             score += feature("unreal5", "Unreal Engine 5 without a Direct3D 11 path")
         elif scan.get("engine"):
             reasons.append("engine: " + scan["engine"])
-        if scan.get("dotnet"):
+        if scan.get("dotnet_runtime"):
+            score += feature("dotnet_runtime", "ships a .runtimeconfig.json file")
+        elif scan.get("dotnet"):
             score += feature("dotnet", "a .NET program")
         if scan.get("anticheat"):
             score += feature("anticheat_files", "ships " + ", ".join(scan["anticheat"]))
@@ -4269,7 +4385,8 @@ def main(argv):
     elif argv == ["hires"] or (len(argv) == 2 and argv[0] == "hires" and (argv[1] in HIRES_STATES or argv[1] == "--value")):
         sys.exit(cmd_hires(argv[1] if len(argv) > 1 else None))
     elif len(argv) >= 2 and argv[0] == "game" and argv[1].isdigit() \
-            and (argv[2:] in ([], ["--env"], ["--json"], ["reset"], ["fresh"], ["components"], ["report"]) or (len(argv) == 5 and argv[2] == "set")):
+            and (argv[2:] in ([], ["--env"], ["--json"], ["reset"], ["fresh"], ["components"], ["report"], ["report", "--json"])
+                 or (len(argv) == 5 and argv[2] == "set")):
         sys.exit(cmd_game(int(argv[1]), argv[2:]))
     elif argv in (["leftovers"], ["leftovers", "--json"]):
         sys.exit(cmd_leftovers("--json" in argv))

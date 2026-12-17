@@ -12,6 +12,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import select
 import shutil
 import struct
 import sys
@@ -276,10 +277,23 @@ class Judge(unittest.TestCase):
         self.assertEqual(judge(game(), {"apis": ["d3d12"]})[:2], ("Unlikely", 0))
         self.assertEqual(judge(game(), {"apis": ["opengl"]})[0], "Unlikely")
 
+    def test_mono_is_bundled_but_does_not_supply_modern_dotnet(self):
+        verdict, score, reasons = judge(game(deck=3), {"apis": ["d3d11"], "dotnet": True})
+        self.assertEqual((verdict, score), ("Likely", 3))
+        self.assertIn("Wine Mono", " ".join(reasons))
+        folder = tempfile.mkdtemp(dir=TEMP)
+        open(os.path.join(folder, "Game.runtimeconfig.json"), "w").close()
+        with mock.patch.object(sp, "DATA_DIR", folder):
+            with open(os.path.join(folder, "scan.json"), "w") as f:
+                json.dump({"10": {"build": "1", "folder": folder, "dotnet": True}}, f)
+            scan = sp.scans({10: {}}, {10: (folder, "1")})[10]
+        self.assertTrue(scan["dotnet_runtime"])
+        reasons = " ".join(judge(game(), scan)[2])
+        self.assertIn("runtimeconfig.json", reasons)
+        self.assertNotIn("Wine Mono", reasons)
+
     def test_what_a_game_needs_and_lacks_lowers_its_score(self):
         plain = judge(game(), {"apis": ["d3d11"]})[1]
-        self.assertEqual(judge(game(), {"apis": ["d3d11"], "dotnet": True})[1],
-                         plain + CAPS["features"]["dotnet"]["score"])
         self.assertEqual(judge(game(), {"apis": ["d3d11"], "anticheat": ["EasyAntiCheat"]})[1],
                          plain + CAPS["features"]["anticheat_files"]["score"])
 
@@ -295,7 +309,7 @@ class Judge(unittest.TestCase):
         self.assertEqual(judge(game(), {"apis": ["d3d11"]}, peers=(1, 5, "unity/d3d11"))[1], plain - 1)
 
     def test_every_feature_the_judgement_names_is_in_the_table(self):
-        for name in ("d3d9", "d3d10", "d3d11", "d3d12", "vulkan", "opengl", "dotnet", "unreal5", "x86_32",
+        for name in ("d3d9", "d3d10", "d3d11", "d3d12", "vulkan", "opengl", "dotnet", "dotnet_runtime", "unreal5", "x86_32",
                      "launcher", "embedded_browser", "anticheat_files", "anticheat_kernel", "vr", "heavy"):
             self.assertIn("note", CAPS["features"][name], name)
 
@@ -354,7 +368,7 @@ class Docs(unittest.TestCase):
                     {"status": "works", "readme_missing": "the feature"},
                     {"status": "works", "capability": "dotnet"}, {"capability": "no-such-feature"}):
             self.assertEqual(len(sp.parity_problems(parity(**row), CAPS)), 1, row)
-        self.assertEqual(sp.parity_problems(parity(status="missing", capability="dotnet", readme_missing="it"), CAPS), [])
+        self.assertEqual(sp.parity_problems(parity(status="partial", capability="dotnet", readme_missing="it"), CAPS), [])
 
     def test_the_missing_list_ends_with_a_full_stop(self):
         data = parity(status="missing", readme_missing="one thing")
@@ -835,6 +849,22 @@ class RunScriptLog(unittest.TestCase):
             with open(os.path.join(d, path), "w") as f:
                 f.write(text)
             os.chmod(os.path.join(d, path), 0o755)
+        # The launcher asks BSD stat for file sizes and inodes. Translate just those
+        # formats for the Linux test fixture without changing what ships on macOS.
+        if sys.platform.startswith("linux"):
+            path = os.path.join(d, "bin/stat")
+            with open(path, "w") as f:
+                f.write("""#!/bin/sh
+case "$2" in
+    '%z %N') format='%s %n' ;;
+    '%z') format='%s' ;;
+    '%i') format='%i' ;;
+    *) exit 1 ;;
+esac
+shift 2
+exec /usr/bin/stat -c "$format" "$@"
+""")
+            os.chmod(path, 0o755)
         open(os.path.join(d, "steam/Steam.AppBundle/Steam/Contents/MacOS/steamclient.dylib"), "w").close()
         open(os.path.join(d, "lib/steamapps/common/Game/game.exe"), "w").close()
         with open(os.path.join(d, "steam/steamapps/libraryfolders.vdf"), "w") as f:
@@ -863,6 +893,49 @@ class RunScriptLog(unittest.TestCase):
         self.assertRegex(log.splitlines()[0], r"^:: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: Protium .*, app 123, on .*, macOS ")
         self.assertIn("steamplay-run.sh: error: no Wine in", log)
 
+    def test_the_games_selected_wine_supplies_mono_and_the_dll_defaults(self):
+        for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
+            open(os.path.join(self.dir, "dlls", dll), "w").close()
+        for name in ("plain", "mono", "new"):
+            root = os.path.join(self.dir, name)
+            os.makedirs(os.path.join(root, "bin"))
+            wine = os.path.join(root, "bin", "wine")
+            with open(wine, "w") as f:
+                f.write('#!/bin/sh\nprintf "%%s\\n" "WINE %s overrides=$WINEDLLOVERRIDES args=$*"\n' % name)
+            os.chmod(wine, 0o755)
+            if name != "plain":
+                folder = os.path.join(root, "share/wine/mono/wine-mono/support")
+                os.makedirs(folder)
+                with open(os.path.join(folder, "winemono-support.msi"), "w") as f:
+                    f.write(name)
+
+        def launch(default, selected, overrides=None, hand=False):
+            lines = ["WINE_INSTALL=" + os.path.join(self.dir, selected)]
+            if overrides is not None:
+                lines.append("WINEDLLOVERRIDES=" + overrides)
+            with open(os.path.join(self.dir, "home/game-settings.json"), "w") as f:
+                settings = ["WINE_INSTALL=" + os.path.join(self.dir, "mono")] if hand else lines
+                json.dump({"123": {"extra": settings}}, f)
+            if hand:
+                with open(os.path.join(self.dir, "home/env.123"), "w") as f:
+                    f.write("\n".join(lines) + "\n")
+            status, log = self.start(wine=default, PROTIUM_NO_UPDATE_CHECK="1")
+            self.assertEqual(status, 0, log)
+            return log
+
+        log = launch("plain", "mono")
+        self.assertIn("WINE mono overrides=mshtml= args=msiexec /i ", log)
+        self.assertIn(r"\mono\share\wine\mono\wine-mono\support\winemono-support.msi /qn", log)
+        self.assertNotIn("msiexec", launch("plain", "mono"))  # already installed
+        self.assertNotIn("msiexec", launch("mono", "new", "mscoree="))
+        log = launch("mono", "new", "d3d11=b")
+        self.assertIn("WINE new overrides=d3d11=b args=msiexec /i ", log)
+        self.assertIn(r"\new\share\wine\mono\wine-mono\support\winemono-support.msi /qn", log)
+        log = launch("mono", "plain", hand=True)
+        self.assertIn("WINE plain overrides=mscoree,mshtml= args=", log)
+        self.assertNotIn("msiexec", log)
+        self.assertIn("WINE plain overrides= args=", launch("nowine", "plain", "", hand=True))
+
     def test_a_game_started_through_another_stores_app_gets_its_address(self):
         # issue 1: Steam starts Titanfall 2 with an address for the EA app, not with a program
         for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
@@ -880,6 +953,40 @@ class RunScriptLog(unittest.TestCase):
         status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", GAME_EXE="nothere.exe")
         self.assertEqual(status, 1)
         self.assertIn("the game's executable is missing", log)
+
+    def test_an_ea_install_retries_once_from_the_games_manifest(self):
+        apps = os.path.join(self.dir, "lib/steamapps")
+        for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
+            open(os.path.join(self.dir, "dlls", dll), "w").close()
+        with open(os.path.join(apps, "appmanifest_123.acf"), "w") as f:
+            f.write('"AppState"\n{\n"appid" "123"\n"installdir" "Game"\n"InstallScripts"\n{\n"1" "setup.vdf"\n}\n}\n')
+        open(os.path.join(apps, "common/Game/EAappInstaller.exe"), "w").close()
+        with open(os.path.join(apps, "common/Game/setup.vdf"), "w") as f:
+            f.write('"InstallScript" { "Run Process" { "EA" { "process 1" "%INSTALLDIR%\\\\EAappInstaller.exe" } } }')
+        with open(os.path.join(self.dir, "wine/bin/wine"), "w") as f:
+            f.write("""#!/bin/sh
+case "$1" in
+    *EAappInstaller.exe)
+        [ "$2" = /quiet ] || exit 2
+        if [ ! -e "$WINEPREFIX/attempt" ]; then touch "$WINEPREFIX/attempt"; exit 1; fi
+        ea="$WINEPREFIX/drive_c/Program Files/Electronic Arts/EA Desktop/EA Desktop"
+        mkdir -p "$ea" && touch "$ea/Link2EA.exe" ;;
+    reg) echo "registered $5" ;;
+    *steam.exe) echo "game started" ;;
+esac
+""")
+        def start():
+            status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", GAME_EXE="link2ea://launchgame/123")
+            self.assertEqual(status, 0, log)
+            self.assertIn("game started", log)
+            return log
+        first = start()
+        self.assertIn("install script: EA: exit 1", first)
+        self.assertNotIn("registered EA", first)
+        second = start()
+        self.assertIn("install script: EA: exit 0", second)
+        self.assertEqual(second.count("registered EA"), 2)
+        self.assertNotIn("install script: EA:", start())
 
     def test_the_run_before_keeps_its_log(self):
         os.makedirs(self.compat)
@@ -908,6 +1015,7 @@ class RunScriptLog(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertRegex(log, r'the game was not started: a step failed \(status 1, line \d+: mkdir -p "\$prefix"\)')
 
+    @unittest.skipUnless(hasattr(select, "kqueue"), "record --after needs kqueue")
     def test_the_games_own_settings_reach_the_game_and_its_record(self):
         import time
         for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
@@ -957,21 +1065,28 @@ class RunScriptLog(unittest.TestCase):
         open(library, "w").close()
         with open(os.path.join(self.dir, "wine/bin/wine"), "w") as f:
             f.write('#!/bin/sh\n[ "$1" = wineboot ] && exit 0\n'
-                    'echo "GAME overlay=${WINE_STEAM_OVERLAY:-none} dir=${WINE_STEAM_OVERLAY_DIR:+set}"\n')
+                    'echo "GAME overlay=${WINE_STEAM_OVERLAY:-none} dir=${WINE_STEAM_OVERLAY_DIR:+set} mtld3d=${MTLD3D_CONFIG:-unset}"\n')
         steam_list = "/usr/lib/other.dylib:" + library
         status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", STEAM_DYLD_INSERT_LIBRARIES=steam_list)
         self.assertEqual(status, 0)
-        self.assertIn("GAME overlay=%s dir=set\n" % library, log)
+        self.assertIn("GAME overlay=%s dir=set mtld3d=color.space=accurate\n" % library, log)
+        for provided, expected in (("other=1", "color.space=accurate;other=1"),
+                                   ("color.space=passthrough", "color.space=passthrough"),
+                                   ("other=1; color.space = passthrough", "other=1; color.space = passthrough")):
+            status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", STEAM_DYLD_INSERT_LIBRARIES=steam_list,
+                                     MTLD3D_CONFIG=provided)
+            self.assertEqual(status, 0)
+            self.assertIn("mtld3d=%s\n" % expected, log)
         with open(os.path.join(self.dir, "home", "game-settings.json"), "w") as f:
             json.dump({"123": {"overlay": "off"}}, f)
         status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", STEAM_DYLD_INSERT_LIBRARIES=steam_list)
         self.assertEqual(status, 0)
-        self.assertIn("GAME overlay=none dir=\n", log)
+        self.assertIn("GAME overlay=none dir= mtld3d=unset\n", log)
         self.assertNotIn("Steam passed no overlay library", log)
         # no overlay library in Steam's list: nothing loaded, and nothing to say about it
         os.remove(os.path.join(self.dir, "home", "game-settings.json"))
         status, log = self.start(PROTIUM_NO_UPDATE_CHECK="1", STEAM_DYLD_INSERT_LIBRARIES="/usr/lib/other.dylib")
-        self.assertIn("GAME overlay=none dir=\n", log)
+        self.assertIn("GAME overlay=none dir= mtld3d=unset\n", log)
         self.assertNotIn("Steam passed no overlay library", log)
 
     def test_fex_keeps_its_code_cache_and_prunes_stale_ones(self):
@@ -1134,6 +1249,103 @@ class QuietInstaller(unittest.TestCase):
         self.assertEqual(sp.quiet_installer("Z:\\x\\DXSETUP.exe", ["/silent"]), ["/silent"])
 
 
+class InstallRecovery(unittest.TestCase):
+    def setUp(self):
+        self.compat = tempfile.mkdtemp(dir=TEMP)
+        self.prefix = os.path.join(self.compat, "pfx")
+        os.mkdir(self.prefix)
+        self.stamps = os.path.join(self.prefix, sp.INSTALLSCRIPT_DONE)
+        self.steps = [("run", "HKLM\\Software\\Game", "Setup", "1", "setup.exe", [])]
+        self.calls = []
+        self.codes = []
+
+    def launch(self, again=False, mark_done=False):
+        def run(args, **kw):
+            self.calls.append(args[1:])
+            code = self.codes.pop(0) if self.codes else 0
+            if code is None:
+                raise sp.subprocess.TimeoutExpired(args, kw["timeout"])
+            return sp.subprocess.CompletedProcess(args, code)
+
+        with mock.patch.dict(os.environ, WINEPREFIX=self.prefix, STEAMPLAY_WINE=sys.executable), \
+                mock.patch.object(sp, "install_scripts", return_value=(self.compat, [])), \
+                mock.patch.object(sp, "shared_install_scripts", return_value=[]), \
+                mock.patch.object(sp, "install_script_steps", return_value=self.steps), \
+                mock.patch.object(sp.subprocess, "run", side_effect=run):
+            return said(sp.cmd_installscript, 10, False, again, mark_done)[1]
+
+    def test_timeout_leaves_no_done_key_and_retries_only_the_failed_step(self):
+        self.steps.append(("run", "HKLM\\Software\\Game", "Other", "1", "other.exe", []))
+        self.codes = [None]
+        self.assertEqual(self.launch(), 1)
+        self.assertEqual([c[0] for c in self.calls], ["setup.exe", "other.exe", "reg", "reg"])
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual([c[0] for c in self.calls[4:]], ["setup.exe", "reg", "reg"])
+
+    def test_repeated_failure_stops_retrying_until_components_are_requested(self):
+        self.codes = [1, 1]
+        self.assertEqual([self.launch() for _ in range(3)], [1, 1, 1])
+        self.assertEqual(self.calls, [["setup.exe"], ["setup.exe"]])
+        self.assertFalse(os.path.exists(self.stamps))
+        with mock.patch.object(sp, "compat_folder", return_value=self.compat), mock.patch.object(sp, "running_games", return_value=[]):
+            said(sp.game_components, 10)
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(len(self.calls), 5)
+        self.codes = [1]
+        self.assertEqual(self.launch(again=True), 1)
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.calls[5:7], [["setup.exe"], ["setup.exe"]])
+
+    def test_reboot_is_success_including_the_status_wine_returns_on_unix(self):
+        for code in (3010, 1641, 194, 105):
+            self.codes = [code]
+            self.assertEqual(self.launch(again=True), 0)
+            self.assertEqual(self.calls[-1][-1], "/reg:32")
+
+    def test_both_registry_views_must_succeed_without_reinstalling(self):
+        self.codes = [0, 0, 1]
+        self.assertEqual(self.launch(), 1)
+        self.assertFalse(os.path.exists(self.stamps))
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual([c[0] for c in self.calls], ["setup.exe", "reg", "reg", "reg", "reg"])
+        self.steps = [("reg", "HKLM\\Game", "Folder", "REG_SZ", "Here")]
+        self.codes = [None]
+        self.assertEqual(self.launch(), 1)
+        self.assertEqual(self.launch(), 0)
+
+    def test_ea_needs_its_launcher_even_after_an_old_success_stamp(self):
+        self.steps[0] = self.steps[0][:4] + ("EAappInstaller.exe", ["/quiet"])
+        with open(self.stamps, "w") as f:
+            f.write("\t".join(self.steps[0][:4]) + "\n")
+        self.assertEqual(self.launch(), 1)
+        self.assertEqual(self.calls, [["EAappInstaller.exe", "/quiet"]])
+        self.assertEqual(self.launch(), 1)
+        # An asynchronous setup finished after the last automatic attempt.
+        folder = os.path.join(self.prefix, "drive_c/Program Files/Electronic Arts/EA Desktop/1.0/EA Desktop")
+        os.makedirs(folder)
+        open(os.path.join(folder, "Link2EA.exe"), "w").close()
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual([c[0] for c in self.calls], ["EAappInstaller.exe", "EAappInstaller.exe", "reg", "reg"])
+
+    def test_an_old_ea_launcher_does_not_turn_a_failed_update_into_success(self):
+        self.steps[0] = self.steps[0][:4] + ("EAappInstaller.exe", [])
+        folder = os.path.join(self.prefix, "drive_c/Program Files/Electronic Arts/EA Desktop/EA Desktop")
+        os.makedirs(folder)
+        open(os.path.join(folder, "Link2EA.exe"), "w").close()
+        self.codes = [1, 0]
+        self.assertEqual(self.launch(), 1)
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual([c[0] for c in self.calls], ["EAappInstaller.exe", "EAappInstaller.exe", "reg", "reg"])
+
+    def test_explicit_mark_done_still_skips_the_program(self):
+        self.steps[0] = self.steps[0][:4] + ("EAappInstaller.exe", [])
+        self.assertEqual(self.launch(mark_done=True), 0)
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual([c[0] for c in self.calls], ["reg", "reg"])
+
+
 class RecordEnd(unittest.TestCase):
     """How a run ended is the game's: a crash of an install step before it started is not."""
 
@@ -1169,6 +1381,7 @@ class NewestRelease(unittest.TestCase):
             self.assertIn("not known", sp.newest_release())
 
 
+@unittest.skipUnless(hasattr(select, "kqueue"), "record --after needs kqueue")
 class RecordAfter(unittest.TestCase):
     """"record --after": a run is recorded once its process has ended, also when its whole process
     group was killed, as Steam does when it quits."""
@@ -1510,21 +1723,69 @@ class WindowsFolders(unittest.TestCase):
         self.assertGreater(found[0]["bytes"], 0)
         self.assertRegex(found[0]["last"], r"^\d{4}-\d\d-\d\d$")
 
-    def test_a_report_is_filled_in_and_sent_by_nobody(self):
-        import urllib.parse
-        runs = {10: [{"app": 10, "by": "run", "end": "crash", "seconds": 12, "loaded": ["d3d11", "dxgi"], "time": "2026-11-29T10:00:00"}]}
+    def drafts(self, args):
         mac = {"model": "Mac16,8", "chip": "Apple M4 Pro", "memory_gb": 48, "macos": "27.2.1"}
-        with mock.patch.object(sp, "results", return_value=runs), mock.patch.object(sp, "mac_facts", return_value=mac), \
-                mock.patch.object(sp, "game_settings", return_value={10: {"overlay": "on", "extra": ["A=1"]}}), \
-                mock.patch.object(sp, "protium_version", return_value="0.6.0"):
-            url = said(sp.cmd_game, 10, ["report"])[0].strip()
-        self.assertTrue(url.startswith("https://github.com/0xLeathery/protium/issues/new?"))
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
-        self.assertEqual(query["title"], ["Zeta"])
-        body = query["body"][0]
-        for line in ("- Game and Steam app id: Zeta, 10", "its last run loaded d3d11, dxgi", "- Settings on the game's page in Protium: extra: A=1; overlay: on",
-                     "- Model and chip: Mac16,8, Apple M4 Pro, 48 GB", "- macOS version: 27.2.1", "- Protium version: 0.6.0"):
-            self.assertIn(line, body)
+        with mock.patch.object(sp, "mac_facts", return_value=mac), \
+                mock.patch.object(sp, "game_settings", return_value={10: {"overlay": "on", "extra": ["SECRET=localvalue"]}}), \
+                mock.patch.object(sp, "protium_version", return_value="0.7.3"):
+            text, status = said(sp.cmd_game, 10, args)
+        self.assertEqual(status, 0)
+        self.assertNotIn("SECRET", text)
+        self.assertNotIn("localvalue", text)
+        self.assertNotIn("github.com", text)
+        return text
+
+    def test_moving_a_game_does_not_offer_logs_from_the_old_library(self):
+        old = tempfile.mkdtemp(dir=TEMP)
+        stale = os.path.join(old, "steamapps", "compatdata", "10")
+        os.makedirs(stale)
+        open(os.path.join(stale, "steamplay-run.log"), "w").close()
+        open(os.path.join(self.lib, "steamapps", "appmanifest_10.acf"), "w").close()
+        with mock.patch.object(sp, "libraries", return_value=[old, self.lib]):
+            self.assertEqual(sp.compat_folder(10), os.path.join(self.compat, "10"))
+            self.assertIn("No game log found", self.drafts(["report"]))
+
+    def test_a_report_is_plain_local_text_without_custom_settings(self):
+        text = self.drafts(["report"])
+        for line in ("Zeta, 10", "No game log found", "overlay: on", "custom settings omitted",
+                     "Mac16,8, Apple M4 Pro, 48 GB", "macOS version: 27.2.1", "Installed Protium version: 0.7.3"):
+            self.assertIn(line, text)
+        self.assertNotIn(self.compat, text)
+
+    def test_rotated_logs_keep_their_own_version_settings_and_graphics(self):
+        game = os.path.join(self.compat, "10")
+        path = os.path.join(game, "steamplay-run.log")
+        records = []
+        with open(path, "w") as f:
+            f.write(":: 2026-12-13 10:01:02: Protium 0.7.2, app 10, on Mac\n")
+            f.write(r'Loaded "C:\\setup\\d3d11.dll" at 10' + "\n:: app 10: game.exe (log: game.log)\n")
+            f.write(r'Loaded "D:\\game\\d3d9.dll" at 10' + "\nSECRET=localvalue\n")
+        with mock.patch.dict(os.environ, STEAMPLAY_GAME_ENV="PROTIUM_OVERLAY=0\nSECRET=localvalue"), \
+                mock.patch.object(sp, "add_result", side_effect=records.append):
+            sp.cmd_record(10, int(sp.time.time()) - 10, path)
+        os.rename(path, os.path.join(game, "steamplay-run.prev.log"))
+        for suffix in ("", ".prev2", ".prev3", ".prev4", ".prev5", ".prev6"):
+            with open(os.path.join(game, "steamplay-run%s.log" % suffix), "w") as f:
+                f.write(":: 2026-12-17 11:02:03: Protium 0.7.3, app 10, on Mac\n")
+        records.append({"by": "run", "loaded": ["d3d11"], "settings": {"env": ["SECRET=localvalue"]}})
+        with mock.patch.object(sp, "results", return_value={10: records}):
+            drafts = json.loads(self.drafts(["report", "--json"]))
+        self.assertEqual(len(drafts), 6)
+        self.assertEqual(drafts[0]["log"], path)
+        self.assertIn("steamplay-run.prev5.log", drafts[-1]["label"])
+        self.assertNotIn("d3d11", drafts[0]["body"])
+        self.assertNotIn("overlay", drafts[0]["body"])
+        old = drafts[1]
+        self.assertEqual(old["inode"], str(os.stat(old["log"]).st_ino))
+        for item in ("steamplay-run.prev.log", "2026-12-13 10:01:02", "Protium 0.7.2", "overlay: off", "d3d9"):
+            self.assertIn(item, old["body"])
+        self.assertNotIn(game, old["body"])
+        self.assertNotIn("d3d11", old["body"])
+
+    def test_a_log_header_does_not_copy_arbitrary_values_into_the_draft(self):
+        with open(os.path.join(self.compat, "10", "steamplay-run.log"), "w") as f:
+            f.write(":: 2026-12-13 10:01:02: Protium SECRET=localvalue, app 10, on Mac\n")
+        self.assertIn("Protium unknown", self.drafts(["report"]))
 
 
 class RunningGames(unittest.TestCase):

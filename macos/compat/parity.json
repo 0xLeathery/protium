@@ -69,9 +69,9 @@
      "feature": "Overlay (Shift+Tab), screenshots, Remote Play, broadcast",
      "linux": "Steam injects its overlay library into the Wine process",
      "status": "partial",
-     "here": "the overlay is on for every game (since the release after 0.7.0; from 0.6.0 it was turned on per game), and a game can turn it off: a tick on the game's page in Protium's window, or `PROTIUM_OVERLAY=0` in its settings file (`~/Library/Application Support/SteamPlay/env.<app id>`). Wine's Mac driver loads Valve's overlay library, which Steam passes to the tool, into the programs in the game's folder. Played in Call of Duty: WWII (Direct3D 11, 2026-11-29): it opens with Shift+Tab, mouse and keys work in it, and it closes. Direct3D 9 games have not been tried. For Vulkan and Direct3D 12, whose frames go through a call the library hooks only with our Mesa patch 0004, there are test programs only, and frame rates on a screen are not measured. Screenshots, Remote Play and broadcast have not been tried",
+     "here": "the overlay is on for every game (since 0.7.1; from 0.6.0 it was turned on per game), and a game can turn it off: a tick on the game's page in Protium's window, or `PROTIUM_OVERLAY=0` in its settings file (`~/Library/Application Support/SteamPlay/env.<app id>`). Wine's Mac driver loads Valve's overlay library, which Steam passes to the tool, into the programs in the game's folder. Played in Call of Duty: WWII (Direct3D 11, 2026-11-29): it opens with Shift+Tab, mouse and keys work in it, and it closes. Direct3D 9 defaults to sRGB with the overlay to avoid an unnamed colour space (MudRunner, issue 23). The fix still needs a game test on the affected display. For Vulkan and Direct3D 12, whose frames go through a call the library hooks only with our Mesa patch 0004, there are test programs only, and frame rates on a screen are not measured. Screenshots, Remote Play and broadcast have not been tried",
      "takes": "A Direct3D 9 game and a Vulkan game played with it, the Vulkan path's frame rates measured on a screen, and screenshots, Remote Play and broadcast tried. In one run the library did not find where the game's window was (clicks would then land wrong); in the next it did",
-     "readme_missing": "Steam's screenshots, Remote Play and broadcast (the overlay itself is on for every game since the release after 0.7.0)"
+     "readme_missing": "Steam's screenshots, Remote Play and broadcast (the overlay itself is on for every game since 0.7.1)"
     },
     {
      "feature": "Steam Input (controller layouts, remapping)",
@@ -84,7 +84,7 @@
      "feature": "Install scripts (first-run redistributables)",
      "linux": "Steam runs them in the prefix",
      "status": "works",
-     "here": "registry values and installers that run once. Mac Steam does not run the scripts, so `steamplay installscript` does what they ask for before a game's first start (Red Dead Redemption 2's Vulkan runtime, The Last of Us Part II's PlayStation runtime)",
+     "here": "Protium runs the registry and installer steps Mac Steam leaves out (Red Dead Redemption 2's Vulkan runtime, The Last of Us Part II's PlayStation runtime). A failed step gets one automatic retry on the next launch. Players can then choose Install its Windows components again",
      "takes": "Try more games' scripts"
     },
     {
@@ -261,11 +261,11 @@
     {
      "feature": ".NET Framework programs (wine-mono)",
      "linux": "bundled",
-     "status": "missing",
-     "here": "not in the bundle, and disabled at launch",
-     "takes": "Add Proton's wine-mono to the bundle",
+     "status": "partial",
+     "here": "Wine Mono has shipped with Protium since 0.7.2. The EA app installer uses it for STAR WARS Jedi: Survivor. Each game's selected Wine supplies its own support package",
+     "takes": "Test more .NET Framework games and check which games need a newer .NET runtime",
      "capability": "dotnet",
-     "readme_missing": ".NET programs (wine-mono)"
+     "readme_missing": "full .NET compatibility (Wine Mono supports some .NET Framework programs since 0.7.2)"
     },
     {
      "feature": "Embedded web views in launchers (wine-gecko)",

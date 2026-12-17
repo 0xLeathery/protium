@@ -4,7 +4,7 @@
 # (wine/dlls/winemac.drv/cocoa_main.m). Valve can change the library with any Steam client
 # update, so run this after one.
 #
-#   macos/tests/check-overlay.sh [game=<app id>] [steam=<app id>] [picture=<prefix>] [open] [noannounce]
+#   macos/tests/check-overlay.sh [game=<app id>] [steam=<app id>] [picture=<prefix>] [open] [noannounce] [d3d9]
 #
 # Builds macos/tests/overlay_probe.m (see its head) and runs it in its two orders: the library
 # loaded before the application object is made, which is what Wine's Mac driver does, and after
@@ -17,6 +17,11 @@
 # Direct3D 11 program whose window is never shown, carries the library for eight seconds as a
 # program in a game's folder would, and Steam should start its overlay program for that process
 # too. What Steam does is a fact with a verdict only while Steam is running.
+#
+# With d3d9, also show a Direct3D 9 window on the screen for a few seconds in each
+# colour space. Run on an unlocked Mac. The display profile is a comparison only.
+# The named sRGB space must pass with mtld3d and Steam's overlay hooks active.
+# Exit 3 if a requested d3d9 test cannot run because its runtime is absent.
 #
 # Prints the probe's lines, then "overlay probe PASS" or "overlay probe FAIL". The output is kept
 # in $BUILD_ROOT/evidence/overlay/probe-<time>.txt. Exit status: 1 when a fact failed, 2 when the
@@ -36,7 +41,16 @@ fi
 
 library="$HOME/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/gameoverlayrenderer.dylib"
 steam=
-for a in "$@"; do case $a in steam=*) steam=${a#steam=} ;; esac; done
+d3d9=
+# The native probe interprets unknown arguments as library paths. Keep its arguments intact.
+for a in "$@"; do
+    shift
+    case $a in
+        d3d9) d3d9=1; continue ;;
+        steam=*) steam=${a#steam=} ;;
+    esac
+    set -- "$@" "$a"
+done
 WINE=${WINE:-$BUILD_ROOT/install-aarch64/bin/wine}
 PREFIX=${PREFIX:-$BUILD_ROOT/evidence/wave5/prefix}
 TOOLCHAIN_DIR=${TOOLCHAIN_DIR:-$HOME/projects/proton-macos-toolchain/llvm-mingw-20261020-ucrt-macos-universal}
@@ -45,7 +59,7 @@ TOOLCHAIN_DIR=${TOOLCHAIN_DIR:-$HOME/projects/proton-macos-toolchain/llvm-mingw-
 # the folder WINE_STEAM_OVERLAY_DIR names, and DXMT shows the program's frames with the calls the
 # library hooks.
 in_wine() {
-    local game=$E/game pid= line= valve seen=no i
+    local game=$E/game pid='' line='' valve seen=no i
     mkdir -p "$game"
     "$TOOLCHAIN_DIR/bin/x86_64-w64-mingw32-clang" -O2 -Wall -o "$game/frame_cause_test.exe" "$SCRIPT_DIR/frame_cause_test.c" \
         -ld3d11 -ld3dcompiler -ldxguid -luuid -luser32 >"$E/wine.build" 2>&1 || { echo "overlay probe: FAIL frame_cause_test.c builds ($E/wine.build)"; return; }
@@ -55,7 +69,7 @@ in_wine() {
         STEAM_OVERLAY_LOGGING=1 STEAM_OVERLAY_LOGGING_FLUSH=1 \
         "$WINE" "$game/frame_cause_test.exe" show=0 frames=900 every=1000000 size=1280x720 >"$E/wine.out" 2>"$E/wine.err" </dev/null &
     # while it runs: the process the driver's line names, and Steam's overlay program for it
-    for i in $(seq 1 80); do
+    for ((i = 0; i < 80; i++)); do
         kill -0 $! 2>/dev/null || break
         [ -n "$pid" ] || pid=$(sed -n 's/^Overlay: (frame_cause_test.exe, pid \([0-9]*\)).*/\1/p' "$E/wine.err" | head -1)
         [ -n "$pid" ] && pgrep -fl 'MacOS/gameoverlayui' | grep -q -- "-pid $pid " && seen=yes
@@ -92,11 +106,42 @@ in_wine() {
     [ -f "$valve" ] && mv "$valve" "$E/wine.valve.log"
 }
 
+in_wine_d3d9() {
+    local game=$E/game space status summary err
+    mkdir -p "$game"
+    "$TOOLCHAIN_DIR/bin/x86_64-w64-mingw32-clang" -O2 -Wall -o "$game/d3d9_window_test.exe" "$SCRIPT_DIR/d3d9_window_test.c" \
+        -ld3d9 -luser32 >"$E/d3d9.build" 2>&1 || { echo "overlay probe: FAIL building d3d9_window_test.c ($E/d3d9.build)"; return; }
+    for space in passthrough accurate; do
+        err=$E/d3d9-$space.err
+        WINEPREFIX=$PREFIX WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" WINE_STEAM_OVERLAY=$library \
+            WINE_STEAM_OVERLAY_DIR="Z:${game//\//\\}\\" SteamGameId=${steam:-480} SteamOverlayGameId=${steam:-480} \
+            SteamAppId=${steam:-480} MTLD3D_CONFIG="color.space=$space" \
+            "$WINE" "$game/d3d9_window_test.exe" 120 >"$E/d3d9-$space.out" 2>"$err" </dev/null
+        status=$?
+        summary=$(tr -d '\r' <"$E/d3d9-$space.out" | grep '^d3d9 window:' | tail -1)
+        if [ "$status" = 0 ] && [ "$summary" = "d3d9 window: mtld3d 1, device 0, 640x360, presented 120/120" ] &&
+            grep -aEq "^Overlay: \(d3d9_window_test\.exe, pid [0-9]+\): Valve's library loaded in [0-9]+ ms, 3 of 3 hooks$" "$err"; then
+            echo "overlay probe: PASS Direct3D 9 $space: mtld3d presented 120 frames with the overlay loaded"
+        elif [ "$space" = accurate ]; then
+            echo "overlay probe: FAIL Direct3D 9 $space: status $status, ${summary:-no summary}. Check the overlay hooks in $err"
+        else
+            echo "overlay probe: note Direct3D 9 $space: status $status, ${summary:-no summary} ($err)"
+        fi
+    done
+}
+
 {
     echo "== the library first, then the application object (Wine's order) $*"
     "$E/overlay_probe" "$@"
     echo "== the application object first"
     "$E/overlay_probe" late
+    if [ -n "$d3d9" ]; then
+        if [ -f "$library" ] && [ -x "$WINE" ] && [ -d "$PREFIX" ]; then
+            in_wine_d3d9
+        else
+            echo "overlay probe: Direct3D 9 SKIP (requires Steam's overlay library, Wine and a test prefix)"
+        fi
+    fi
     if [ -n "$steam" ] && [ -f "$library" ]; then
         if [ -x "$WINE" ] && [ -d "$PREFIX" ]; then
             echo "== in a Wine process, as game $steam"
@@ -108,6 +153,12 @@ in_wine() {
 } 2>&1 | tee "$out"
 # a run ends with "all facts hold" or, with no Steam on this Mac, with SKIP
 if grep -q '^overlay probe: FAIL' "$out" || [ "$(grep -c '^overlay probe: all facts hold\|^overlay probe: SKIP' "$out")" != 2 ]; then
+    echo "overlay probe FAIL"
+    rc=1
+elif [ -n "$d3d9" ] && grep -q '^overlay probe: Direct3D 9 SKIP' "$out"; then
+    echo "overlay probe SKIP"
+    rc=3
+elif [ -n "$d3d9" ] && ! grep -q '^overlay probe: PASS Direct3D 9 accurate:' "$out"; then
     echo "overlay probe FAIL"
     rc=1
 else

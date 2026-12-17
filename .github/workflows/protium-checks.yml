@@ -13,5 +13,7 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+      - name: Type-check the macOS app
+        run: swiftc -swift-version 5 -target arm64-apple-macos27.0 -typecheck macos/app/Protium.swift
       - name: Unit tests, and the documents against their data
-        run: python3 -B -m unittest macos/tests/test_steamplay.py
+        run: python3 -B -m unittest discover -s macos/tests

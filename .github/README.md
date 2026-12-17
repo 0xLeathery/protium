@@ -56,9 +56,9 @@ Steam Play itself works on Mac Steam:
 
 Missing so far:
 <!-- missing: written by "macos/steamplay docs" from macos/compat/parity.json -->
-- Steam's screenshots, Remote Play and broadcast (the overlay itself is on for every game since the release after 0.7.0);
+- Steam's screenshots, Remote Play and broadcast (the overlay itself is on for every game since 0.7.1);
 - OpenGL above 2.1, unless the newer OpenGL is turned on for a game (since 0.7.0, see the changelog);
-- .NET programs (wine-mono);
+- full .NET compatibility (Wine Mono supports some .NET Framework programs since 0.7.2);
 - embedded web views in launchers (wine-gecko).
 <!-- missing end -->
 

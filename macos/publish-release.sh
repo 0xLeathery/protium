@@ -26,8 +26,18 @@ die() { echo "publish-release.sh: error: $*" >&2; exit 1; }
 
 dmg=$RELEASE_DIR/Protium-$VERSION.dmg
 notes=$RELEASE_DIR/Protium-$VERSION.notes.md
-[ -f "$dmg" ] || die "no $dmg: run macos/make-release.sh"
+[ -s "$dmg" ] || die "no $dmg: run macos/make-release.sh"
 [ -s "$notes" ] || die "no $notes: run macos/make-release.sh"
+# A stale or partial page can still be nonempty. Check the download name, actual
+# checksum and source commit before any remote operation.
+digest=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
+if ! [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || ! grep -Fxq "shasum -a 256 Protium-$VERSION.dmg" "$notes" \
+    || ! grep -Fxq "$digest" "$notes"; then
+    die "the notes do not match Protium-$VERSION.dmg and its SHA-256. Run macos/make-release.sh again."
+fi
+short=$(git -C "$PROTON_DIR" rev-parse --short=8 HEAD)
+grep -Fq "This release is built from \`$short\` of this repository" "$notes" \
+    || die "the notes are incomplete or were made for another commit. Run macos/make-release.sh again."
 xcrun stapler validate "$dmg" >/dev/null 2>&1 || die "$dmg is not notarized"
 spctl -a -t open --context context:primary-signature "$dmg" 2>/dev/null || die "Gatekeeper does not accept $dmg"
 cd "$PROTON_DIR"
