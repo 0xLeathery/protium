@@ -24,6 +24,9 @@ REPO=${REPO:-0xLeathery/protium}
 REMOTE=${REMOTE:-protium}
 die() { echo "publish-release.sh: error: $*" >&2; exit 1; }
 
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.([1-9][0-9]{0,2}))?$ ]] \
+    && (( ${BASH_REMATCH[2]:-0} <= 255 )) || die "invalid release version $VERSION"
+
 dmg=$RELEASE_DIR/Protium-$VERSION.dmg
 notes=$RELEASE_DIR/Protium-$VERSION.notes.md
 [ -s "$dmg" ] || die "no $dmg: run macos/make-release.sh"
@@ -57,5 +60,9 @@ if [ "${1:-}" != --yes ]; then
     read -r answer
     [ "$answer" = y ] || die "not published"
 fi
-gh release create "v$VERSION" "$dmg" -R "$REPO" --target "$head" --title "Protium $VERSION" --notes-file "$notes"
+set -- "v$VERSION" "$dmg" -R "$REPO" --target "$head" --title "Protium $VERSION" --notes-file "$notes"
+if [[ "$VERSION" == *-beta.* ]]; then
+    set -- "$@" --prerelease --latest=false
+fi
+gh release create "$@"
 gh release view "v$VERSION" -R "$REPO" --json url -q .url

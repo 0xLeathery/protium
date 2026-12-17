@@ -21,15 +21,16 @@ MIN_MACOS=${MIN_MACOS:-27.0}
 commit() { git -C "$1" rev-parse --short=8 HEAD 2>/dev/null || echo unknown; }
 
 # Check the inputs before making a disk image. Don't emit a partial page on a lookup failure.
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VERSION $VERSION is not x.y.z"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.([1-9][0-9]{0,2}))?$ ]] \
+    && (( ${BASH_REMATCH[2]:-0} <= 255 )) || die "invalid release version $VERSION"
 changes=$(awk -v v="[$VERSION]" '/^## /{on = ($2 == v); next} /^\[[^]]*\]: /{on = 0} on' "${CHANGELOG:-$PROTON_DIR/CHANGELOG.md}" \
     | awk 'NF {for (; blank > 0; blank--) print ""; print; seen = 1; next} seen {blank++}')
 [ -n "$changes" ] || die "CHANGELOG.md has no changes for [$VERSION]: move the release's entries out of [Unreleased] first"
 
-# The newest v* tag below HEAD other than this version. Read the entire list so that
+# The newest stable tag below HEAD other than this version. Read the entire list so that
 # pipefail treats neither an empty match nor an early reader exit as a git error.
 prev=$(git -C "$PROTON_DIR" tag --merged HEAD --sort=-creatordate --list 'v*' \
-    | awk -v current="v$VERSION" '$0 != current && !seen {print; seen=1}')
+    | awk -v current="v$VERSION" '$0 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $0 != current && !seen {print; seen=1}')
 [ -n "$prev" ] || die "no earlier v* tag below HEAD. Fetch the release tags and history first."
 command -v gh >/dev/null || die "GitHub CLI (gh) is required to list merged pull requests"
 if [ "$dmg" = --check ]; then
@@ -57,6 +58,10 @@ if [ $# = 3 ]; then
     tmp=$(mktemp "$3.tmp.XXXXXX")
     trap 'rm -f "$tmp"' EXIT
     exec >"$tmp"
+fi
+if [[ "$VERSION" == *-beta.* ]]; then
+    echo '**Beta build.** For later beta builds, enable **Include beta updates** in Protium.'
+    echo
 fi
 printf '%s\n' "$changes"
 if [ -n "$merged" ]; then
@@ -88,7 +93,7 @@ $digest
 
 ## Source and licenses
 
-Protium is GPL-3.0-or-later; its components keep their own licenses. Every component's license is in the app under \`Contents/SharedSupport/licenses\`, and \`SOURCE.txt\` there lists the repository and commit each one was built from. This release is built from \`$(commit "$PROTON_DIR")\` of this repository and \`$(commit "$PROTON_DIR/wine")\` of [protium-wine](https://github.com/0xLeathery/protium-wine). The changes of every release are in [CHANGELOG.md](https://github.com/0xLeathery/protium/blob/macos-port/CHANGELOG.md).
+Protium is GPL-3.0-or-later; its components keep their own licenses. Every component's license is in the app under \`Contents/SharedSupport/licenses\`, and \`SOURCE.txt\` there lists the repository and commit each one was built from. This release is built from \`$(commit "$PROTON_DIR")\` of this repository and \`$(git -C "$PROTON_DIR" rev-parse --short=8 HEAD:wine 2>/dev/null || echo unknown)\` of [protium-wine](https://github.com/0xLeathery/protium-wine). The changes of every release are in [CHANGELOG.md](https://github.com/0xLeathery/protium/blob/macos-port/CHANGELOG.md).
 EOF
 if [ $# = 3 ]; then
     mv -f "$tmp" "$3"

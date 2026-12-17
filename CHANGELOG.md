@@ -10,6 +10,12 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Added
+
+- Choose **Include beta updates** in the Protium tab to try signed test builds through
+  **Update**. Use **Check Now** to look for a new build at any time. Beta updates start
+  off. Turning them off keeps your installed version until a newer stable release arrives.
+
 ### Changed
 
 - **Report a problem** lets you choose from the last six launches and edit a draft on your

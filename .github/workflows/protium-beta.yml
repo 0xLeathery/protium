@@ -1,0 +1,78 @@
+name: Protium beta
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Beta version (0.7.3-beta.1 through 0.7.3-beta.255)'
+        type: string
+        required: true
+      publish:
+        description: 'Publish the signed DMG as a public GitHub prerelease'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: protium-beta
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == '0xLeathery/protium' && github.ref == 'refs/heads/macos-port'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    environment: beta-signing
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run tests
+        run: python3 -B -m unittest discover -s macos/tests
+      - name: Assemble, sign, notarize and verify
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: macos/make-beta.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Protium-${{ inputs.version }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/release/*.dmg
+            ${{ runner.temp }}/release/*.notes.md
+
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: xcode-27
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Protium-${{ inputs.version }}
+          path: ${{ runner.temp }}/release
+      - name: Publish a prerelease
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_DIR: ${{ runner.temp }}/release
+          REMOTE: origin
+        run: macos/publish-release.sh --yes

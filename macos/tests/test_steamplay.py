@@ -13,6 +13,8 @@ import importlib.util
 import json
 import os
 import select
+import plistlib
+from pathlib import Path
 import shutil
 import struct
 import sys
@@ -179,8 +181,10 @@ class Unhook(unittest.TestCase):
 class Versions(unittest.TestCase):
     def test_numbers_compare_as_numbers(self):
         self.assertLess(sp.version_key("0.3.1"), sp.version_key("0.10.0"))
-        self.assertEqual(sp.version_key("v0.3.1"), (0, 3, 1))
-        self.assertEqual(sp.version_key("0.3.1-rc2"), (0, 3, 1))
+        ordered = ["0.7.2", "0.7.3-beta.1", "0.7.3-beta.10", "0.7.3-beta.255", "0.7.3", "0.8.0-beta.1"]
+        self.assertEqual(sorted(reversed(ordered), key=sp.version_key), ordered)
+        for invalid in ("0.3.1-rc2", "0.7.3-beta.0", "0.7.3-beta.256", "0.7.3-beta.01", "../1.0.1", None):
+            self.assertFalse(sp.version_key(invalid))
 
     def test_newer_releases_are_the_ones_above_this_version(self):
         known, version = sp.known_releases, sp.protium_version
@@ -192,6 +196,95 @@ class Versions(unittest.TestCase):
             self.assertEqual(sp.newer_releases(), [])
         finally:
             sp.known_releases, sp.protium_version = known, version
+
+
+class BetaUpdates(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.feed = self.root / "feed"
+        for patch in (mock.patch.multiple(sp, SETTINGS=str(self.root / "settings"), RELEASES_API=str(self.feed),
+                                          UPDATE_CHECK=str(self.root / "cache"), HOME_DIR=tmp.name,
+                                          protium_version=lambda: "0.7.2"),
+                      mock.patch.dict(os.environ, PROTIUM_NO_UPDATE_CHECK="0"), mock.patch("builtins.print")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    @staticmethod
+    def release(version, **fields):
+        url = sp.RELEASES_DOWNLOAD + "v%s/Protium-%s.dmg" % (version, version)
+        return {"tag_name": "v" + version, "prerelease": "-beta." in version,
+                "assets": [{"browser_download_url": url}], **fields}
+
+    def test_only_published_betas_with_our_disk_image_are_eligible(self):
+        self.feed.write_text(json.dumps([
+            self.release("0.7.3-beta.2"), self.release("0.7.3-beta.10"), self.release("0.7.2"),
+            self.release("0.7.3-beta.11", draft=True), self.release("0.7.3-beta.12", prerelease=False),
+            self.release("0.7.3-beta.13", assets=[]), self.release("0.7.3-rc.1", prerelease=True),
+            self.release("0.7.4", prerelease=True), self.release("0.7.5-beta.1",
+                         assets=[{"browser_download_url": "https://example.com/Protium-0.7.5-beta.1.dmg"}])]))
+        self.assertEqual([r["version"] for r in sp.known_releases()], ["0.7.2"])
+        sp.cmd_updates("on", beta=True)
+        self.assertEqual([r["version"] for r in sp.newer_releases()], ["0.7.3-beta.10", "0.7.3-beta.2"])
+        self.assertEqual(sp.cached_newer_release()["version"], "0.7.3-beta.10")
+        self.assertFalse(Path(sp.UPDATE_CHECK).exists())
+        sp.cmd_updates("off", beta=True)
+        self.assertIsNone(sp.cached_newer_release())
+        self.assertEqual(sp.newer_releases(), [])
+
+    def test_no_network_when_disabled_even_with_betas_enabled(self):
+        sp.cmd_updates("on", beta=True)
+        sp.cmd_updates("off")
+        with mock.patch.object(sp, "fetch_releases") as fetch:
+            self.assertEqual(sp.known_releases(now=True), [])
+            fetch.assert_not_called()
+        self.assertTrue(sp.beta_updates_wanted())
+
+    def test_fetch_requires_a_fresh_offer_matching_the_clicked_version(self):
+        sp.cmd_updates("on", beta=True)
+        self.feed.write_text(json.dumps([self.release("0.7.3-beta.3")]))
+        self.assertTrue(sp.newer_releases())
+        with mock.patch.object(sp, "this_app", return_value="app"), mock.patch.object(sp, "curl") as download:
+            self.assertEqual(sp.cmd_update_fetch("0.7.3-beta.2"), 1)
+            self.feed.write_text("offline")
+            self.assertEqual(sp.cmd_update_fetch("0.7.3-beta.3"), 1)
+            download.assert_not_called()
+            sp.cmd_updates("off", beta=True)
+            self.assertEqual(sp.cmd_update_install("ignored", "0.7.3-beta.3", 0), 1)
+            self.assertEqual(sp.cmd_update_install("ignored", "../0.7.3", 0), 1)
+
+    def test_beta_requires_signer_gatekeeper_and_matching_signed_metadata(self):
+        app = self.root / "Protium.app"
+        contents = app / "Contents"
+        marker = contents / "Resources/steamplay/VERSION"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("0.7.3-beta.2\n")
+        info = {"CFBundleIdentifier": sp.BUNDLE_ID, "CFBundleShortVersionString": "0.7.3",
+                "CFBundleVersion": "0.7.3b2"}
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        def problem(version="0.7.3-beta.2", current="0.7.2"):
+            return sp.app_problem(str(app), version, current)
+        ok = mock.Mock(returncode=0)
+        rejected = mock.Mock(returncode=1, stderr=b"rejected")
+        with mock.patch.object(sp.subprocess, "run", return_value=ok) as run:
+            self.assertIn("turned off", problem())
+            sp.cmd_updates("on", beta=True)
+            self.assertIsNone(problem())
+            self.assertIn("-R=" + sp.APP_REQUIREMENT, run.call_args_list[-2][0][0])
+            self.assertIn("/usr/sbin/spctl", run.call_args_list[-1][0][0])
+            self.assertIn("not newer", problem(current="0.7.3"))
+            self.assertIn("not the", problem("0.7.3"))
+            marker.write_text("0.7.3-beta.3")
+            self.assertIn("build number", problem("0.7.3-beta.3"))
+            marker.write_text("0.7.3")
+            info["CFBundleVersion"] = "0.7.3"
+            (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+            sp.cmd_updates("off", beta=True)
+            self.assertIsNone(problem("0.7.3", "0.7.3-beta.255"))
+            run.side_effect = [rejected, ok, rejected]
+            self.assertIn("not signed", problem())
+            self.assertIn("does not accept", problem())
 
 
 def ran(end, seconds):

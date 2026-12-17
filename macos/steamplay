@@ -19,8 +19,9 @@
                                       this version of Protium; with --check, whether a newer one
                                       is out and what it changes (GitHub is asked once a day at
                                       most, or at once with --now)
+    macos/steamplay updates beta [on|off]  include signed beta builds (off by default)
     macos/steamplay updates [on|off]  whether Protium asks at all (on unless turned off)
-    macos/steamplay update --fetch | --verify <disk image> <version> | --install <disk image> <version> [pid]
+    macos/steamplay update --fetch [version] | --verify <disk image> <version> | --install <disk image> <version> [pid]
                                       what the app's Update button runs: download the newest
                                       release and test it, test a disk image, put its app in
                                       this one's place (after process pid has gone)
@@ -856,7 +857,7 @@ def curl(url, output=None):
 # checkout). "version --check" asks GitHub for the newest release of Protium. That is one request
 # to a public address, which says nothing about this Mac or its games.
 
-RELEASES_API = os.environ.get("PROTIUM_RELEASES_API", "https://api.github.com/repos/0xLeathery/protium/releases?per_page=10")
+RELEASES_API = os.environ.get("PROTIUM_RELEASES_API", "https://api.github.com/repos/0xLeathery/protium/releases?per_page=100")
 RELEASES_PAGE = "https://github.com/0xLeathery/protium/releases"
 RELEASES_DOWNLOAD = "https://github.com/0xLeathery/protium/releases/download/"
 SETTINGS = os.path.join(HOME_DIR, "settings.json")
@@ -879,7 +880,30 @@ def protium_version():
 
 
 def version_key(text):
-    return tuple(int(n) for n in re.findall(r"\d+", text)[:3])
+    """Final releases sort above all 255 possible Apple beta build numbers."""
+    if not isinstance(text, str):
+        return ()
+    m = re.fullmatch(r"([0-9]{1,4})\.([0-9]{1,2})\.([0-9]{1,2})(?:-beta\.([1-9][0-9]{0,2}))?", text)
+    if not m or (m[4] and int(m[4]) > 255):
+        return ()
+    return int(m[1]), int(m[2]), int(m[3]), int(m[4] or 256)
+
+
+def beta_updates_wanted():
+    return json_file(SETTINGS, {}).get("beta_updates") is True
+
+
+def update_check_path(beta):
+    # Even a previous version after a rollback must never see cached beta releases.
+    return UPDATE_CHECK + ".beta" if beta else UPDATE_CHECK
+
+
+def eligible_releases(kept, beta):
+    releases = kept.get("releases") if isinstance(kept, dict) else None
+    if not isinstance(releases, list):
+        return []
+    return [r for r in releases if isinstance(r, dict) and version_key(r.get("version"))
+            and ("-beta." not in r["version"] or (beta and r.get("download")))]
 
 
 def json_file(path, default):
@@ -898,7 +922,7 @@ def update_check_wanted():
     return json_file(SETTINGS, {}).get("update_check", True) is not False
 
 
-def fetch_releases():
+def fetch_releases(beta=False):
     """The published releases, newest first: [{"version", "page", "download", "notes"}], notes
     being the release's own changes (its page up to the part every release has). None when
     GitHub cannot be reached. PROTIUM_RELEASES_API may name a file, for the checks."""
@@ -917,14 +941,22 @@ def fetch_releases():
         return None
     out = []
     for release in listed if isinstance(listed, list) else []:
-        if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+        if not isinstance(release, dict) or release.get("draft"):
             continue
         tag = release.get("tag_name", "")
-        if not isinstance(tag, str) or not re.fullmatch(r"v?\d+\.\d+\.\d+", tag):
+        if not isinstance(tag, str):
             continue
-        version = tag.lstrip("v")
+        version = tag[1:] if tag.startswith("v") else tag
+        if not version_key(version):
+            continue
+        is_beta = "-beta." in version
+        if is_beta:
+            if not beta or release.get("prerelease") is not True:
+                continue
+        elif release.get("prerelease"):
+            continue
         page = release.get("html_url", "")
-        if not isinstance(page, str) or not page.startswith(RELEASES_PAGE):
+        if page != RELEASES_PAGE + "/tag/" + tag:
             page = RELEASES_PAGE
         # only our own disk image, at the address GitHub serves a release's files from
         download = ""
@@ -932,6 +964,8 @@ def fetch_releases():
             url = asset.get("browser_download_url", "") if isinstance(asset, dict) else ""
             if url == "%sv%s/Protium-%s.dmg" % (RELEASES_DOWNLOAD, version, version):
                 download = url
+        if is_beta and not download:  # incomplete upload or an unexpected host
+            continue
         notes = release.get("body") or ""
         notes = notes.replace("\r\n", "\n").split("\n## Requirements")[0].strip() if isinstance(notes, str) else ""
         out.append({"version": version, "page": page, "download": download, "notes": notes})
@@ -945,15 +979,19 @@ def known_releases(now=False):
     be reached."""
     if not update_check_wanted():
         return []
-    kept = json_file(UPDATE_CHECK, {})
+    beta = beta_updates_wanted()
+    path = update_check_path(beta)
+    kept = json_file(path, {})
     fresh = isinstance(kept.get("asked"), (int, float)) and 0 <= time.time() - kept["asked"] < UPDATE_CHECK_SECONDS
     if now or not fresh or kept.get("api") != RELEASES_API:
-        releases = fetch_releases()
+        releases = fetch_releases(beta)
+        if now and releases is None:
+            return []  # Never start a download from stale metadata after a failed refresh.
         if releases is not None:
             kept = {"asked": int(time.time()), "api": RELEASES_API, "releases": releases, "told": kept.get("told", "")}
             os.makedirs(HOME_DIR, exist_ok=True)
-            write_file(UPDATE_CHECK, json.dumps(kept, indent=1))
-    return kept.get("releases", []) if isinstance(kept.get("releases"), list) else []
+            write_file(path, json.dumps(kept, indent=1))
+    return eligible_releases(kept, beta)
 
 
 def newer_releases(now=False):
@@ -972,6 +1010,7 @@ def cmd_version(check, now=False):
     print("current %s" % (current or "unknown"))
     if not check:
         return 0
+    print("beta %s" % ("on" if beta_updates_wanted() else "off"))
     if not update_check_wanted():
         print("check off")
         return 0
@@ -979,7 +1018,7 @@ def cmd_version(check, now=False):
     if not releases:
         print("latest unknown")
         return 0
-    newer = newer_releases()
+    newer = [r for r in releases if version_key(r["version"]) > version_key(current)]
     print("latest %s %s" % (releases[0]["version"], releases[0]["page"]))
     print("newer %s" % ("yes" if newer else "no"))
     if newer:
@@ -992,15 +1031,22 @@ def cmd_version(check, now=False):
     return 0
 
 
-def cmd_updates(choice):
+def cmd_updates(choice, beta=False):
     settings = json_file(SETTINGS, {})
     if choice:
-        settings["update_check"] = choice == "on"
+        settings["beta_updates" if beta else "update_check"] = choice == "on"
         os.makedirs(HOME_DIR, exist_ok=True)
         write_file(SETTINGS, json.dumps(settings, indent=1))
-        if choice == "off" and os.path.exists(UPDATE_CHECK):
-            os.remove(UPDATE_CHECK)
-    print("Update notices: %s" % ("on" if update_check_wanted() else "off"))
+        if beta or choice == "off":
+            for path in (UPDATE_CHECK, update_check_path(True)):
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+    if beta:
+        print("Include beta updates: %s" % ("on" if beta_updates_wanted() else "off"))
+    else:
+        print("Update notices: %s" % ("on" if update_check_wanted() else "off"))
     return 0
 
 
@@ -1057,10 +1103,22 @@ def app_problem(app, version, current):
         return "its Info.plist cannot be read"
     if info.get("CFBundleIdentifier") != BUNDLE_ID:
         return "it is not Protium (%s)" % info.get("CFBundleIdentifier")
-    found = info.get("CFBundleShortVersionString", "")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version) or found != version:
-        return "it is version %s, not the %s that was announced" % (found or "unknown", version)
-    if not current or version_key(found) <= version_key(current):
+    # A beta and the final release share the same marketing version. Check the
+    # signed build number and the exact VERSION the app reads after a swap.
+    if not version_key(version):
+        return "invalid release version"
+    base, _, beta = version.partition("-beta.")
+    try:
+        with open(os.path.join(app, "Contents", "Resources", "steamplay", "VERSION")) as f:
+            found = f.read().strip()
+    except OSError:
+        return "the app has no VERSION file"
+    if (found != version or info.get("CFBundleShortVersionString") != base
+            or info.get("CFBundleVersion") != (base + "b" + beta if beta else base)):
+        return "it is version %s, not the %s that was announced, or its build number differs" % (found, version)
+    if beta and not beta_updates_wanted():
+        return "beta updates are turned off"
+    if not version_key(current) or version_key(found) <= version_key(current):
         return "version %s is not newer than this one (%s)" % (found, current or "unknown")
     return None
 
@@ -1101,7 +1159,7 @@ def cmd_update_verify(image, version):
     return 0
 
 
-def cmd_update_fetch():
+def cmd_update_fetch(expected=None):
     """Downloads the newest release's disk image and tests it. Prints "ok fetched <file>
     <version>". PROTIUM_UPDATE_IMAGE names a file to take instead of downloading, for the checks;
     it is tested like a download."""
@@ -1112,6 +1170,8 @@ def cmd_update_fetch():
     if not newer:
         return refused("there is no newer version than %s" % (protium_version() or "this one"))
     release = newer[0]
+    if expected and release["version"] != expected:
+        return refused("the available update has changed. Click Check Now and review the new version.")
     if not release["download"]:
         return refused("release %s has no disk image of ours to download; see %s" % (release["version"], release["page"]))
     running = games_running(app)
@@ -1168,6 +1228,10 @@ def cmd_update_install(image, version, wait_pid):
     app = this_app()
     if not app:
         return refused("this is a checkout, update it with git")
+    if not version_key(version):
+        return refused("invalid release version")
+    if "-beta." in version and not beta_updates_wanted():
+        return refused("beta updates are turned off")
     folder, current = os.path.dirname(app), protium_version()
     if "/AppTranslocation/" in app or app.startswith("/Volumes/"):
         return refused("Protium is running from a disk image or a temporary copy; move it to Applications first")
@@ -1292,7 +1356,8 @@ def cmd_version_notify():
     newer = newer_releases()
     if not app or not newer:
         return 0
-    kept = json_file(UPDATE_CHECK, {})
+    path = update_check_path(beta_updates_wanted())
+    kept = json_file(path, {})
     if kept.get("told") == newer[0]["version"]:
         return 0
     first = next((re.sub(r"^[-*] +", "", line.strip()) for line in newer[0]["notes"].split("\n")
@@ -1306,7 +1371,7 @@ def cmd_version_notify():
         subprocess.Popen([binary, "--game-notice", newer[0]["version"], first], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     kept["told"] = newer[0]["version"]
-    write_file(UPDATE_CHECK, json.dumps(kept, indent=1))
+    write_file(path, json.dumps(kept, indent=1))
     return 0
 
 
@@ -2487,7 +2552,7 @@ def game_components(appid):
 def log_header(first, appid):
     """Only accept the launcher's timestamp and version, never arbitrary text from a log."""
     return re.match(r"^:: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d): Protium "
-                    r"(\d+\.\d+\.\d+(?: from a checkout)?), app %d, " % appid, first)
+                    r"(\d+\.\d+\.\d+(?:-beta\.\d+)?(?: from a checkout)?), app %d, " % appid, first)
 
 
 def report_settings(lines):
@@ -2684,11 +2749,11 @@ def running_games():
 def cached_newer_release():
     """The newest release after this version that the last check found, or None. Asks nobody."""
     current = protium_version()
-    kept = json_file(UPDATE_CHECK, {})
-    releases = kept.get("releases") if isinstance(kept, dict) else None
-    if not current or not update_check_wanted() or not isinstance(releases, list):
+    if not current or not update_check_wanted():
         return None
-    newer = [r for r in releases if isinstance(r, dict) and version_key(str(r.get("version", ""))) > version_key(current)]
+    beta = beta_updates_wanted()
+    releases = eligible_releases(json_file(update_check_path(beta), {}), beta)
+    newer = [r for r in releases if version_key(r["version"]) > version_key(current)]
     return newer[0] if newer else None
 
 
@@ -4358,10 +4423,12 @@ def main(argv):
         sys.exit(cmd_version("--check" in argv, "--now" in argv))
     elif len(argv) == 4 and argv[:2] == ["update", "--verify"]:
         sys.exit(cmd_update_verify(argv[2], argv[3]))
-    elif argv == ["update", "--fetch"]:
-        sys.exit(cmd_update_fetch())
+    elif len(argv) in (2, 3) and argv[:2] == ["update", "--fetch"]:
+        sys.exit(cmd_update_fetch(argv[2] if len(argv) == 3 else None))
     elif len(argv) in (4, 5) and argv[:2] == ["update", "--install"] and (len(argv) == 4 or argv[4].isdigit()):
         sys.exit(cmd_update_install(argv[2], argv[3], int(argv[4]) if len(argv) == 5 else 0))
+    elif argv in (["updates", "beta"], ["updates", "beta", "on"], ["updates", "beta", "off"]):
+        sys.exit(cmd_updates(argv[2] if len(argv) > 2 else None, beta=True))
     elif argv in (["updates"], ["updates", "on"], ["updates", "off"]):
         sys.exit(cmd_updates(argv[1] if len(argv) > 1 else None))
     elif len(argv) in (3, 4) and argv[:2] == ["report", "--show"] and argv[2].isdigit() and argv[3:] in ([], ["--json"]):
@@ -4623,8 +4690,9 @@ def crash_reports(days=7):
 def newest_release():
     """Whether this Protium is the newest release, by the update check's last answer (it asks
     nothing itself): a report about an older version may be about something fixed since."""
-    kept = json_file(UPDATE_CHECK, {})
-    releases = [r for r in kept.get("releases", []) if isinstance(r, dict) and r.get("version")]
+    beta = beta_updates_wanted()
+    kept = json_file(update_check_path(beta), {})
+    releases = eligible_releases(kept, beta)
     if not releases or not isinstance(kept.get("asked"), (int, float)):
         return "newest release: not known (the update check has not run)"
     newest = max(releases, key=lambda r: version_key(r["version"]))["version"]

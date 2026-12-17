@@ -6,10 +6,13 @@ it keeps on your Mac, and exactly what the **Diagnostics** button puts in its fi
 
 ## What Protium sends over the network
 
-- **The update check.** Once a day at most, Protium asks GitHub for the list of Protium releases
+- **The update check.** Protium asks GitHub for the list of Protium releases automatically
+  once a day and when you click **Check Now**, enable checks, change the beta setting or
+  start an update
   (`api.github.com/repos/0xLeathery/protium/releases`). The request says nothing about your Mac
   or your games. "Tell me about new versions" in Protium's window, or `steamplay updates off`,
-  turns it off, and then no request is ever made.
+  turns it off, and then no request is ever made. Protium filters beta releases on your Mac.
+  The request is the same for both settings.
 - **An update**, when you press Update: the new version's disk image, downloaded from GitHub.
 - **Valve's Windows Steam client files**, when you press Set up Steam: `steamclient.dll` and its
   companions, downloaded from Valve's own servers (`client-update.steamstatic.com`), as Steam

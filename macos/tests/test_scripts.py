@@ -90,6 +90,43 @@ class ReleaseNotes(unittest.TestCase):
         self.dmg.write_bytes(b"changed")
         self.assertIn("SHA-256", self.script("publish-release.sh").stderr)
 
+    def test_beta_is_a_prerelease_and_does_not_become_the_previous_stable(self):
+        self.git("tag", "v0.7.2", self.previous)
+        self.git("tag", "v0.7.3-beta.1", self.head)
+        (self.root / "prs").write_text("%s\t2\tuser\tNew PR\n" % self.head)
+        stable = self.script("release-notes.sh", "0.7.3", str(self.dmg))
+        self.assertIn("Merged since v0.7.2", stable.stdout)
+        version = "0.7.3-beta.2"
+        self.env.update(VERSION=version, REMOTE="origin")
+        self.git("remote", "add", "origin", str(self.root))
+        dmg = self.root / ("Protium-%s.dmg" % version)
+        notes = self.root / ("Protium-%s.notes.md" % version)
+        self.dmg.rename(dmg)
+        (self.root / "CHANGELOG.md").write_text("## [%s]\n\nBeta changes\n" % version)
+        result = self.script("release-notes.sh", version, str(dmg), str(notes))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Include beta updates", notes.read_text())
+        executable(self.root / "xcrun", "exit 0")
+        executable(self.root / "spctl", "exit 0")
+        executable(self.root / "gh", """
+case "$*" in
+    "release view "*--json*) exit 0 ;;
+    "release view "*) exit 1 ;;
+    "release create "*) echo "$@" > "$HOME/created" ;;
+    *) exit 2 ;;
+esac""")
+        result = self.script("publish-release.sh", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        created = (self.root / "created").read_text()
+        self.assertIn("release create v" + version, created)
+        self.assertIn("--prerelease --latest=false", created)
+
+    def test_invalid_beta_numbers_are_refused_before_publishing(self):
+        for version in ("0.7.3-beta.0", "0.7.3-beta.256", "0.7.3-rc.1", "0.7.3-beta.01"):
+            self.env["VERSION"] = version
+            self.assertIn("invalid release version", self.script("publish-release.sh").stderr)
+            self.assertIn("invalid release version", self.script("release-notes.sh", version, "--check").stderr)
+
     def test_no_merged_prs_is_a_valid_release(self):
         self.git("tag", "v0.7.2", self.previous)
         check = self.script("release-notes.sh", "0.7.3", "--check")

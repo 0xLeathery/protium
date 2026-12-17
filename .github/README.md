@@ -21,12 +21,17 @@ Valve Corporation, and Mac and Metal are trademarks of Apple Inc.
 
 What changed in each release is in [CHANGELOG.md](../CHANGELOG.md).
 
-Protium asks GitHub once a day whether a newer version is out, tells you in its window and with
+Protium automatically asks GitHub once a day whether a newer version is out, tells you in its window and with
 a short banner over the game when you start one, and can update itself. The request is a plain look at the
 list of releases at `api.github.com`, with nothing about your Mac or your games in it. The
 checkbox "Tell me about new versions" in Protium's window, or `steamplay updates off`, turns it
 off, and then no request is made. [PRIVACY.md](PRIVACY.md) lists everything Protium sends and keeps,
 and what its Diagnostics file holds.
+
+Starting with the 0.7.3 betas, **Include beta updates** in the Protium tab lets you try
+signed GitHub prereleases. It starts off. Click **Check Now** to refresh the list, then
+**Update** to install the offered version. See [Beta builds](../macos/BETA.md) for the first
+install and how to return to stable releases.
 
 ## Status
 

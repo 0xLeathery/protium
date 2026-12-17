@@ -280,6 +280,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var updateVersion = ""
     var updateHasImage = false
     var tellCheckbox: NSButton!
+    var betaCheckbox: NSButton!
+    var checkNowButton: NSButton!
+    var updateRequest = 0
     var hiresCheckbox: NSButton!
     var hudCheckbox: NSButton!
     var notifyButton: NSButton!
@@ -289,7 +292,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ProcessInfo.processInfo.environment["STEAMPLAY_HOME"]
             ?? NSHomeDirectory() + "/Library/Application Support/SteamPlay"
     }
-    var ownVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+    var ownVersion: String {
+        let path = contents.appendingPathComponent("Resources/steamplay/VERSION")
+        if let text = try? String(contentsOf: path, encoding: .utf8) {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
 
     let contents = Bundle.main.bundleURL.appendingPathComponent("Contents")
     var steamplay: String { contents.appendingPathComponent("Resources/steamplay/steamplay").path }
@@ -392,6 +401,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menuCheckbox = NSButton(checkboxWithTitle: "Show Protium in the menu bar", target: self, action: #selector(menuChanged))
         menuCheckbox.toolTip = "Keeps a small Protium icon at the top of the screen: it says which game is running and opens a game's log, and Protium stays open for it when this window is closed."
         more.addArrangedSubview(menuCheckbox)
+        betaCheckbox = NSButton(checkboxWithTitle: "Include beta updates", target: self, action: #selector(betaChanged))
+        betaCheckbox.toolTip = "Offer signed test builds as well as stable releases. Turning this off keeps your installed version until a newer stable release arrives."
+        more.addArrangedSubview(betaCheckbox)
+        checkNowButton = NSButton(title: "Check Now", target: self, action: #selector(checkNow))
+        more.addArrangedSubview(checkNowButton)
         showSettings()
 
         let stack = NSStackView(views: [title, scroll, row, options, more])
@@ -1037,18 +1051,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { _ in
+        do { try process.run() } catch { done(""); return }
+        // Several betas' release notes can fill the pipe before the child exits.
+        DispatchQueue.global().async {
             let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            process.waitUntilExit()
             DispatchQueue.main.async { done(text) }
         }
-        do { try process.run() } catch { done("") }
     }
 
     /// Asks, through steamplay, whether GitHub has a newer release of Protium than this one. If
     /// so it shows the row above the output and what the newer versions change. Says nothing
     /// when there is none, no network, or the player turned the asking off.
-    func checkForUpdate() {
-        askSteamplay(["version", "--check"]) { text in
+    func checkForUpdate(now: Bool = false) {
+        updateRequest += 1
+        let request = updateRequest
+        checkNowButton.isEnabled = false
+        askSteamplay(["version", "--check"] + (now ? ["--now"] : [])) { text in
+            guard request == self.updateRequest else { return }
             var fields: [String: [String]] = [:]
             var changes: [String] = []
             var inChanges = false
@@ -1059,18 +1079,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 let words = line.split(separator: " ").map(String.init)
                 if let key = words.first { fields[key] = Array(words.dropFirst()) }
             }
-            self.tellCheckbox.state = fields["check"]?.first == "off" ? .off : .on
+            let enabled = fields["check"]?.first != "off"
+            self.tellCheckbox.state = enabled ? .on : .off
+            self.betaCheckbox.state = fields["beta"]?.first == "on" ? .on : .off
+            self.betaCheckbox.isEnabled = enabled && !self.busy
+            self.checkNowButton.isEnabled = enabled && !self.busy
+            if now && enabled {
+                if fields["latest"]?.first == "unknown" || fields["latest"] == nil {
+                    self.say("\nCouldn’t check GitHub for updates. Try again later.\n")
+                } else if fields["newer"]?.first == "no" {
+                    self.say("\nNo newer release is available for your update settings.\n")
+                }
+            }
             guard fields["newer"]?.first == "yes", let latest = fields["latest"], latest.count == 2,
                   let page = URL(string: latest[1]), page.scheme == "https", page.host == "github.com" else {
                 self.updateRow.isHidden = true
                 return
             }
+            let changed = self.updateVersion != latest[0]
             self.updatePage = page
             self.updateVersion = latest[0]
             self.updateHasImage = fields["download"] != nil
             self.updateButton.title = self.updateHasImage ? "Update" : "Open its page"
             self.updateLabel.stringValue = "Protium \(latest[0]) is available. You have \(self.ownVersion)."
-            if self.updateRow.isHidden {
+            if self.updateRow.isHidden || changed {
                 self.say("\nWhat's new:\n\n" + changes.joined(separator: "\n") + "\n")
             }
             self.updateRow.isHidden = false
@@ -1140,8 +1172,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         askSteamplay(["menu", menuCheckbox.state == .on ? "on" : "off"]) { _ in self.refreshState() }
     }
 
-    @objc func tellChanged() {
-        askSteamplay(["updates", tellCheckbox.state == .on ? "on" : "off"]) { _ in self.checkForUpdate() }
+    @objc func checkNow() { checkForUpdate(now: true) }
+
+    @objc func tellChanged() { saveUpdateSetting(["updates", tellCheckbox.state == .on ? "on" : "off"]) }
+
+    @objc func betaChanged() {
+        if betaCheckbox.state == .on &&
+            alert("Include beta updates?", "Beta builds can introduce new problems. You choose when to install one. Turning this off stops beta offers and keeps the installed version until a newer stable release arrives.",
+                  buttons: ["Include Betas", "Cancel"]) != .alertFirstButtonReturn {
+            betaCheckbox.state = .off
+            return
+        }
+        saveUpdateSetting(["updates", "beta", betaCheckbox.state == .on ? "on" : "off"])
+    }
+
+    func saveUpdateSetting(_ args: [String]) {
+        updateRequest += 1
+        updateRow.isHidden = true
+        setBusy(true)
+        runQuiet(args) { status, text in
+            self.setBusy(false)
+            if status != 0 { _ = self.alert("Couldn’t save the update preference", text) }
+            self.refreshState()
+            self.checkForUpdate(now: true)
+        }
     }
 
     /// Downloads the newer release, has steamplay test it, and hands over to the helper that
@@ -1154,7 +1208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         guard inStablePlace() else { return }
         setBusy(true)
-        runSteamplay(["update", "--fetch"]) { code in
+        runSteamplay(["update", "--fetch", updateVersion]) { code in
             let words = self.lastOutput.components(separatedBy: "\n").last(where: { $0.hasPrefix("ok fetched ") })?
                 .dropFirst("ok fetched ".count).split(separator: " ").map(String.init) ?? []
             guard code == 0, words.count >= 2, let version = words.last else {
@@ -1201,8 +1255,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func whatsNew(since old: String) -> String {
         let file = contents.appendingPathComponent("Resources/steamplay/CHANGELOG.md").path
         guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return "" }
-        func key(_ v: String) -> [Int] { v.split(separator: ".").prefix(3).map { Int($0) ?? 0 } }
-        func newer(_ a: String, than b: String) -> Bool { key(a).lexicographicallyPrecedes(key(b)) == false && key(a) != key(b) }
+        func key(_ v: String) -> [Int] {
+            let parts = v.components(separatedBy: "-beta.")
+            let base = parts[0].split(separator: ".").map { Int($0) ?? 0 }
+            return base + [parts.count == 2 ? (Int(parts[1]) ?? 0) : 256]
+        }
+        func newer(_ a: String, than b: String) -> Bool { key(b).lexicographicallyPrecedes(key(a)) }
         var out: [String] = []
         var keep = false
         for line in text.components(separatedBy: "\n") {
@@ -1433,6 +1491,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func setBusy(_ on: Bool) {
         busy = on
         buttons.forEach { $0.isEnabled = !on }
+        tellCheckbox?.isEnabled = !on
+        betaCheckbox?.isEnabled = !on && tellCheckbox?.state == .on
+        checkNowButton?.isEnabled = !on && tellCheckbox?.state == .on
+        updateButton?.isEnabled = !on
     }
 
     /// Runs the app's steamplay with its own Python; the output goes to the window as it comes.
