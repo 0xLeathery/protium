@@ -272,7 +272,7 @@ if game_exports=$("$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" game "$appid" "$game
     eval "$game_exports"
     # for the record of the run: the game's own settings, without the one every game has
     game_set_text=$(printf '%s\n' "$game_exports" | sed -e '/^export WINE_MAC_RETINA=/d' -e 's/^export //')
-elif [ "$offer_recovery" = 1 ]; then
+else
     preflight_stop Settings "could not read game settings safely"
 fi
 export WINE_MAC_RETINA="${WINE_MAC_RETINA:-auto}"
