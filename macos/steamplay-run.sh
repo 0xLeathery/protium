@@ -247,11 +247,10 @@ fi
 compat=${STEAM_COMPAT_DATA_PATH:-"$library/steamapps/compatdata/$appid"}
 prefix="$compat/pfx"
 [ -n "$logfile" ] || start_log "$compat"
+# A missing runtime must leave a fresh launch eligible for an approved retry.
+mkdir -p "$compat"
 if [ "$offer_recovery" = 1 ]; then
-    mkdir -p "$compat"
     readonly prefix
-else
-    mkdir -p "$prefix"
 fi
 export WINEPREFIX="$prefix"
 export STEAM_COMPAT_DATA_PATH="$compat"
@@ -332,7 +331,7 @@ if [ ! -x "$WINE_INSTALL/bin/wine" ] || [ ! -f "$WINE_INSTALL/bin/wine" ]; then
     else
         preflight_stop Wine "no Wine in $WINE_INSTALL"
     fi
-elif [ "$offer_recovery" = 1 ]; then
+else
     mkdir -p "$prefix"
 fi
 mono_support="$WINE_INSTALL/share/wine/mono/wine-mono/support/winemono-support.msi"

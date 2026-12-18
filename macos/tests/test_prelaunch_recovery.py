@@ -102,6 +102,7 @@ esac''')
                     self.settings.write_text(raw)
                     log = self.launch(PROTIUM_PREFLIGHT_RECOVERY=mode, ANSWER="yes")
                     self.assertIn("preflight failed (Settings)", log)
+                    self.assertFalse(self.prefix.exists())
                     self.assertFalse(self.dialogs.exists())
                     self.assertFalse(self.choice.exists())
 
@@ -129,6 +130,18 @@ esac''')
         self.settings.write_text('{}')
         self.assertEqual(signals(self.launch(PROTIUM_PREFLIGHT_RECOVERY="0", ANSWER="yes")), ["Wine"])
         self.assertFalse(self.dialogs.exists())
+
+    def test_ordinary_failure_leaves_a_fresh_retry_for_approved_recovery(self):
+        self.settings.write_text('{"123":{"overlay":"off"}}')
+        self.assertEqual(signals(self.launch(PROTIUM_PREFLIGHT_RECOVERY="0")), ["Wine"])
+        self.assertFalse(self.prefix.exists())
+        self.assertFalse(self.dialogs.exists())
+        self.launch(ANSWER="cancel")
+        self.assertFalse(self.prefix.exists())
+        self.launch(0, ANSWER="yes")
+        self.assertTrue(self.prefix.is_dir())
+        self.assertEqual(self.choice.read_text().splitlines()[0], str(self.runtime))
+        self.assertEqual(self.dialogs.read_text().splitlines(), ["Use Bundled Wine Once"] * 2)
 
     def test_cancel_and_failed_dialog(self):
         for answer in ("cancel", "error"):
