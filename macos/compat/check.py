@@ -14,6 +14,8 @@ STAGES = {
     "relaunch": "Second launch returns to the playable scene",
 }
 RULES = {
+    # Only the launcher's exact preflight error can supply this label.
+    "Settings": (None, "Check game-settings.json for this game before trying again."),
     "Steam": (r"no subscription\b(?!\s+(?:is\s+)?required\b)|missing depot|install button disabled", "Check entitlement and the selected build."),
     "Wine": (r"wine: could not load kernel32|wineserver: version mismatch|wine: version mismatch", "Check the Wine runtime version."),
     "FEX": (r"FEX(?:Core)?: (?:fatal|unsupported opcode)", "Compare the translator version and CPU settings."),
@@ -34,6 +36,11 @@ GL = re.compile(r"\brequires OpenGL (?:3\.[0-3]|4\.[0-6])(?![\w.])", re.I)
 
 # Match launcher-owned diagnostics, not unrelated Wine warnings in the prefix.
 EARLY_ERRORS = (
+    ("no steamclient.dylib in ", "Steam"),
+    ("no install folder ", "Steam"),
+    ("the game's executable is missing: ", "Steam"),
+    ("no game executable in ", "Steam"),
+    ("the runtime or prefix changed during approval", "Wine"),
     ("Mac Steam is not running", "Steam"),
     ("no Wine in ", "Wine"),
     ("wineboot failed in ", "Wine"),
@@ -51,6 +58,10 @@ def preflight_signals(text):
     for line in text.splitlines():
         if line.startswith("steamplay-run.sh: error: "):
             # A terminal startup error explains the stop even if an earlier installer failed.
+            if line == "steamplay-run.sh: error: could not read game settings safely":
+                return ["Settings"]
+            if re.fullmatch(r"steamplay-run.sh: error: app [0-9]+ is not installed in any Steam library", line):
+                return ["Steam"]
             for prefix, area in EARLY_ERRORS:
                 if line.startswith("steamplay-run.sh: error: " + prefix):
                     return [area]
@@ -100,7 +111,7 @@ def signals(text, *, game_only=False):
             else:
                 device_failed = bool(event["device"])
         for name, (pattern, _) in RULES.items():
-            if re.search(pattern, line, re.I):
+            if pattern and re.search(pattern, line, re.I):
                 found.add(name)
         # A capability string or an optional component is not a game requirement.
         if (GL.search(line) and not re.search(
@@ -141,9 +152,10 @@ def diagnostic(record, step):
     require("modern-gl" not in labels or "Graphics" in labels)
     early = run.get("compat_preflight", False)
     require(type(early) is bool)
+    require("Settings" not in labels or early)
     if early:
         require(step["stage"] in ("launch", "relaunch") and labels
-                and set(labels) <= {"Steam", "Wine", "Dependencies", "External launcher"})
+                and set(labels) <= {"Steam", "Wine", "Dependencies", "External launcher", "Settings"})
     settings = run.get("settings")
     return {"end": "preflight failure" if early else run["end"], "signals": sorted(set(labels)),
             "empty_env": isinstance(settings, dict) and settings.get("env") == []}
