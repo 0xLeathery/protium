@@ -16,6 +16,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   the bundled Wine for one first launch without changing saved choices.
 - Games can show a possible cause after a recorded Windows crash and flag similar failures across titles.
 - Review an offline compatibility test from the Protium menu to see where a run stopped and what to check next.
+- Find recurring failures across games and see successful counterexamples with
+  `steamplay compatibility intelligence`.
 - Save and inspect versioned game compatibility results locally with the optional
   `steamplay compatibility` profile commands. Synthetic tests are listed separately.
 - Choose **Include beta updates** in the Protium tab to try signed test builds through

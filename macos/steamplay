@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Steam Play on the Mac: Windows games that Mac Steam installed, played from Steam's library.
 
+    macos/steamplay compatibility intelligence [--app APP] [--version VERSION] [--synthetic] [--json]
     macos/steamplay compatibility import FILE.json   store one validated compatibility session
     macos/steamplay compatibility profile|history|evidence APP [--json]
     macos/steamplay compatibility validate [--json]  check the local evidence store
@@ -6087,7 +6088,7 @@ def cmd_survey(args):
 
 def main(argv):
     if len(argv) > 1 and argv[0] == "compatibility" and argv[1] in (
-            "import", "profile", "history", "evidence", "validate"):
+            "import", "profile", "history", "evidence", "validate", "intelligence"):
         import runpy
         module = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "profiles.py")
         try:
@@ -6099,7 +6100,7 @@ def main(argv):
             raise SystemExit('{"error":"Compatibility storage or input unavailable"}')
         except (KeyError, ValueError, TypeError, RecursionError, OverflowError):
             raise SystemExit('{"error":"Invalid compatibility request, evidence or database schema"}')
-        print(json.dumps(result, indent=2))
+        print(result if isinstance(result, str) else json.dumps(result, indent=2))
         return
     if argv[:2] == ["compatibility", "--preflight"]:
         if len(argv) != 4 or not re.fullmatch(r"[1-9][0-9]{0,9}", argv[2]):
