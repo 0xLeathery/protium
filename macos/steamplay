@@ -3940,18 +3940,34 @@ GAME_CHOICES = {
 GAME_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)")
 
 
-def game_settings(strict=False):
+def launch_settings(appid):
+    """Validate just this game's exports. Keep the original document for one-shot log updates."""
+    try:
+        with open(GAME_SETTINGS, encoding="utf-8") as source:
+            saved = json.load(source)
+    except FileNotFoundError:
+        if os.path.lexists(GAME_SETTINGS):
+            raise
+        saved = {}
+    if not isinstance(saved, dict):
+        raise ValueError("invalid game settings")
+    mine = saved.get(str(appid), {})
+    if not isinstance(mine, dict):
+        raise ValueError("invalid settings for this game")
+    for name, value in mine.items():
+        if name == "extra":
+            if not isinstance(value, list) or not all(
+                    isinstance(line, str) and GAME_LINE.fullmatch(line) and "\0" not in line
+                    and "\r" not in line for line in value):
+                raise ValueError("invalid extra settings")
+        elif not isinstance(value, str) or value not in GAME_CHOICES.get(name, {}):
+            raise ValueError("invalid game option")
+    return saved, mine
+
+
+def game_settings():
     """{app id: {name: value}}, without what this version does not know."""
-    if strict:
-        try:
-            with open(GAME_SETTINGS, encoding="utf-8") as source:
-                kept = json.load(source)
-        except FileNotFoundError:
-            kept = {}
-        if not isinstance(kept, dict):
-            raise ValueError("invalid game settings")
-    else:
-        kept = json_file(GAME_SETTINGS, {})
+    kept = json_file(GAME_SETTINGS, {})
     out = {}
     for key, values in (kept.items() if isinstance(kept, dict) else []):
         if not key.isdigit() or not isinstance(values, dict):
@@ -4007,21 +4023,25 @@ def cmd_game(appid, args):
     steamplay-run.sh (--env, which also uses up a "detailed log for the next start") and for the
     app (--json). Full resolution is not among them: it is one setting for every game (see
     cmd_hires), and --env only passes it on."""
-    settings = game_settings(strict=args == ["--peek-env"])
-    mine = settings.get(appid, {})
     if args in (["--env"], ["--peek-env"]):
+        try:
+            saved, mine = launch_settings(appid)
+        except (OSError, ValueError):
+            stop("Could not read game settings safely. Check game-settings.json before launching.")
         if args == ["--peek-env"]:
             # Leave a requested detailed log for the next ordinary launch.
-            settings = {appid: {k: v for k, v in mine.items() if k != "debuglog"}}
-            mine = settings[appid]
-        for name, value in game_exports(appid, settings):
+            mine = {k: v for k, v in mine.items() if k != "debuglog"}
+        for name, value in game_exports(appid, {appid: mine}):
             print("export %s=%s" % (name, shlex.quote(value)))
         print('export WINE_MAC_RETINA="${WINE_MAC_RETINA:-%s}"' % HIRES_STATES[hires_setting()])
         if args == ["--env"] and "debuglog" in mine:
             del mine["debuglog"]
-            settings[appid] = mine
-            write_game_settings(settings)
+            if not mine:
+                del saved[str(appid)]
+            write_file(GAME_SETTINGS, json.dumps(saved, indent=1, sort_keys=True) + "\n")
         return 0
+    settings = game_settings()
+    mine = settings.get(appid, {})
     if args == ["--json"]:
         print(json.dumps({"app": appid, "settings": mine}, indent=1, sort_keys=True))
         return 0

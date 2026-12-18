@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise a disposable launcher up to the runtime decision. Never run Wine."""
 from pathlib import Path
+import json
 import runpy
 import shutil
 import subprocess
@@ -89,6 +90,40 @@ esac''')
         self.assertEqual(proc.returncode, expected, proc.stderr + log)
         self.assertEqual(snapshot(), before)
         return log
+
+    def test_invalid_settings_stop_both_launch_modes(self):
+        self.override.write_text("# use default\n")
+        for mode in ("0", "1"):
+            for raw in ('{', '[]', '{"123":null}', '{"123":{"hud":"maybe"}}',
+                        '{"123":{"overlay":"off","extra":"WINE_INSTALL=/missing"}}',
+                        '{"123":{"extra":["A=1","WINE_INSTALL"]}}',
+                        '{"123":{"extra":["A=1",7]}}', '{"123":{"extra":["A=\\u0000"]}}'):
+                with self.subTest(mode=mode, raw=raw):
+                    self.settings.write_text(raw)
+                    log = self.launch(PROTIUM_PREFLIGHT_RECOVERY=mode, ANSWER="yes")
+                    self.assertIn("preflight failed (Settings)", log)
+                    self.assertFalse(self.dialogs.exists())
+                    self.assertFalse(self.choice.exists())
+
+    def test_valid_launch_preserves_other_games_and_consumes_log_once(self):
+        self.override.write_text("# use default\n")
+        saved = {"123": {"debuglog": "once", "overlay": "off"}, "456": {"extra": "invalid"}}
+        self.settings.write_text(json.dumps(saved))
+        self.launch(0)
+        self.assertEqual(self.choice.read_text().splitlines()[2], "none")
+        for expected in ("+loaddll,+msgbox,+seh,+process", "none"):
+            subprocess.run(["/bin/bash", str(self.script), "123"], cwd=self.lab,
+                           env=dict(self.env, PROTIUM_PREFLIGHT_RECOVERY="0"), check=True)
+            self.assertEqual(self.choice.read_text().splitlines()[2], expected)
+        del saved["123"]["debuglog"]
+        self.assertEqual(json.loads(self.settings.read_text()), saved)
+
+    def test_missing_settings_are_valid_for_both_modes(self):
+        self.settings.unlink()
+        for mode in ("--env", "--peek-env"):
+            subprocess.run([sys.executable, "-B", str(MACOS / "steamplay"), "game", "123", mode],
+                           env=self.env, capture_output=True, check=True)
+            self.assertFalse(self.settings.exists())
 
     def test_no_opt_in(self):
         self.settings.write_text('{}')
