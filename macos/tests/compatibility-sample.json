@@ -1,0 +1,84 @@
+[
+  {
+    "source": "synthetic",
+    "game": "Example A",
+    "game_build": "1",
+    "protium": "base",
+    "mac": "Simulated Mac",
+    "os": "Simulated OS",
+    "scenario": "Training scene",
+    "settings": "default",
+    "steps": [
+      {
+        "stage": "install",
+        "status": "pass",
+        "observed": "Build installed"
+      },
+      {
+        "stage": "launch",
+        "status": "fail",
+        "observed": "requires OpenGL 4.5"
+      }
+    ]
+  },
+  {
+    "source": "synthetic",
+    "game": "Example B",
+    "game_build": "1",
+    "protium": "base",
+    "mac": "Simulated Mac",
+    "os": "Simulated OS",
+    "scenario": "Training scene",
+    "settings": "default",
+    "steps": [
+      {
+        "stage": "install",
+        "status": "pass",
+        "observed": "Build installed"
+      },
+      {
+        "stage": "launch",
+        "status": "fail",
+        "observed": "requires OpenGL 4.5"
+      }
+    ]
+  },
+  {
+    "source": "synthetic",
+    "game": "Example A",
+    "game_build": "1",
+    "protium": "candidate",
+    "mac": "Simulated Mac",
+    "os": "Simulated OS",
+    "scenario": "Training scene",
+    "settings": "default",
+    "steps": [
+      {
+        "stage": "install",
+        "status": "pass",
+        "observed": "Build installed"
+      },
+      {
+        "stage": "launch",
+        "status": "pass",
+        "observed": "Menu ready"
+      },
+      {
+        "stage": "gameplay",
+        "status": "pass",
+        "observed": "Controls and rendering confirmed",
+        "tester_confirmed": true
+      },
+      {
+        "stage": "exit",
+        "status": "pass",
+        "observed": "Idle"
+      },
+      {
+        "stage": "relaunch",
+        "status": "pass",
+        "observed": "Returned to scene"
+      }
+    ]
+  }
+]
