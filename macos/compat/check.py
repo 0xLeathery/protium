@@ -14,12 +14,12 @@ STAGES = {
     "relaunch": "Second launch returns to the playable scene",
 }
 RULES = {
-    "Steam": (r"no subscription|missing depot|install button disabled", "Check entitlement and the selected build."),
+    "Steam": (r"no subscription\b(?!\s+(?:is\s+)?required\b)|missing depot|install button disabled", "Check entitlement and the selected build."),
     "Wine": (r"wine: could not load kernel32|wineserver: version mismatch|wine: version mismatch", "Check the Wine runtime version."),
     "FEX": (r"FEX(?:Core)?: (?:fatal|unsupported opcode)", "Compare the translator version and CPU settings."),
-    "Graphics": (r"DXMT: device creation failed|VK_ERROR_DEVICE_LOST", "Check the renderer and compare default settings."),
+    "Graphics": (r"VK_ERROR_DEVICE_LOST\b(?!\s+(?:was\s+|is\s+)?not observed\b)", "Check the renderer and compare default settings."),
     "Dependencies": (r"(?:vcruntime140(?:_1)?|msvcp140)\.dll (?:missing|not found)|err:module:import_dll Library [\w.-]+\.dll .{0,240}not found|\.NET runtime missing", "Verify the required runtime and version."),
-    "External launcher": (r"(?:EA app|Ubisoft Connect|Rockstar Launcher): (?:login failed|authentication failed)", "Check the launcher installation and sign-in separately."),
+    "External launcher": (r"(?:EA app|Ubisoft Connect|Rockstar Launcher): authentication failed", "Check the launcher installation and sign-in separately."),
 }
 FIELDS = ("game", "game_build", "protium", "mac", "os", "scenario", "settings")
 
@@ -71,12 +71,30 @@ def preflight_signals(text):
     return sorted(found)
 
 
+# These failures can recover during the same launch. Process events in log
+# order so a successful retry cannot mask a later failure or another cause.
+RETRY_EVENTS = re.compile(
+    r"(?P<device>DXMT: device creation failed)|(?P<rendering>Retry succeeded\. Rendering normally\b)"
+    r"|(?P<launcher>EA app|Ubisoft Connect|Rockstar Launcher): login (?P<result>failed|succeeded)\b", re.I)
+
+
 def signals(text, *, game_only=False):
     """Reduce each line to fixed labels. Never retain paths, IDs or matched text."""
     found = set() if game_only else set(preflight_signals(text))
+    device_failed = False
+    failed_logins = set()
     for line in text.splitlines():
         if re.search(r"\b(no longer|not missing|no missing|resolved|fixed|not required|did not fail)\b", line, re.I):
             continue
+        for event in RETRY_EVENTS.finditer(line):
+            if event["launcher"]:
+                launcher = event["launcher"].casefold()
+                if event["result"].casefold() == "failed":
+                    failed_logins.add(launcher)
+                else:
+                    failed_logins.discard(launcher)
+            else:
+                device_failed = bool(event["device"])
         for name, (pattern, _) in RULES.items():
             if re.search(pattern, line, re.I):
                 found.add(name)
@@ -85,6 +103,10 @@ def signals(text, *, game_only=False):
                 r"\b(never|not|no|doesn['’]t|optional(?:ly)?|plugin|plug-in|recommended|"
                 r"loaded|succeeded|only for|if enabled|unless)\b", line, re.I)):
             found.update(("Graphics", "modern-gl"))
+    if device_failed:
+        found.add("Graphics")
+    if failed_logins:
+        found.add("External launcher")
     return sorted(found)
 
 
