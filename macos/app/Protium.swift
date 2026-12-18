@@ -88,6 +88,7 @@ struct Shown {
     var running: [(app: Int, name: String, log: String)] = []
     var setUp = false
     var steamRunning = false
+    var guardWarning = ""
     var hud = false
     var hires = "auto"
     /// the icon in the menu bar: nil while the player never chose
@@ -102,6 +103,7 @@ struct Shown {
         loaded = true
         setUp = o["set_up"] as? Bool ?? false
         steamRunning = o["steam_running"] as? Bool ?? false
+        guardWarning = o["guard_warning"] as? String ?? ""
         hud = o["hud"] as? Bool ?? false
         hires = o["hires"] as? String ?? "auto"
         menu = o["menu"] as? Bool
@@ -145,6 +147,9 @@ struct Entry {
 
 func menuEntries(_ s: Shown) -> [Entry] {
     var out: [Entry] = []
+    if !s.guardWarning.isEmpty {
+        out.append(Entry(title: "Check Steam before reopening it", act: .open))
+    }
     if !s.setUp {
         out.append(Entry(title: s.steamRunning ? "Steam is running without Protium" : "Steam isn't set up for Windows games yet"))
         out.append(Entry(title: s.steamRunning ? "Open Protium to repair it" : "Open Protium to set it up", act: .open))
@@ -312,7 +317,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // the login item has to start this app, also after the app was moved or another copy
         // of it turned the icon on: steamplay writes it again when it names another
         if mayShowIcon { askSteamplay(["menu", "refresh"]) { _ in } }
-        if !menuOnly { showWindow() }
+        if menuOnly {
+            askSteamplay(["guard", "refresh"]) { _ in self.refreshState() }
+        } else {
+            showWindow()
+        }
     }
 
     /// The window: made the first time it is asked for, brought to the front after that. The
@@ -325,15 +334,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         guard first else { return }
-        afterUpdate()
-        // the status first, then the newer version: what it changes is then the last thing in
-        // the output, not scrolled away by the status
+        // A manual replacement has no update-pending.json. Check the
+        // installed helper in both cases, before reporting setup status.
+        let refresh = afterUpdate() ? ["tools", "--refresh"] : ["guard", "refresh"]
         setBusy(true)
-        runSteamplay(["status"]) { code in
-            self.setBusy(false)
-            // all is well: the games are what a player came for
-            if code == 0 && self.shown.setUp { self.tabs.selectTabViewItem(at: 0) }
-            self.checkForUpdate()
+        runSteamplay(refresh) { refreshed in
+            self.runSteamplay(["status"]) { code in
+                self.setBusy(false)
+                self.refreshState()
+                if refreshed == 0 && code == 0 && self.shown.setUp { self.tabs.selectTabViewItem(at: 0) }
+                self.checkForUpdate()
+            }
         }
     }
 
@@ -646,8 +657,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else if !game.outcome.isEmpty {
             says += " So far: \(game.outcome)."
         }
+        if game.choice == "unconfirmed" {
+            says = "The last build change couldn’t be confirmed. Choose a version again before starting Steam."
+        } else if !shown.guardWarning.isEmpty {
+            says = shown.guardWarning
+        }
         gameSays.stringValue = says
-        versionPopup.selectItem(at: ["proton": 1, "native": 2][game.choice] ?? 0)
+        versionPopup.selectItem(at: ["proton": 1, "native": 2, "unconfirmed": native ? 2 : 1][game.choice] ?? 0)
         versionPopup.item(at: 1)?.isEnabled = game.windowsBuild
         versionPopup.item(at: 2)?.isEnabled = game.macBuild
         overlayCheckbox.state = (game.settings["overlay"] as? String) == "off" ? .off : .on
@@ -1019,23 +1035,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: steamplayHome + "/env.\(game.app)")])
     }
 
-    /// Which version of the game Steam runs is in Steam's own settings, which it reads when it
-    /// starts and writes when it quits: Steam is closed for the change and opened again after.
+    /// Steam writes settings on exit. Require a normal quit, including after
+    /// the prompt, and leave the next start to the player.
     @objc func versionChanged() {
         guard let game = selectedGame, !busy else { return showGame() }
         let choice = ["auto", "proton", "native"][versionPopup.indexOfSelectedItem]
         guard choice != game.choice else { return }
         let what = ["proton": "the Windows version", "native": "the Mac version"][choice] ?? "the version Protium chooses"
-        let steam = NSRunningApplication.runningApplications(withBundleIdentifier: steamBundleID)
-        let ask = "Steam downloads that version in place of the one installed now, if it is another." + (steam.isEmpty ? "" : " Steam is closed for the change, and opened again after it.")
+        guard steamIsClosed() else { return showGame() }
+        let ask = "Steam may download this version in place of the installed one. Leave Steam closed until the change finishes."
         guard alert("Have Steam run \(what) of \(game.name)?", ask, buttons: ["Change", "Cancel"]) == .alertFirstButtonReturn,
-              steamQuit(asking: false) else { return showGame() }
+              steamIsClosed() else { return showGame() }
         setBusy(true)
         runQuiet(["prefer", String(game.app), choice]) { status, text in
             self.setBusy(false)
-            if status != 0 { _ = self.alert("Steam's setting wasn't changed", text) }
-            if !steam.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: steamBundleID) {
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            if status != 0 {
+                _ = self.alert("Couldn't confirm Steam's build setting", text + "\n\nCheck the game's settings before reopening Steam.")
             }
             self.refreshState()
         }
@@ -1230,25 +1245,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The first start after an update: tells the helper that the new version runs (it puts the
     /// old one back otherwise), brings Steam's tools up to date, and says what is new, from the
     /// changelog the app carries.
-    func afterUpdate() {
+    func afterUpdate() -> Bool {
         let path = steamplayHome + "/update-pending.json"
         guard let data = FileManager.default.contents(atPath: path),
-              var pending = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] else { return }
+              var pending = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] else { return false }
         if let failed = pending["failed"] {
             try? FileManager.default.removeItem(atPath: path)
             _ = alert("Protium wasn't updated", failed)
-            return
+            return false
         }
         guard pending["new"] == ownVersion, pending["started"] == nil else {
             try? FileManager.default.removeItem(atPath: path)     // an update that is over
-            return
+            return false
         }
         pending["started"] = ownVersion
         if let out = try? JSONSerialization.data(withJSONObject: pending) {
             try? out.write(to: URL(fileURLWithPath: path))
         }
         say("Updated from \(pending["old"] ?? "an older version") to \(ownVersion).\n\n" + whatsNew(since: pending["old"] ?? "") + "\n")
-        askSteamplay(["tools", "--refresh"]) { text in if !text.isEmpty { self.say(text) } }
+        return true
     }
 
     /// The sections of the bundled CHANGELOG.md for the versions after `old`, up to this one.
@@ -1565,19 +1580,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Steam reads its tools and settings when it starts and rewrites them when it quits.
-    func steamQuit(asking: Bool = true) -> Bool {
-        var running = NSRunningApplication.runningApplications(withBundleIdentifier: steamBundleID)
-        if running.isEmpty { return true }
-        if asking && alert("Quit Steam first", "Steam needs to be closed while Protium changes its settings.",
-                           buttons: ["Quit Steam", "Cancel"]) != .alertFirstButtonReturn { return false }
-        running.forEach { $0.terminate() }
-        for _ in 0..<60 {
-            running = NSRunningApplication.runningApplications(withBundleIdentifier: steamBundleID)
-            if running.allSatisfy({ $0.isTerminated }) { return true }
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+    func steamIsClosed() -> Bool {
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: steamBundleID).isEmpty else {
+            _ = alert("Quit Steam normally first", "Steam needs to be closed while Protium changes its settings. Quit Steam, then try again.")
+            return false
         }
-        _ = alert("Steam is still running", "Quit Steam, then try again.")
-        return false
+        return true
     }
 
     /// Steam looks for tools in a folder outside the user's home, made once with an
@@ -1601,12 +1609,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // MARK: actions
 
     @objc func setUp() {
-        guard !busy, inStablePlace(), steamQuit() else { return }
+        guard !busy, inStablePlace(), steamIsClosed() else { return }
         setBusy(true)
         let finish = { (ok: Bool) in
             self.setBusy(false)
             self.refreshState()     // a first set-up brings the icon in the menu bar (see applyState)
-            self.say(ok ? "\nDone. Open Steam and your Windows games can be installed and played from your library.\n"
+            self.say(ok ? "\nSetup finished. Check the status above before opening Steam.\n"
                         : "\nSetup didn't finish. Fix the problem shown above and press Set up Steam again, or press Diagnostics to save a report.\n")
             // asked here, with Protium in front, and never when a game starts
             if ok { self.allowNotifications() }
@@ -1643,7 +1651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if alert("Remove Protium from Steam?",
                  "Steam will go back to showing only Mac games and will delete the Windows games it installed through Protium. Cloud saves are kept, and local save data stays in steamapps/compatdata.",
                  buttons: ["Uninstall", "Cancel"]) != .alertFirstButtonReturn { return }
-        guard steamQuit() else { return }
+        guard steamIsClosed() else { return }
         setBusy(true)
         runSteps([["uninstall"]]) { ok in
             self.setBusy(false)

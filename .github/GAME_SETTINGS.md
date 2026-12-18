@@ -17,7 +17,9 @@ the Windows version is selected. Unavailable builds are disabled.
 | **Its Windows version** | The Windows build through Protium, even when a Mac version exists. |
 | **Its Mac version** | The game's own Mac build. |
 
-When you confirm a switch, Protium closes Steam if needed and reopens it afterward.
+Quit Steam normally before changing a build. Wait for Protium to finish, check
+**Status** and reopen Steam yourself. If a choice is unconfirmed, leave Steam
+closed and [resolve the warning](../macos/GUARD_RECOVERY.md) first.
 Steam downloads the selected build in place of the installed one. Check your saves first.
 A game's Mac and Windows versions may store them differently.
 
