@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Steam Play on the Mac: Windows games that Mac Steam installed, played from Steam's library.
 
+    macos/steamplay compatibility --preflight APP LOG  inspect one selected launch log offline
+    macos/steamplay compatibility FILE.json [--summary | --trial]  evaluate an offline test report
     macos/steamplay list              Windows games in Steam's libraries
     macos/steamplay setup [--dry-run] set Steam Play up: the tools, Steam's platform switch and a
                                       compatibility tool for every game (Steam quit)
@@ -5091,6 +5093,49 @@ def own_log(logfile, inode):
     return None
 
 
+def compatibility_module():
+    import runpy
+    return runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "check.py"))
+
+
+def multiple_launch_headers(log):
+    return re.search(r"\n:: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: Protium ", log) is not None
+
+
+def compatibility_preflight(appid, path):
+    """Early exits precede record --after. Project only fixed labels and session identity."""
+    import stat
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError
+            raw = stream.read(1048577)
+        log = raw.decode("utf-8", errors="replace")
+        header = log_header(log, appid)
+        if not header or len(raw) > 1048576 or multiple_launch_headers(log):
+            raise ValueError
+        markers = list(re.finditer(r"^:: app (\d+): .*\(log: .*\)$", log, re.M))
+        marker = markers[0] if markers else None
+        if len(markers) > 1 or (marker and marker[1] != str(appid)):
+            raise ValueError
+        labels = compatibility_module()["preflight_signals"](log[:marker.start()] if marker else log)
+        if not labels:
+            raise ValueError
+    except (OSError, ValueError):
+        raise SystemExit("No matching preflight failure. Check the app ID, log header and 1 MiB limit.")
+    # A continued launch is not evidence of game failure. Keep the installer
+    # observation outside the run schema so it cannot be imported as one.
+    result = {"app": appid, "protium": header[2], "log_id": "%s@%s" % (info.st_ino, header[1]),
+              "compat_signals": labels}
+    if marker:
+        result.update(by="installer")
+    else:
+        result.update(by="run", end="preflight", compat_preflight=True)
+    print(json.dumps(result))
+
+
 def cmd_record(appid, start, logfile):
     """Called by steamplay-run.sh when a game's Wine session has ended: how long it ran and how it
     ended, from the log, as steamplay-try reads it."""
@@ -5120,8 +5165,31 @@ def cmd_record(appid, start, logfile):
              "protium": os.environ.get("PROTIUM_VERSION") or protium_version(),
              "settings": run_settings(os.environ)}
     header = log_header(log, appid)
-    if header:
-        entry["log_id"] = "%s@%s" % (inode, header.group(1))
+    # The recorder may run after an upgrade. Bind compatibility evidence to
+    # the launcher's version and only one matching session, even without opt-in.
+    matching = len(starts) == 1 and log[:starts[0]].rsplit("\n", 1)[-1].startswith(":: app %d: " % appid)
+    if header and not multiple_launch_headers(log) and (matching or not starts):
+        entry["protium"] = header[2].split(" ", 1)[0]
+        if matching:
+            entry["log_id"] = "%s@%s" % (inode, header[1])
+    else:
+        header = None
+    if header and os.environ.get("PROTIUM_COMPAT_DIAGNOSTICS") == "1":
+        try:
+            analyzer = compatibility_module()
+            if not starts:
+                labels = analyzer["preflight_signals"](log)
+                if labels:
+                    entry["log_id"] = "%s@%s" % (inode, header[1])
+                    entry.update(compat_preflight=True, compat_signals=labels)
+            else:
+                # A failed installer can be followed by a successful game session.
+                labels = analyzer["preflight_signals"](log[:starts[0]])
+                if labels:
+                    entry["compat_install"] = labels
+                entry["compat_signals"] = analyzer["signals"](game[-65536:], game_only=True)
+        except (OSError, ImportError, KeyError, SyntaxError):
+            pass  # Older bundles may lack the optional analyzer.
     rows = recorder_rows(log)
     frames = frame_times(log, rows)
     if frames:
@@ -5960,6 +6028,12 @@ def cmd_survey(args):
 
 
 def main(argv):
+    if argv[:2] == ["compatibility", "--preflight"]:
+        if len(argv) != 4 or not re.fullmatch(r"[1-9][0-9]{0,9}", argv[2]):
+            raise SystemExit("Usage: steamplay compatibility --preflight APP LOG")
+        return compatibility_preflight(int(argv[2]), argv[3])
+    if argv[:1] == ["compatibility"]:
+        return compatibility_module()["main"](argv[1:], game_exports)
     if ((argv and argv[0] in ("prefer", "map", "setup", "recover") and "--dry-run" not in argv
          and argv != ["recover", "--keep-helper"]) or argv == ["guard"]):
         problem = guard_problem()

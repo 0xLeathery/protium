@@ -12,6 +12,7 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Added
 
+- Review an offline compatibility test from the Protium menu to see where a run stopped and what to check next.
 - Choose **Include beta updates** in the Protium tab to try signed test builds through
   **Update**. Use **Check Now** to look for a new build at any time. Beta updates start
   off. Turning them off keeps your installed version until a newer stable release arrives.
