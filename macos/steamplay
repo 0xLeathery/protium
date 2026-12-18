@@ -3558,8 +3558,9 @@ def compatibility_preflight(appid, path):
         header = log_header(log, appid)
         if not header or len(raw) > 1048576 or multiple_launch_headers(log):
             raise ValueError
-        marker = re.search(r"^:: app (\d+): .*\(log: .*\)$", log, re.M)
-        if marker and marker[1] != str(appid):
+        markers = list(re.finditer(r"^:: app (\d+): .*\(log: .*\)$", log, re.M))
+        marker = markers[0] if markers else None
+        if len(markers) > 1 or (marker and marker[1] != str(appid)):
             raise ValueError
         labels = compatibility_module()["preflight_signals"](log[:marker.start()] if marker else log)
         if not labels:
@@ -3606,16 +3607,24 @@ def cmd_record(appid, start, logfile):
              "protium": os.environ.get("PROTIUM_VERSION") or protium_version(),
              "settings": run_settings(os.environ)}
     header = log_header(log, appid)
-    if header:
-        entry["log_id"] = "%s@%s" % (inode, header.group(1))
-    if header and os.environ.get("PROTIUM_COMPAT_DIAGNOSTICS") == "1" and not multiple_launch_headers(log):
+    # The recorder may run after an upgrade. Bind compatibility evidence to
+    # the launcher's version and only one matching session, even without opt-in.
+    matching = len(starts) == 1 and log[:starts[0]].rsplit("\n", 1)[-1].startswith(":: app %d: " % appid)
+    if header and not multiple_launch_headers(log) and (matching or not starts):
+        entry["protium"] = header[2].split(" ", 1)[0]
+        if matching:
+            entry["log_id"] = "%s@%s" % (inode, header[1])
+    else:
+        header = None
+    if header and os.environ.get("PROTIUM_COMPAT_DIAGNOSTICS") == "1":
         try:
             analyzer = compatibility_module()
             if not starts:
                 labels = analyzer["preflight_signals"](log)
                 if labels:
+                    entry["log_id"] = "%s@%s" % (inode, header[1])
                     entry.update(compat_preflight=True, compat_signals=labels)
-            elif len(starts) == 1 and log[:starts[0]].rsplit("\n", 1)[-1].startswith(":: app %d: " % appid):
+            else:
                 # A failed installer can be followed by a successful game session.
                 labels = analyzer["preflight_signals"](log[:starts[0]])
                 if labels:
