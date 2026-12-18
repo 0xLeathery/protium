@@ -4376,6 +4376,19 @@ def window_state():
     for mark in running_games():
         state["running"].append({"app": mark["app"], "name": names.get(mark["app"], "App %d" % mark["app"]),
                                  "log": mark.get("log", ""), "start": mark.get("start", 0)})
+    if names:
+        # Only compare installed Windows games that have finished running.
+        active = {r["app"] for r in state["running"]}
+        histories = {g["app"]: runs[g["app"]] for g in state["games"]
+                     if g["runs_as"] == "windows" and g["app"] not in active and g["app"] in runs}
+        if histories:
+            try:
+                insights = compatibility_module()["launch_insights"](histories, state["version"])
+            except (ImportError, OSError, KeyError, SyntaxError):
+                insights = {}  # An older bundle can lack this optional module.
+            for game in state["games"]:
+                if game["app"] in insights:
+                    game["launch_diagnostic"] = insights[game["app"]]
     return state
 
 
