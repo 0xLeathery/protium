@@ -170,6 +170,16 @@ after it. Steam files, the client process, game files, Wine startup and missing
 Windows Steam DLLs are checked at their normal launch steps. A category identifies
 the failed check. It cannot establish entitlement, successful login or gameplay.
 
+Both launch modes stop with a Settings error if Protium cannot read an existing
+`game-settings.json` or the selected game's entry is invalid. Check the file
+and that game's options before retrying. Missing settings use defaults.
+An invalid entry for another game does not block launch. The offline
+`steamplay compatibility --preflight APP LOG` reader reports the same category.
+
+If the configured Wine is missing, an ordinary launch leaves a new prefix
+uncreated so an approved retry is still possible. Existing folders, even
+empty ones, remain ineligible for a runtime switch.
+
 Recovery prompts are off by default. In a disposable test environment only, pass
 `PROTIUM_PREFLIGHT_RECOVERY=1` to the launcher process for one launch. Do not save
 it in game settings. This enables prompts only. Cancel is the default. A timeout
