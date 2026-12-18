@@ -304,14 +304,17 @@ fi
 # and the .NET default. An explicit DLL override (even an empty one) still wins.
 bundled_wine_id() {
     # bundle-wine.sh ships a relative link into wine.app. Reject redirects.
-    local target=lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine root
+    local target=lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine root identity digest
     [[ "$SCRIPT_DIR" == *.app/Contents/Resources/steamplay ]] || return 1
     root=$(cd -P "$bundled_runtime" && pwd -P) || return 1
     [ "$root" = "${SCRIPT_DIR%/Resources/steamplay}/SharedSupport/runtime" ] &&
         [ ! -L "$root/bin" ] && [ "$(readlink "$root/bin/wine")" = "../$target" ] &&
         [ "$(cd -P "$root/${target%/*}" && pwd -P)" = "$root/${target%/*}" ] &&
         [ ! -L "$root/$target" ] && [ -f "$root/$target" ] && [ -x "$root/$target" ] &&
-        stat -f %i "$root/$target"
+        identity=$(stat -f '%d:%i' "$root/$target") &&
+        digest=$(/usr/bin/shasum -a 256 < "$root/$target") &&
+        [ -n "$identity" ] && [ -n "$digest" ] &&
+        printf '%s %s\n' "$identity" "$digest"
 }
 
 if [ ! -x "$WINE_INSTALL/bin/wine" ] || [ ! -f "$WINE_INSTALL/bin/wine" ]; then
