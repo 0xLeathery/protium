@@ -410,3 +410,50 @@ repairing the store. CI checks the bundled decoder with disposable inputs.
 For a visual check, use a disposable Mac user and imported fixtures. Check the
 five stages and advice, switch games during a query and verify that a stale
 result never appears for the new selection. No real Steam session is required.
+
+## Pre-launch checks and one-time recovery
+
+The launcher identifies failures before a game can produce a session record. Check
+the existing launch log for `Protium preflight failed` and the error immediately
+after it. Steam files, the client process, game files, Wine startup and missing
+Windows Steam DLLs are checked at their normal launch steps. A category identifies
+the failed check. It cannot establish entitlement, successful login or gameplay.
+
+Both launch modes stop with a Settings error if Protium cannot read an existing
+`game-settings.json` or the selected game's entry is invalid. Check the file
+and that game's options before retrying. Missing settings use defaults.
+An invalid entry for another game does not block launch. The offline
+`steamplay compatibility --preflight APP LOG` reader reports the same category.
+
+If the configured Wine is missing, an ordinary launch leaves a new prefix
+uncreated so an approved retry is still possible. Existing folders, even
+empty ones, remain ineligible for a runtime switch.
+
+Recovery prompts are off by default. In a disposable test environment only, pass
+`PROTIUM_PREFLIGHT_RECOVERY=1` to the launcher process for one launch. Do not save
+it in game settings. This enables prompts only. Cancel is the default. A timeout
+(60 seconds), unavailable dialog or unexpected reply stops the launch.
+
+- **Check Steam Once** repeats the client check once after you start Steam yourself.
+  Nothing opens, closes or signs into Steam on your behalf.
+- **Use Bundled Wine Once** is available only for a missing configured runtime,
+  the expected app bundle layout and an absent Windows prefix. Approval selects
+  that runtime for this launch. A changed binary identity or a newly created prefix
+  blocks the switch. Existing prefixes are never migrated by this action.
+- Other failures stop with diagnostics. Review them manually.
+
+To return to normal, omit the flag on the next invocation. No approval or runtime
+choice is saved. A pending detailed log remains queued for an ordinary launch.
+Normal first launch can create a prefix and install game components. These effects
+are not undone when the runtime override expires. Use disposable data.
+
+Run the isolated replay from the repository root:
+
+```sh
+python3 -IB -m unittest discover -s macos/tests -p test_prelaunch_recovery.py
+```
+
+It copies the launcher into a temporary bundle, simulates Steam and dialog replies,
+checks settings bytes, inode and modification time, and stops before invoking Wine.
+macOS also compiles the prompt without displaying it. This does not verify a live
+dialog, Wine startup or a game.

@@ -15,6 +15,7 @@
     macos/steamplay status            the switch, the tools and each installed game's choice
     macos/steamplay diagnose          write what shows why Protium or Steam does not work here
                                       into one text file on the Desktop, to attach to an issue
+    macos/steamplay fingerprint GAME.exe  report static evidence as JSON without starting the game
     macos/steamplay discover [--installed] [<app id>] [--json]
                                       a guess at which games will work, and why: an estimate
                                       from each game's files and from Linux reports, right
@@ -3946,6 +3947,31 @@ GAME_CHOICES = {
 GAME_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)")
 
 
+def launch_settings(appid):
+    """Validate just this game's exports. Keep the original document for one-shot log updates."""
+    try:
+        with open(GAME_SETTINGS, encoding="utf-8") as source:
+            saved = json.load(source)
+    except FileNotFoundError:
+        if os.path.lexists(GAME_SETTINGS):
+            raise
+        saved = {}
+    if not isinstance(saved, dict):
+        raise ValueError("invalid game settings")
+    mine = saved.get(str(appid), {})
+    if not isinstance(mine, dict):
+        raise ValueError("invalid settings for this game")
+    for name, value in mine.items():
+        if name == "extra":
+            if not isinstance(value, list) or not all(
+                    isinstance(line, str) and GAME_LINE.fullmatch(line) and "\0" not in line
+                    and "\r" not in line for line in value):
+                raise ValueError("invalid extra settings")
+        elif not isinstance(value, str) or value not in GAME_CHOICES.get(name, {}):
+            raise ValueError("invalid game option")
+    return saved, mine
+
+
 def game_settings():
     """{app id: {name: value}}, without what this version does not know."""
     kept = json_file(GAME_SETTINGS, {})
@@ -4004,17 +4030,25 @@ def cmd_game(appid, args):
     steamplay-run.sh (--env, which also uses up a "detailed log for the next start") and for the
     app (--json). Full resolution is not among them: it is one setting for every game (see
     cmd_hires), and --env only passes it on."""
-    settings = game_settings()
-    mine = settings.get(appid, {})
-    if args == ["--env"]:
-        for name, value in game_exports(appid, settings):
+    if args in (["--env"], ["--peek-env"]):
+        try:
+            saved, mine = launch_settings(appid)
+        except (OSError, ValueError):
+            stop("Could not read game settings safely. Check game-settings.json before launching.")
+        if args == ["--peek-env"]:
+            # Leave a requested detailed log for the next ordinary launch.
+            mine = {k: v for k, v in mine.items() if k != "debuglog"}
+        for name, value in game_exports(appid, {appid: mine}):
             print("export %s=%s" % (name, shlex.quote(value)))
         print('export WINE_MAC_RETINA="${WINE_MAC_RETINA:-%s}"' % HIRES_STATES[hires_setting()])
-        if "debuglog" in mine:
+        if args == ["--env"] and "debuglog" in mine:
             del mine["debuglog"]
-            settings[appid] = mine
-            write_game_settings(settings)
+            if not mine:
+                del saved[str(appid)]
+            write_file(GAME_SETTINGS, json.dumps(saved, indent=1, sort_keys=True) + "\n")
         return 0
+    settings = game_settings()
+    mine = settings.get(appid, {})
     if args == ["--json"]:
         print(json.dumps({"app": appid, "settings": mine}, indent=1, sort_keys=True))
         return 0
@@ -4504,56 +4538,64 @@ def cmd_data_update():
 def pe_info(path):
     """What a Windows program's header says: {"bits", "imports" (DLL names, lower case),
     "managed" (a .NET program)}, or None if it is not one."""
-    import mmap
     try:
         with open(path, "rb") as f:
-            d = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-    except (OSError, ValueError):
+            info = pe_headers(f.fileno())
+            return {"bits": info["bits"], "imports": info["direct"] | info["delayed"], "managed": info["managed"]}
+    except (OSError, ValueError, struct.error):
         return None
-    try:
-        if d[:2] != b"MZ":
-            return None
-        pe, = struct.unpack_from("<I", d, 0x3c)
-        if d[pe:pe + 4] != b"PE\0\0":
-            return None
-        nsections, = struct.unpack_from("<H", d, pe + 6)
-        optsize, = struct.unpack_from("<H", d, pe + 20)
-        opt = pe + 24
-        magic, = struct.unpack_from("<H", d, opt)
-        if magic not in (0x10b, 0x20b):
-            return None
-        dirs = opt + (96 if magic == 0x10b else 112)
-        ndirs, = struct.unpack_from("<I", d, dirs - 4)
-        sections = [struct.unpack_from("<IIII", d, opt + optsize + 40 * i + 8) for i in range(nsections)]
 
-        def offset(rva):
-            for vsize, vaddr, rawsize, rawptr in sections:
-                if vaddr <= rva < vaddr + max(vsize, rawsize):
-                    return rawptr + rva - vaddr
-            return None
 
-        def directory(i):
-            return struct.unpack_from("<II", d, dirs + 8 * i) if i < ndirs else (0, 0)
+def pe_headers(fd):
+    """Read bounded PE metadata. Keep delay imports separate for the offline report."""
+    def unpack(fmt, pos):
+        return struct.unpack(fmt, os.pread(fd, struct.calcsize(fmt), pos))
 
-        def names(index, size, name_at):
-            out, (rva, _) = set(), directory(index)
-            pos = offset(rva) if rva else None
-            while pos is not None and pos + size <= len(d) and len(out) < 512:
-                entry = d[pos:pos + size]
-                if not any(entry):
-                    break
-                name = offset(struct.unpack_from("<I", entry, name_at)[0])
-                if name is not None:
-                    out.add(d[name:d.find(b"\0", name, name + 256)].decode("ascii", "replace").lower())
-                pos += size
+    pe, = unpack("<I", 0x3c)
+    if pe < 64 or os.pread(fd, 2, 0) != b"MZ" or os.pread(fd, 4, pe) != b"PE\0\0":
+        raise ValueError
+    machine, count, optsize, flags = unpack("<HH12xHH", pe + 4)
+    opt = pe + 24
+    magic, = unpack("<H", opt)
+    if magic not in (0x10b, 0x20b) or count > 96:
+        raise ValueError
+    dirs = opt + (96 if magic == 0x10b else 112)
+    ndirs, = unpack("<I", dirs - 4)
+    if dirs + ndirs * 8 > opt + optsize or opt + optsize + count * 40 > os.fstat(fd).st_size:
+        raise ValueError
+    sections = [unpack("<IIII", opt + optsize + 40 * i + 8) for i in range(count)]
+
+    def offset(rva, size):
+        for _, vaddr, rawsize, rawptr in sections:
+            if vaddr <= rva and rva + size <= vaddr + rawsize:
+                return rawptr + rva - vaddr
+        return None
+
+    def directory(i):
+        return unpack("<II", dirs + 8 * i) if i < ndirs else (0, 0)
+
+    def names(index, size, name_at):
+        out = set()
+        rva, length = directory(index)
+        if not rva:
             return out
-        return {"bits": 32 if magic == 0x10b else 64,
-                "imports": names(1, 20, 12) | names(13, 32, 4),     # imports and delayed imports
-                "managed": directory(14)[0] != 0}
-    except (struct.error, IndexError, ValueError):
-        return None
-    finally:
-        d.close()
+        for i in range(min(512, length // size if length else 512)):
+            pos = offset(rva + i * size, size)
+            if pos is None:
+                break
+            entry = os.pread(fd, size, pos)
+            if len(entry) != size or not any(entry):
+                break
+            name = offset(struct.unpack_from("<I", entry, name_at)[0], 1)
+            if name is not None:
+                raw, end, _ = os.pread(fd, 256, name).partition(b"\0")
+                if end:
+                    out.add(raw.decode("ascii", "replace").lower())
+        return out
+
+    return {"bits": 32 if magic == 0x10b else 64, "machine": machine, "flags": flags,
+            "sections": count, "direct": names(1, 20, 12), "delayed": names(13, 32, 4),
+            "managed": directory(14)[0] != 0}
 
 
 def pe_version(path):
@@ -6075,6 +6117,16 @@ def main(argv):
             stop(problem)
     if len(argv) >= 1 and argv[0] == "list":
         cmd_list()
+    elif argv[:1] == ["fingerprint"]:
+        if len(argv) != 2:
+            raise SystemExit("Usage: steamplay fingerprint GAME.exe")
+        import runpy
+        module = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "fingerprint.py")
+        try:
+            profile = runpy.run_path(module)["inspect_game"](argv[1], pe_headers, GRAPHICS_DLLS)
+        except (OSError, ValueError, struct.error):
+            raise SystemExit("Cannot fingerprint this file. Select a readable Windows game executable.")
+        print(json.dumps(profile, indent=2, sort_keys=True))
     elif argv == ["diagnose"]:
         sys.exit(cmd_diagnose())
     elif argv == ["setup", "--check"]:
@@ -6150,7 +6202,7 @@ def main(argv):
     elif argv == ["hires"] or (len(argv) == 2 and argv[0] == "hires" and (argv[1] in HIRES_STATES or argv[1] == "--value")):
         sys.exit(cmd_hires(argv[1] if len(argv) > 1 else None))
     elif len(argv) >= 2 and argv[0] == "game" and argv[1].isdigit() \
-            and (argv[2:] in ([], ["--env"], ["--json"], ["reset"], ["fresh"], ["components"], ["report"], ["report", "--json"])
+            and (argv[2:] in ([], ["--env"], ["--peek-env"], ["--json"], ["reset"], ["fresh"], ["components"], ["report"], ["report", "--json"])
                  or (len(argv) == 5 and argv[2] == "set")):
         sys.exit(cmd_game(int(argv[1]), argv[2:]))
     elif argv in (["leftovers"], ["leftovers", "--json"]):
@@ -6540,6 +6592,9 @@ def run(argv):
     except (KeyboardInterrupt, BrokenPipeError):
         raise
     except Exception as e:
+        if argv[:1] == ["fingerprint"]:
+            # Keep the selected path out of diagnostics even on unexpected failures.
+            raise SystemExit("Could not inspect this executable.") from None
         try:
             os.makedirs(os.path.dirname(ERROR_LOG), exist_ok=True)
             with open(ERROR_LOG, "a") as f:
