@@ -230,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// not nil: steamplay is to be asked once more after this answer, and these wait for that
     var queued: [() -> Void]? = nil
     var runningWatch: DispatchSourceFileSystemObject?
-    /// the icon was turned on for a player who never chose (see applyState): done once a run
+    /// Attempt the default menu setting just once, even if writing it fails.
     var iconTurnedOn = false
     var menuCheckbox: NSButton!
     // the Games page: the list, and the chosen game's settings beside it
@@ -1309,8 +1309,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         refreshing = true
         askSteamplay(["app-state"]) { text in
-            self.refreshing = false
             let new = Shown(json: Data(text.utf8))
+            // Keep refreshes queued until the first setup's menu preference is
+            // written. Otherwise a stale nil preference can quit the login item.
+            if self.mayShowIcon && new.loaded && new.setUp && new.menu == nil && !self.iconTurnedOn {
+                self.iconTurnedOn = true
+                self.askSteamplay(["menu", "on"]) { _ in
+                    let waiting = self.queued ?? []
+                    self.queued = nil
+                    self.refreshing = false
+                    self.refreshState {
+                        done?()
+                        waiting.forEach { $0() }
+                    }
+                }
+                return
+            }
+            self.refreshing = false
             if new.loaded { self.shown = new }
             self.applyState()
             done?()
@@ -1336,15 +1351,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Puts what steamplay said where it shows: the icon and its menu, and the window's settings.
     func applyState() {
-        // The icon is on unless the player turned it off: where Steam is set up and nobody ever
-        // chose, it is turned on here. That is a first set-up, and it is the first start of the
-        // version that brought the icon, on a Mac that was set up before. "steamplay menu on"
-        // also installs the login item.
-        if mayShowIcon && shown.loaded && shown.setUp && shown.menu == nil && !iconTurnedOn {
-            iconTurnedOn = true
-            askSteamplay(["menu", "on"]) { _ in self.refreshState() }
-            return
-        }
         let wanted = mayShowIcon && shown.menu == true
         if wanted && statusItem == nil {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
