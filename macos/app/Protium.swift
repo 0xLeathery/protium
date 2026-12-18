@@ -31,6 +31,7 @@ struct Game {
     let settings: [String: Any]
     let log: String
     let outcome: String
+    let launchDiagnostic: String
     /// when it last ran, "2026-11-29T10:00:00", or "" for a game that never did
     let last: String
     /// what the player last said of it: works, plays-with-problems, menu-only, broken, or ""
@@ -114,7 +115,9 @@ struct Shown {
                               choice: g["choice"] as? String ?? "auto", macBuild: g["mac_build"] as? Bool ?? false,
                               windowsBuild: g["windows_build"] as? Bool ?? true, envFile: g["env_file"] as? Bool ?? false,
                               settings: g["settings"] as? [String: Any] ?? [:], log: g["log"] as? String ?? "",
-                              outcome: g["outcome"] as? String ?? "", last: g["last"] as? String ?? "",
+                              outcome: g["outcome"] as? String ?? "",
+                              launchDiagnostic: (g["launch_diagnostic"] as? [String: Any])?["message"] as? String ?? "",
+                              last: g["last"] as? String ?? "",
                               verdict: g["verdict"] as? String ?? ""))
         }
         for r in o["running"] as? [[String: Any]] ?? [] {
@@ -232,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// not nil: steamplay is to be asked once more after this answer, and these wait for that
     var queued: [() -> Void]? = nil
     var runningWatch: DispatchSourceFileSystemObject?
-    /// the icon was turned on for a player who never chose (see applyState): done once a run
+    /// Attempt the default menu setting just once, even if writing it fails.
     var iconTurnedOn = false
     var menuCheckbox: NSButton!
     // the Games page: the list, and the chosen game's settings beside it
@@ -654,6 +657,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var says = native ? "Steam runs its own Mac version, without Protium." : "Steam runs its Windows version, through Protium."
         if shown.running.contains(where: { $0.app == game.app }) {
             says += " It is running now: a change counts from its next start."
+        } else if !native && !game.launchDiagnostic.isEmpty {
+            says += " " + game.launchDiagnostic
         } else if !game.outcome.isEmpty {
             says += " So far: \(game.outcome)."
         }
@@ -1319,8 +1324,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         refreshing = true
         askSteamplay(["app-state"]) { text in
-            self.refreshing = false
             let new = Shown(json: Data(text.utf8))
+            // Keep refreshes queued until the first setup's menu preference is
+            // written. Otherwise a stale nil preference can quit the login item.
+            if self.mayShowIcon && new.loaded && new.setUp && new.menu == nil && !self.iconTurnedOn {
+                self.iconTurnedOn = true
+                self.askSteamplay(["menu", "on"]) { _ in
+                    let waiting = self.queued ?? []
+                    self.queued = nil
+                    self.refreshing = false
+                    self.refreshState {
+                        done?()
+                        waiting.forEach { $0() }
+                    }
+                }
+                return
+            }
+            self.refreshing = false
             if new.loaded { self.shown = new }
             self.applyState()
             done?()
@@ -1346,15 +1366,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Puts what steamplay said where it shows: the icon and its menu, and the window's settings.
     func applyState() {
-        // The icon is on unless the player turned it off: where Steam is set up and nobody ever
-        // chose, it is turned on here. That is a first set-up, and it is the first start of the
-        // version that brought the icon, on a Mac that was set up before. "steamplay menu on"
-        // also installs the login item.
-        if mayShowIcon && shown.loaded && shown.setUp && shown.menu == nil && !iconTurnedOn {
-            iconTurnedOn = true
-            askSteamplay(["menu", "on"]) { _ in self.refreshState() }
-            return
-        }
         let wanted = mayShowIcon && shown.menu == true
         if wanted && statusItem == nil {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
