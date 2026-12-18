@@ -80,6 +80,56 @@ a five-second busy timeout. On failure retry the same observation unchanged.
 Run the isolated storage tests with
 `python3 -IB -m unittest discover -s macos/tests -p test_profiles.py`.
 
+## Release comparison
+
+Use two distinct recorded versions in the direction you want to investigate.
+These commands open the existing evidence store read-only. They never run games,
+import observations or change settings.
+
+```sh
+steamplay compatibility compare --baseline 0.7.2 --candidate 0.7.3-beta.3
+steamplay compatibility compare --baseline 0.7.2 --candidate 0.7.3-beta.3 --regressions
+steamplay compatibility compare --baseline 0.7.2 --candidate 0.7.3-beta.3 --improvements
+steamplay compatibility compare --baseline 0.7.2 --candidate 0.7.3-beta.3 --app 123 --json
+steamplay compatibility compare --baseline 0.7.2 --candidate 0.7.3-beta.3 --synthetic --json
+```
+
+Observed evidence is the default. Synthetic evidence is always separate.
+Choose at most one result filter. The summary counts all outcomes in scope,
+even when details are filtered. An app filter limits comparisons and counts to
+one title while preserving its cross-game context. JSON schema 1 separates
+distinct games from stage comparisons. Game counts can overlap across scenarios.
+A successful query exits zero even when it identifies regressions or no evidence.
+Invalid arguments and unavailable or inconsistent stores fail the query.
+
+Compare all distinct sessions for the same game build, scenario digest, known
+Mac model, processor, macOS and normalized stock configuration. Custom settings
+cannot be fully matched. New stock imports reject explicit environment overrides.
+Historical records rely on the original declarations. Incompatible contexts
+appear separately as inconclusive. A missing release leaves a verification gap.
+
+For each stage, pass to fail is a regression candidate, fail to pass an improvement
+candidate. Fail to fail retains both diagnostic summaries. Unreached stages stay
+untested. A failure without a tested baseline is newly observed. Mixed pass/fail,
+blocked with decisive outcomes, a recorder wait, or multiple runtime configurations
+on one side require a retest. Repeat the same build and scenario under matching
+conditions. Never infer gameplay from a launch.
+
+One decisive pair gives low confidence. Two consistent decisive observations per
+side give medium, rising to high with a tester-declared independent confirmation
+on both sides. Missing versions among Wine, FEX, DXMT, VKD3D-Proton and Mesa cap
+confidence at low. Component changes between releases are reported as leads only.
+
+Shared regression groups require two distinct games with matching stage, cause,
+signals, termination, environment, configuration and runtime comparison. Rank
+by affected titles, repeated and independently confirmed comparisons, confidence
+then signature. Missing fingerprint or recorder support limits group confidence.
+Counterexamples must pass that stage and share the trait on both releases.
+Group summaries cannot establish a common root cause.
+
+Run the isolated checks with
+`python3 -IB -m unittest discover -s macos/tests -p test_regressions.py`.
+
 ## Cross-game intelligence
 
 Run these read-only queries against an existing local profile store.

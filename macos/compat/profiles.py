@@ -113,6 +113,10 @@ def project(record, checker):
             require("log_id" not in step)
             continue
         run = step["run"]
+        # Never persist an explicitly overridden launch as a stock comparison.
+        settings = run.get("settings")
+        if config["baseline"] == "default" and isinstance(settings, dict):
+            require(settings.get("env", []) == [])
         require(run.get("game_build", build) == build)
         require(run.get("session_id", session) == session)
         require(run.get("compat_preflight", False) == (run["end"] == "preflight")
@@ -254,6 +258,18 @@ def validate(db):
 
 def command(args, home, checker):
     path = Path(home) / "compatibility.sqlite3"
+    if args[0] == "compare":
+        import runpy
+        module = runpy.run_path(str(Path(__file__).with_name("regressions.py")))
+        opts = module["options"](args[1:])
+        field(opts.baseline, VERSION)
+        field(opts.candidate, VERSION)
+        if opts.app is not None:
+            field(opts.app, NUMBER)
+        with database(path) as db:
+            check_integrity(db)
+            report = module["analyze"](sessions(db), opts, STAGES)
+        return report if opts.json else module["render"](report)
     if args[0] == "intelligence":
         import runpy
         module = runpy.run_path(str(Path(__file__).with_name("intelligence.py")))
