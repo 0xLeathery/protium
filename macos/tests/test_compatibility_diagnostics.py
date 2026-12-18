@@ -137,6 +137,31 @@ class Diagnostics(unittest.TestCase):
         record["steps"][-1].update(status="fail", observed="missing depot")
         self.assertEqual(CHECK["evaluate"](record)["area"], "Unknown")
 
+    def test_unrelated_crash_after_recovery_or_negated_error(self):
+        for evidence in ("DXMT: device creation failed\nRetry succeeded. Rendering normally.",
+                         "EA app: login failed\nEA app: login succeeded",
+                         "VK_ERROR_DEVICE_LOST was not observed",
+                         "No subscription required for offline mode"):
+            with self.subTest(evidence=evidence):
+                row = self.capture(START + evidence + "\nwine: Unhandled\n")
+                self.assertEqual(row["compat_signals"], [])
+                hint = CHECK["launch_insights"]({77: [row]}, "0.7.2")[77]
+                self.assertEqual(hint["area"], "Unknown")
+                self.assertNotIn("Possible cause", hint["message"])
+
+    def test_recovery_only_clears_the_matching_earlier_failure(self):
+        for evidence, expected in (
+                ("VK_ERROR_DEVICE_LOST\nDXMT: device creation failed\nRetry succeeded. Rendering normally.", "Graphics"),
+                ("DXMT: device creation failed\nRetry succeeded. Rendering normally.\nDXMT: device creation failed", "Graphics"),
+                ("DXMT: device creation failed\nNetwork retry succeeded", "Graphics"),
+                ("EA app: login failed\nUbisoft Connect: login succeeded", "External launcher"),
+                ("EA app: login succeeded\nEA app: login failed", "External launcher"),
+                ("EA app: login failed\nEA app: login succeeded\nmissing depot", "Steam"),
+                ("No subscription required for offline mode. Missing depot", "Steam"),
+                ("VK_ERROR_DEVICE_LOST was not observed. FEX: fatal", "FEX")):
+            with self.subTest(evidence=evidence):
+                self.assertEqual(CHECK["classify"](evidence), expected)
+
     def test_rollback_on_exception_and_override(self):
         result = dict(source="synthetic", settings="default", preview={"opengl": "new"})
         base = {"KEEP": "value"}
@@ -172,6 +197,25 @@ class Diagnostics(unittest.TestCase):
                 self.assertEqual(json.loads(cli.stdout)["compat_signals"], [expected])
                 self.assertNotIn("/fixture", cli.stdout)
         self.assertNotEqual(self.cli("compatibility", "--preflight", "78", str(self.root / "fixture.log")).returncode, 0)
+
+    def test_settings_failure_from_launcher_to_report(self):
+        error = "steamplay-run.sh: error: could not read game settings safely"
+        for text in ("could not read game settings safely", "quoted " + error, error + " yesterday"):
+            self.assertEqual(CHECK["preflight_signals"](text), [])
+        self.capture(error)
+        path = str(self.root / "fixture.log")
+        self.assertNotEqual(self.cli("compatibility", "--preflight", "78", path).returncode, 0)
+        cli = self.cli("compatibility", "--preflight", "77", path)
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        run = json.loads(cli.stdout)
+        self.assertEqual(run["compat_signals"], ["Settings"])
+        self.assertEqual(CHECK["signals"](error, game_only=True), [])
+        with self.assertRaises(ValueError):
+            CHECK["evaluate"](self.attach(dict(run, end="crash", compat_preflight=False)))
+        result = CHECK["evaluate"](self.attach(run))
+        self.assertEqual((result["outcome"], result["area"]), ("fail", "Settings"))
+        self.assertIn("game-settings.json", result["recovery"])
+        self.assertIn("game-settings.json", CHECK["incident"](77, "0.7.2", run)["message"])
 
     def test_installer_status_belongs_to_its_program(self):
         for program, status, expected in [

@@ -200,6 +200,7 @@ menu_has() { awk -v RS= 'END { print }' "$E/menu.log" 2>/dev/null | grep -qF -- 
 # choice of the player's about the icon
 for tool in proton-macos macos-native; do
     mkdir -p "$E/tools/$tool"; printf '#!/bin/sh\n' >"$E/tools/$tool/run"; chmod +x "$E/tools/$tool/run"
+    cp "$SCRIPT_DIR/../steamplay-tools/$tool/"{compatibilitytool,toolmanifest}.vdf "$E/tools/$tool/" || exit 2
 done
 mkdir -p "$E/steam/Steam.AppBundle/Steam/Contents/MacOS"
 for f in "$E/steam/steam_dev.cfg" "$E/steam/Steam.AppBundle/Steam/Contents/MacOS/steam_dev.cfg"; do
