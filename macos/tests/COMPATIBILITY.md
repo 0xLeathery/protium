@@ -325,3 +325,47 @@ The fixture removes its own synthetic log before refreshing and verifies
 that the refresh leaves its files unchanged. The native UI still needs
 a Mac build and a visual check. Failures before the recorder starts
 continue to use the separate preflight reader.
+
+## Synthetic compatibility check (PR E)
+
+Run from the repository root with Python 3 including SQLite.
+
+```sh
+python3 -IB macos/tests/check_compatibility.py --validate-baseline
+python3 -IB macos/tests/check_compatibility.py
+python3 -IB macos/tests/check_compatibility.py --fixture standard-lifecycle --json
+python3 -B -m unittest discover -s macos/tests -p test_compatibility_ci.py
+```
+
+The **Compatibility regression checks** job runs on pull requests targeting
+`macos-port` and pushes to that branch. The job summary and the
+`synthetic-compatibility` JSON artifact include the revision, coverage, expected
+outcomes, sanitized attempts and decision. A focused run or baseline validation
+alone cannot establish full coverage. No release workflow uses this decision.
+
+Each attempt gets a temporary home, isolated settings, fake inputs and a fresh
+Python process. The 23 fixture groups cover the five lifecycle stages, deliberate
+failures, an interruption, a scripted improvement, diagnostic labels including
+recovered retries, the fake launcher, storage, cross-game patterns, release
+comparisons and optional fingerprinting. Lifecycle probes insert synthetic baseline
+and candidate sessions into temporary SQLite databases and check the projected
+stages and comparison decisions. Versions 0.0.1 and 0.0.2 identify fixture roles.
+The improvement is a control. These results say nothing about actual gameplay,
+Mac upgrades or differences between published releases.
+
+| Exit | How to interpret the result |
+| --- | --- |
+| 0 | Expectations met or scripted improvement. Review warnings for inconsistent retries or absent optional fingerprinting (#35). |
+| 1 | A mismatch repeated in two fresh runs. Reproduce with the named fixture and inspect the first differing stage, label or test case. |
+| 2 | Evidence cannot be trusted. Check the manifest, required files, settings changes, unexpected gaps, storage and worker execution before interpreting results. |
+
+Only an expected interruption or stages after a failure can be untested. A
+partial fingerprint installation fails the check. Missing **both** fingerprint
+files warns until #35 is integrated. Make that group required when adopting #35.
+Suite assertions identify the test method and, where applicable, subcase number.
+These identify repeated outcomes without copying exception messages or raw logs.
+
+Review changes to `compatibility-baseline.json` alongside the inputs in
+`compatibility_fixtures.py`. Explain any changed expectation, reproduce it with
+a focused run and rerun the full check. The check never updates its baseline.
+When changing the fixture contract, update the version and validator together.

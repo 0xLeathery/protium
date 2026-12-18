@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "fixture_version": 1,
+  "source": "synthetic",
+  "conditions": {"mac": "Simulated Mac", "processor": "Apple M3", "os": "Simulated OS", "settings": "default", "game_build": "1"},
+  "fixtures": {
+    "standard-lifecycle": {"app_id": "10001", "expected": {"install": "pass", "launch": "pass", "gameplay": "pass", "exit": "pass", "relaunch": "pass"}},
+    "failed-install": {"app_id": "10002", "expected": {"install": "fail", "launch": "untested", "gameplay": "untested", "exit": "untested", "relaunch": "untested"}},
+    "failed-launch": {"app_id": "10003", "expected": {"install": "pass", "launch": "fail", "gameplay": "untested", "exit": "untested", "relaunch": "untested"}},
+    "failed-gameplay": {"app_id": "10004", "expected": {"install": "pass", "launch": "pass", "gameplay": "fail", "exit": "untested", "relaunch": "untested"}},
+    "failed-exit": {"app_id": "10005", "expected": {"install": "pass", "launch": "pass", "gameplay": "pass", "exit": "fail", "relaunch": "untested"}},
+    "failed-relaunch": {"app_id": "10006", "expected": {"install": "pass", "launch": "pass", "gameplay": "pass", "exit": "pass", "relaunch": "fail"}},
+    "interrupted-session": {"app_id": "10007", "expected": {"install": "pass", "launch": "pass", "gameplay": "untested", "exit": "untested", "relaunch": "untested"}},
+    "prior-launch-failure": {"app_id": "10008", "expected": {"install": "pass", "launch": "fail", "gameplay": "untested", "exit": "untested", "relaunch": "untested"}},
+    "entitlement": {"expected": "Steam"},
+    "wine-runtime": {"expected": "Wine"},
+    "translation": {"expected": "FEX"},
+    "device": {"expected": "Graphics"},
+    "dependency": {"expected": "Dependencies"},
+    "external": {"expected": "External launcher"},
+    "conflicting": {"expected": "Unknown"},
+    "graphics-retry": {"expected": "Unknown"},
+    "launcher-retry": {"expected": "Unknown"},
+    "optional-gl": {"expected": "Unknown"},
+    "fake-launcher": {"expected": "pass"},
+    "storage": {"expected": "pass"},
+    "intelligence": {"expected": "pass"},
+    "comparison": {"expected": "pass"},
+    "fingerprinting": {"expected": "pass", "enforcement": "when-present"}
+  }
+}
