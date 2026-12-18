@@ -220,12 +220,18 @@ def insert(db, p):
     return "stored"
 
 
-def sessions(db, app=None):
+def sessions(db, app=None, observed_only=False, latest_only=False):
     query = """SELECT s.id,source,session,app,build,observed,verification,scenario,checksum,env,
                e.data,f.data,p.data FROM sessions s JOIN environments e ON e.id=s.env
                LEFT JOIN failures f ON f.id=s.id LEFT JOIN fingerprints p ON p.id=s.id"""
-    if app:
+    if latest_only:
+        # One indexed lookup per title. Never load a peer's entire history.
+        query += """ WHERE s.id IN (SELECT (SELECT id FROM sessions WHERE app=g.app AND source='observed'
+                     ORDER BY observed DESC,id DESC LIMIT 1) FROM games g)"""
+    elif app:
         query += " WHERE app=?"
+        if observed_only:
+            query += " AND source='observed'"
     for row in db.execute(query + " ORDER BY observed DESC,s.id DESC", (app,) if app else ()):
         key, source, session, game, build, stamp, verification, scenario, checksum, env, data, failure, fp = row
         context = json.loads(data)
@@ -258,6 +264,19 @@ def validate(db):
 
 def command(args, home, checker):
     path = Path(home) / "compatibility.sqlite3"
+    if args[0] == "summary":
+        import runpy
+        require(len(args) == 2 or (len(args) == 3 and args[2] == "--json"))
+        app = field(args[1], NUMBER)
+        summary = runpy.run_path(str(Path(__file__).with_name("summary.py")))["summary"]
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return summary(app, [], (), checker)
+        with database(path) as db:
+            check_integrity(db)
+            history = list(sessions(db, app, observed_only=True))
+            return summary(app, history, sessions(db, latest_only=True), checker)
     if args[0] == "compare":
         import runpy
         module = runpy.run_path(str(Path(__file__).with_name("regressions.py")))

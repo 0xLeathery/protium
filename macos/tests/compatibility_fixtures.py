@@ -27,6 +27,9 @@ DIAGNOSTICS = {
 }
 # Explicit method names prevent an empty discovery run from reporting success.
 SUITES = {
+    "player-summary": ("test_summary", "Summary", (
+        "absent_and_synthetic", "lifecycle_and_conflicts", "regression_and_repeats",
+        "mismatches_and_downgrade", "fingerprint_and_blocked", "corrupt_store", "large_library")),
     "fake-launcher": ("test_steamplay", "RunScriptLog", ("classify_early_launcher_failures",)),
     "storage": ("test_profiles", "Profiles", (
         "duplicate_and_conflict", "concurrent_writers", "rollback_and_upgrade", "corruption_and_future_schema",
