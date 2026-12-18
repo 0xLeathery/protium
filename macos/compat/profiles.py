@@ -242,17 +242,34 @@ def sessions(db, app=None):
         yield profile
 
 
-def validate(db):
+def check_integrity(db):
     require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)])
     require(db.execute("PRAGMA foreign_key_check").fetchone() is None)
+
+
+def validate(db):
+    check_integrity(db)
     return sum(1 for _ in sessions(db))
 
 
 def command(args, home, checker):
+    path = Path(home) / "compatibility.sqlite3"
+    if args[0] == "intelligence":
+        import runpy
+        module = runpy.run_path(str(Path(__file__).with_name("intelligence.py")))
+        opts = module["options"](args[1:])
+        if opts.app is not None:
+            field(opts.app, NUMBER)
+        if opts.version is not None:
+            field(opts.version, VERSION)
+        with database(path) as db:
+            check_integrity(db)
+            source = "synthetic" if opts.synthetic else "observed"
+            report = module["analyze"](sessions(db), source, opts.app, opts.version)
+        return report if opts.json else module["render"](report)
     if args[-1:] == ["--json"]:
         args = args[:-1]
     action = args[0]
-    path = Path(home) / "compatibility.sqlite3"
     if action == "import" and len(args) == 2:
         fd = os.open(args[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:

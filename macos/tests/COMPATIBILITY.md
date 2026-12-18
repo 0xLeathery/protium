@@ -80,6 +80,49 @@ a five-second busy timeout. On failure retry the same observation unchanged.
 Run the isolated storage tests with
 `python3 -IB -m unittest discover -s macos/tests -p test_profiles.py`.
 
+## Cross-game intelligence
+
+Run these read-only queries against an existing local profile store.
+
+```sh
+steamplay compatibility intelligence
+steamplay compatibility intelligence --json
+steamplay compatibility intelligence --app 123
+steamplay compatibility intelligence --version 0.7.3-beta.3
+steamplay compatibility intelligence --synthetic
+```
+
+Combine filters in any order. Default reports use observed sessions only.
+Synthetic reports describe fixtures only. No imports, scans or settings changes
+occur. A missing or invalid database returns an error, while no matches is a
+successful empty report. The JSON report uses schema version 1.
+
+- Each app contributes its newest observation per Protium version, ordered by
+  observation time then insertion order. The newest observation supersedes
+  previous builds. Passing, blocked and untested results retire older failures.
+  The summary counts distinct games and current failures per app/version.
+  The app filter selects whole candidate groups after analysis.
+- At least two distinct games must match version, stage, end condition, category,
+  signals, recorded runtime versions, environment and configuration. Unknown
+  causes, conflicting signals and long waits are counted as unclassified.
+  The same category can cover several underlying problems.
+- Rank by games affected, games with consecutive repeats, games with declared
+  independent confirmation, confidence, then canonical signature. A repeat
+  needs the immediately preceding distinct session to match the same signature,
+  game build and scenario. A busy game cannot inflate this count.
+- Shared traits have at least two supporting games. Coverage counts games with
+  usable traits. Counterexamples are games passing the same stage in matching
+  conditions with that trait. Static clues and correlations cannot prove a cause.
+- Confidence describes recurrence. Medium requires repeats for every affected
+  game, usable fingerprint evidence, known environment fields, stock configuration,
+  recorder support, Wine and FEX versions and, for Graphics, a recorded graphics
+  component version. High also needs two tester-declared independent confirmations.
+  Other patterns remain Low. Unrecorded settings and missing fields can still
+  hide differences. Review the evidence before choosing a runtime change.
+
+Run `python3 -IB -m unittest discover -s macos/tests -p test_intelligence.py`
+for synthetic ranking, isolation, report and failure-path checks.
+
 ## Run the first implementation
 
 From the repository root with an existing Python 3, use a fresh temporary directory.
