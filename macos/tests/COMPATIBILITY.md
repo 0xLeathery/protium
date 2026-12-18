@@ -9,6 +9,77 @@ These estimated milestones assume a dedicated test Mac, an isolated Steam accoun
 5. **Fix a shared compatibility problem.** Runtime engineering prioritizes a failure reproduced across titles, isolates the responsible component and adds a regression test. **Week 5** delivers a candidate fix with before-and-after results for two affected titles and one unaffected control, or records what evidence is still missing.
 6. **Bring testing and recovery into Protium.** App engineering and design show the failed stage, likely cause and selected settings in the interface. Let users review diagnostics, restore previous settings and retry. **Week 6** delivers an in-app walkthrough from a simulated failure through recovery and a successful rerun.
 
+## Versioned local profiles
+
+Only an explicit import writes the local SQLite store. The launcher, recorder
+and offline report reader never open it. If the bundled Python lacks sqlite3,
+these optional commands are unavailable. Run this isolated example from the
+repository root in a subshell with a temporary home:
+
+```sh
+(
+  export HOME="$(mktemp -d)"
+  export STEAMPLAY_HOME="$HOME/state"
+  python3 -IB macos/steamplay compatibility import macos/tests/profile-sample.json
+  python3 -IB macos/steamplay compatibility profile 123
+  python3 -IB macos/steamplay compatibility history 123 --json
+  python3 -IB macos/steamplay compatibility evidence 123 --json
+  python3 -IB macos/steamplay compatibility validate --json
+)
+```
+
+All commands emit JSON. Errors go to stderr with a nonzero exit status.
+The four inspection commands open an existing store read-only. Missing game
+IDs return empty groups. Profile returns the newest observation per source,
+history returns all in descending UTC observation order (latest insertion
+breaks ties), and evidence returns the diagnostic and fingerprint projections.
+Synthetic and observed groups are independent. Validation checks SQLite
+integrity, schema, foreign keys and reconstructed session checksums. Checksums
+detect inconsistent data, not malicious replacement or fabricated testimony.
+
+### Import contract
+
+Use one offline test **object** per file, up to 1 MiB, as in
+[profile-sample.json](profile-sample.json). Include these fields:
+
+- Set schema_version to 1. Use numeric strings for game (Steam App ID) and
+  game_build. Use a numeric Protium version with optional -beta.N or -rc.N.
+- Supply session_id as 32 lowercase hexadecimal characters, generated once
+  per observation (for example with uuid.uuid4().hex). Reuse it on retry.
+  Set observed_at to the observation time in UTC, YYYY-MM-DDTHH:MM:SSZ.
+- Use the existing ordered steps, source, scenario and settings. Attach only
+  the selected recorder projection and expected log_id as described above.
+  Each distinct launch can appear once per source. The adapter checks app,
+  version, log identity and any supplied run.game_build and run.session_id.
+  The tester must establish build and session links absent from the recorder.
+  The importer cannot independently authenticate the time or source.
+- Verification defaults to source. Only observed evidence may be labeled
+  reproduced or independently confirmed. These are tester declarations.
+- Use a model identifier such as Mac15,2, numeric OS version and optional
+  processor such as Apple M3 Pro. Use unknown where unavailable. The sample
+  uses Simulated Mac and Simulated OS. Optional runtime maps wine, fex, dxmt,
+  mesa or vkd3d-proton to numeric versions. Optional configuration accepts
+  opengl (new/default), overlay, fsync and fexcache (on/off/default).
+- Optionally put the JSON object from PR #35's fingerprint command in
+  fingerprint for this exact game build. Only known findings, confidence and
+  evidence kinds persist. The selected executable and build association are
+  the tester's responsibility. Missing fingerprints remain null.
+- The database excludes free-form notes, arbitrary settings and raw logs.
+  Scenario and launch identifiers are stored as digests. Do not submit private
+  material. A changed record using an existing session ID is rejected. Replaying
+  identical projected evidence returns duplicate. A new observation needs its
+  own identity, including after a game or runtime update.
+
+The store is compatibility.sqlite3 under the existing SteamPlay data directory.
+Profile schema 1 is independent of SQLite user_version 2. The first import
+creates the tables and history index atomically. A write upgrades the initial
+table-only layout after validating it. Readers never migrate. Unsupported or
+unrecognized schemas are refused. Only one writer proceeds at a time, with
+a five-second busy timeout. On failure retry the same observation unchanged.
+
+Run the isolated storage tests with
+`python3 -IB -m unittest discover -s macos/tests -p test_profiles.py`.
+
 ## Run the first implementation
 
 From the repository root with an existing Python 3, use a fresh temporary directory.

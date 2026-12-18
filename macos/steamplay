@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Steam Play on the Mac: Windows games that Mac Steam installed, played from Steam's library.
 
+    macos/steamplay compatibility import FILE.json   store one validated compatibility session
+    macos/steamplay compatibility profile|history|evidence APP [--json]
+    macos/steamplay compatibility validate [--json]  check the local evidence store
     macos/steamplay compatibility --preflight APP LOG  inspect one selected launch log offline
     macos/steamplay compatibility FILE.json [--summary | --trial]  evaluate an offline test report
     macos/steamplay list              Windows games in Steam's libraries
@@ -6083,6 +6086,21 @@ def cmd_survey(args):
 
 
 def main(argv):
+    if len(argv) > 1 and argv[0] == "compatibility" and argv[1] in (
+            "import", "profile", "history", "evidence", "validate"):
+        import runpy
+        module = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "profiles.py")
+        try:
+            import sqlite3
+            result = runpy.run_path(module)["command"](argv[1:], HOME_DIR, compatibility_module())
+        except ImportError:
+            raise SystemExit('{"error":"SQLite support unavailable"}')
+        except (OSError, sqlite3.Error):
+            raise SystemExit('{"error":"Compatibility storage or input unavailable"}')
+        except (KeyError, ValueError, TypeError, RecursionError, OverflowError):
+            raise SystemExit('{"error":"Invalid compatibility request, evidence or database schema"}')
+        print(json.dumps(result, indent=2))
+        return
     if argv[:2] == ["compatibility", "--preflight"]:
         if len(argv) != 4 or not re.fullmatch(r"[1-9][0-9]{0,9}", argv[2]):
             raise SystemExit("Usage: steamplay compatibility --preflight APP LOG")
