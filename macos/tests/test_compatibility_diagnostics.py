@@ -153,3 +153,77 @@ class Diagnostics(unittest.TestCase):
                 self.fail("entered unsafe trial")
         with self.assertRaises(ValueError), CHECK["runtime_trial"](result, {}, lambda *_: [("OTHER", "1")]):
             self.fail("unexpected export")
+
+    def test_early_errors(self):
+        for error, expected in [
+            ("Mac Steam is not running; start it and sign in first", "Steam"),
+            ("no Wine in /fixture", "Wine"),
+            ("wineboot failed in /fixture (what it said is above)", "Wine"),
+            ("no steamclient.dll in /fixture: copy Valve's Windows steamclient.dll", "Dependencies"),
+        ]:
+            with self.subTest(error=error):
+                line = "steamplay-run.sh: error: " + error
+                self.assertEqual(CHECK["classify"](line), expected)
+                run = self.capture(line)
+                result = CHECK["evaluate"](self.attach(run))
+                self.assertEqual((result["outcome"], result["area"]), ("fail", expected))
+                cli = self.cli("compatibility", "--preflight", "77", str(self.root / "fixture.log"))
+                self.assertEqual(cli.returncode, 0, cli.stderr)
+                self.assertEqual(json.loads(cli.stdout)["compat_signals"], [expected])
+                self.assertNotIn("/fixture", cli.stdout)
+        self.assertNotEqual(self.cli("compatibility", "--preflight", "78", str(self.root / "fixture.log")).returncode, 0)
+
+    def test_installer_status_belongs_to_its_program(self):
+        for program, status, expected in [
+            ("setup.exe", "stopped after 300 s", "Dependencies"),
+            (r"Z:\Game Files\EAappInstaller.exe /quiet", "exit 1", "External launcher"),
+        ]:
+            with self.subTest(program=program):
+                body = ("install script: Setup: " + program + "\ninstall script: Setup: " + status
+                        + "\ninstall script: Other: other.exe\ninstall script: Other: exit 0\n")
+                self.assertEqual(CHECK["classify"](body), expected)
+                run = self.capture(body + START + "normal")
+                self.assertEqual(run["compat_install"], [expected])
+                self.assertEqual(run["compat_signals"], [])
+                self.assertEqual(CHECK["evaluate"](self.attach(run))["outcome"], "untested")
+                cli = self.cli("compatibility", "--preflight", "77", str(self.root / "fixture.log"))
+                projection = json.loads(cli.stdout)
+                self.assertEqual(projection["compat_signals"], [expected])
+                self.assertEqual(projection["by"], "installer")
+                with self.assertRaises(ValueError):
+                    CHECK["evaluate"](self.attach(projection))
+
+    def test_installer_controls(self):
+        ea = "install script: Setup: EAappInstaller.exe /quiet\n"
+        for code in (0, 3010, 1641, 194, 105):
+            self.assertEqual(CHECK["classify"](ea + "install script: Setup: exit %d" % code), "Unknown")
+        self.assertEqual(CHECK["classify"](ea + "install script: Other: exit 1"), "Unknown")
+        self.assertEqual(CHECK["classify"]("install script: Setup: exit 1"), "Unknown")
+        self.assertEqual(CHECK["classify"](ea + "install script: Setup: exit 0\ninstall script: Setup: exit 1"), "Unknown")
+
+    def test_opengl_not_required(self):
+        for note in ("This game never requires OpenGL 4.5",
+                     "Optional plugin requires OpenGL 4.5 but loaded fine",
+                     "This game does not require OpenGL 4.5",
+                     "Requires OpenGL 4.5 only for optional effects"):
+            with self.subTest(note=note):
+                self.assertEqual(CHECK["signals"](note), [])
+                run = self.capture(START + note + "\nwine: Unhandled")
+                result = CHECK["evaluate"](self.attach(run))
+                self.assertEqual(result["area"], "Unknown")
+                self.assertFalse(result["preview"])
+        self.assertEqual(CHECK["signals"]("Game requires OpenGL 4.5"), ["Graphics", "modern-gl"])
+
+    def test_preflight_rejects_stale_or_unrelated_evidence(self):
+        log = self.root / "input.log"
+        error = "steamplay-run.sh: error: no Wine in /fixture"
+        for body in (HEADER + error, START + error, START.replace("77", "88") + error, "clean", "x" * 1048577):
+            log.write_text(HEADER + body)
+            self.assertNotEqual(self.cli("compatibility", "--preflight", "77", str(log)).returncode, 0)
+        self.assertNotIn("compat_signals", self.capture(HEADER + error))
+        log.write_text(HEADER + error)
+        projection = json.loads(self.cli("compatibility", "--preflight", "77", str(log)).stdout)
+        self.assertEqual(CHECK["evaluate"](self.attach(projection))["area"], "Wine")
+        projection["compat_signals"] = ["Graphics", "modern-gl"]
+        with self.assertRaises(ValueError):
+            CHECK["evaluate"](self.attach(projection))

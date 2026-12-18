@@ -994,6 +994,16 @@ exec /usr/bin/stat -c "$format" "$@"
         self.assertRegex(log.splitlines()[0], r"^:: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: Protium .*, app 123, on .*, macOS ")
         self.assertIn("steamplay-run.sh: error: no Wine in", log)
 
+    def test_classify_early_launcher_failures(self):
+        classify = sp.compatibility_module()["classify"]
+        for fault, expected in (("steam", "Steam"), ("wine", "Wine"), ("boot", "Wine"), ("dll", "Dependencies")):
+            with self.subTest(fault=fault):
+                for program, failure in (("bin/pgrep", "steam"), ("wine/bin/wine", "boot")):
+                    Path(self.dir, program).write_text("#!/bin/sh\nexit %d\n" % int(fault == failure))
+                status, log = self.start(wine="nowine" if fault == "wine" else "wine")
+                self.assertEqual(status, 1)
+                self.assertEqual(classify(log), expected)
+
     def font_launch(self):
         for dll in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
             Path(self.dir, "dlls", dll).touch()
@@ -1423,12 +1433,14 @@ class InstallRecovery(unittest.TestCase):
                 mock.patch.object(sp, "shared_install_scripts", return_value=[]), \
                 mock.patch.object(sp, "install_script_steps", return_value=self.steps), \
                 mock.patch.object(sp.subprocess, "run", side_effect=run):
-            return said(sp.cmd_installscript, 10, False, again, mark_done)[1]
+            self.output, status = said(sp.cmd_installscript, 10, False, again, mark_done)
+            return status
 
     def test_timeout_leaves_no_done_key_and_retries_only_the_failed_step(self):
         self.steps.append(("run", "HKLM\\Software\\Game", "Other", "1", "other.exe", []))
         self.codes = [None]
         self.assertEqual(self.launch(), 1)
+        self.assertEqual(sp.compatibility_module()["classify"](self.output), "Dependencies")
         self.assertEqual([c[0] for c in self.calls], ["setup.exe", "other.exe", "reg", "reg"])
         self.assertEqual(self.launch(), 0)
         self.assertEqual(self.launch(), 0)
@@ -1487,6 +1499,7 @@ class InstallRecovery(unittest.TestCase):
         open(os.path.join(folder, "Link2EA.exe"), "w").close()
         self.codes = [1, 0]
         self.assertEqual(self.launch(), 1)
+        self.assertEqual(sp.compatibility_module()["classify"](self.output), "External launcher")
         self.assertEqual(self.launch(), 0)
         self.assertEqual([c[0] for c in self.calls], ["EAappInstaller.exe", "EAappInstaller.exe", "reg", "reg"])
 
