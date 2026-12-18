@@ -26,7 +26,8 @@ and launch Windows games in Steam without Rosetta or a virtual machine.
 3. Click **Set up Steam** on the **Protium** tab. macOS may ask for an administrator password
    to create Steam's compatibility tools folder. Protium downloads the Windows client files
    directly from Valve.
-4. **Reopen Steam.** Choose a Windows game in your library, click **Install**, then **Play**.
+4. Check **Status**. [Resolve any helper or recovery warning](../macos/GUARD_RECOVERY.md)
+   before you **reopen Steam**. Choose a Windows game, click **Install**, then **Play**.
 
 The app is signed with a Developer ID and notarized by Apple.
 
@@ -232,7 +233,10 @@ macos/steamplay guard install
 macos/steamplay status
 ```
 
-Open Steam and install a Windows game. Run `macos/steamplay` without arguments for all commands.
+Check the helper status before opening Steam. Automatic migration covers an installed
+app in its original location. A checkout cannot verify an installed app's running
+helper. See [helper recovery](../macos/GUARD_RECOVERY.md). Run `macos/steamplay`
+without arguments for all commands.
 With Steam closed, `macos/steamplay prefer <app id> proton` selects the Windows version for one game.
 
 </details>

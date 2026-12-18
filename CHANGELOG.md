@@ -27,6 +27,13 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Fixed
 
+- The updated helper checks for missing game settings after Steam quits, even
+  if Steam writes nothing on exit. Repair preserves custom tools and options.
+  Interrupted build changes can leave a warning until you check your choice.
+- Protium asks you to quit and reopen Steam yourself. If the helper cannot
+  verify Steam's tools, Windows installs may be at risk. Check **Status**
+  before reopening Steam. An older helper may still restart Steam until you
+  sign out of macOS, sign back in and verify the new helper.
 - Games that ask for MS Gothic, MS PGothic or MS UI Gothic now get Japanese fonts with
   matching character widths. Existing games pick them up on the next launch. Protium also
   keeps font files already installed in a game's Windows folder.

@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Checks what "Set up Steam" does on a Steam it cannot set up, the guard's limit, what happens
+# Checks what "Set up Steam" does on a Steam it cannot set up, the guard's warning, what happens
 # when Protium.app is deleted without "Uninstall", and the diagnostics file.
 #
 #   macos/tests/check-setup.sh
@@ -68,29 +68,24 @@ export STEAM_ROOT=$C
 out=$(steamplay setup 2>&1); status=$?
 [ $status = 0 ] && echo "$out" | grep -q "^Steam is set up" && grep -q "^@sSteamCmdForcePlatformType linux" "$C/steam_dev.cfg" \
     && pass copy/setup "$(echo "$out" | head -1 | cut -c1-80)" || fail copy/setup "status $status: $(echo "$out" | tail -1)"
-mkdir -p "$E/broken" && cp -R "$C/" "$E/broken/" && head -c 5000 "$C/appcache/appinfo.vdf" >"$E/broken/appcache/appinfo.vdf"
+mkdir -p "$E/broken" && cp -R "$C/." "$E/broken/" && head -c 5000 "$C/appcache/appinfo.vdf" >"$E/broken/appcache/appinfo.vdf"
 out=$(STEAM_ROOT=$E/broken steamplay setup --dry-run 2>&1); status=$?
 [ $status = 1 ] && [ "$(echo "$out" | wc -l)" -eq 2 ] && echo "$out" | grep -q "^Something went wrong" && grep -q Traceback "$E/logs/steamplay-error.log" \
     && pass broken-cache "one line, and the traceback in steamplay-error.log" || fail broken-cache "status $status: $(echo "$out" | tail -2 | tr '\n' ' ' | cut -c1-200)"
 
-# 3. the guard stops a Steam that turns the tools down three times, then lets it run
-session() { printf '[%s] Client version: 1\n[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >>"$C/logs/compat_log.txt"; }
-survived=""
+# 3. An unowned rejection warns once and requires an offline repair.
+# The number is only an observation. There is no process to signal.
+printf '[2026-12-17 00:00:01] Client version: 1\n[x] Ignoring tool proton-macos because of its platform\n' >"$C/logs/compat_log.txt"
+refused=0
 for i in 1 2 3 4; do
-    session "Ignoring tool proton-macos because of its platform"
-    sleep 60 & pid=$!
-    STEAMPLAY_FAKE_RUNNING_PID=$pid steamplay guard >/dev/null 2>&1
-    if kill -0 $pid 2>/dev/null; then survived="$survived$i"; kill $pid; fi
-    wait $pid 2>/dev/null
-    sleep 1
+    STEAMPLAY_FAKE_RUNNING_PID=200 steamplay guard >/dev/null 2>&1
+    if [ "$?" = 1 ]; then refused=$((refused+1)); fi
 done
-[ "$survived" = 4 ] && [ "$(grep -c 'Leaving it running' "$E/logs/guard.log")" = 1 ] \
-    && pass guard-limit "stopped three times, the fourth start left running" || fail guard-limit "left running: '$survived'; $(tail -1 "$E/logs/guard.log")"
-steamplay status 2>&1 | grep -q "PROBLEM: Steam started without Protium's tools" && pass guard-limit-status "status says so" || fail guard-limit-status "status does not say so"
-session "Registering tool proton-macos, x"; echo "[x] Registering tool macos-native, x" >>"$C/logs/compat_log.txt"
-sleep 60 & pid=$!
-STEAMPLAY_FAKE_RUNNING_PID=$pid steamplay guard >/dev/null 2>&1; kill $pid 2>/dev/null; wait $pid 2>/dev/null
-[ ! -e "$E/home/guard-stops.json" ] && pass guard-limit-cleared "a start with the tools registered clears the count" || fail guard-limit-cleared "guard-stops.json is still there"
+[ "$refused" = 4 ] && [ "$(grep -c 'writing client is unknown' "$E/logs/guard.log")" = 1 ] \
+    && pass guard-warning "one warning for four checks" || fail guard-warning "refused $refused checks"
+steamplay status 2>&1 | grep -q 'Quit Steam normally' && pass guard-status "status explains recovery" || fail guard-status "missing warning"
+steamplay setup >/dev/null 2>&1 && [ ! -e "$E/home/guard-warning" ] \
+    && pass guard-cleared "offline repair acknowledged the warning" || fail guard-cleared "repair failed"
 
 # 4. the app deleted without Uninstall: launchd's script takes Protium out of Steam
 cp "$MACOS_DIR/steamplay" "$E/home/steamplay"

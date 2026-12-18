@@ -38,9 +38,18 @@ configuration. The app performs these steps with Steam closed.
    in `CompatToolMapping` in Steam's `config.vdf`. The platform setting activates the
    client's Steam Play support. The tool mappings select Mac or Windows game files.
 4. **Keep settings in place.** `guard install` registers a per-user LaunchAgent. The
-   guard restores missing tools or settings and maps newly purchased games while Steam
-   is closed. If Steam starts without the expected compatibility tools, the guard can
-   stop Steam, repair the setup and reopen it to protect Windows installs.
+   guard restores missing tools or settings and maps cached games while Steam is
+   observed closed. A client that quits without another settings write is checked on
+   the next two-second poll. A log entry cannot identify its writer. Ambiguous or
+   failed startup checks warn the player. The guard never signals or opens Steam.
+   Installation loss is still possible before the player can act.
+
+The watcher reads the large app cache before locking. After taking `mappings.lock`
+it checks the cache again and uses fresh preferences and configuration. Settings
+writes use exclusive creation or file exchange, backups and a recovery record.
+These are cooperative safeguards. Steam and external editors can still write
+during a check. See [helper migration and recovery](GUARD_RECOVERY.md) for the
+offline recovery paths and the limits of the live-helper check.
 
 Steam's executable and code signature stay intact. The optional menu bar login item is
 separate from the guard. **Uninstall** removes both jobs, the tools, Protium's mappings
