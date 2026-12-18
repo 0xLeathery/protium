@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Steam Play on the Mac: Windows games that Mac Steam installed, played from Steam's library.
 
-    macos/steamplay compatibility FILE.json [--summary]  evaluate an offline test report
+    macos/steamplay compatibility FILE.json [--summary | --trial]  evaluate an offline test report
     macos/steamplay list              Windows games in Steam's libraries
     macos/steamplay setup [--dry-run] set Steam Play up: the tools, Steam's platform switch and a
                                       compatibility tool for every game (Steam quit)
@@ -3521,6 +3521,11 @@ def own_log(logfile, inode):
     return None
 
 
+def compatibility_module():
+    import runpy
+    return runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "check.py"))
+
+
 def cmd_record(appid, start, logfile):
     """Called by steamplay-run.sh when a game's Wine session has ended: how long it ran and how it
     ended, from the log, as steamplay-try reads it."""
@@ -3552,6 +3557,14 @@ def cmd_record(appid, start, logfile):
     header = log_header(log, appid)
     if header:
         entry["log_id"] = "%s@%s" % (inode, header.group(1))
+    if header and starts and os.environ.get("PROTIUM_COMPAT_DIAGNOSTICS") == "1":
+        # Opt-in local annotations only. Never attribute installer or another app's lines.
+        last = log[:starts[-1]].rsplit("\n", 1)[-1]
+        if last.startswith(":: app %d: " % appid):
+            try:
+                entry["compat_signals"] = compatibility_module()["signals"](game[-65536:])
+            except (OSError, ImportError, KeyError, SyntaxError):
+                pass  # Older bundles may lack the optional analyzer.
     rows = recorder_rows(log)
     frames = frame_times(log, rows)
     if frames:
@@ -4391,9 +4404,7 @@ def cmd_survey(args):
 
 def main(argv):
     if argv[:1] == ["compatibility"]:
-        import runpy
-        check = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "check.py")
-        return runpy.run_path(check)["main"](argv[1:])
+        return compatibility_module()["main"](argv[1:], game_exports)
     if len(argv) >= 1 and argv[0] == "list":
         cmd_list()
     elif argv == ["diagnose"]:

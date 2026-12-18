@@ -53,3 +53,54 @@ The classifier recognizes a limited set of phrases. Unknown or ambiguous
 evidence warrants investigation. The OpenGL preview is a proposed trial
 for explicit version requirements on default settings. No setting is saved.
 No automatic live game control, repairs or gameplay verification are included.
+
+## Launch diagnostics and reversible trials
+
+Run these commands from the repository root. They need only Python 3 and
+the checkout. The tests invoke the real record command against temporary
+synthetic logs with system logging disabled. No game or service is launched.
+
+```sh
+python3 -IB -m unittest discover -s macos/tests -p 'test_compatibility*.py'
+python3 -IB macos/steamplay compatibility macos/tests/compatibility-sample.json --trial
+```
+
+The sample produces two temporary OpenGL trials with WINE_USE_EGL set to
+1 and restored true. The passing control has no trial. The adapter uses
+Protium's game_exports with explicit settings and a private dictionary.
+It restores the dictionary on exceptions. It never exports to the process,
+writes a settings file or starts a game. Mixed and observed batches are
+refused. A custom profile, missing recorder settings or nonempty recorded
+environment prevents a recommendation for attached runs.
+
+**Recorder contract.** The optional PROTIUM_COMPAT_DIAGNOSTICS=1 flag on
+the recorder adds compat_signals to local run rows when the header and
+last game marker match the app. Only the last 65,536 characters after
+that marker are classified. The new field contains fixed labels only.
+Existing deployments and the public report schema are unchanged by default.
+Never share results.jsonl or private launch logs.
+
+For a controlled test, attach a projection of the matching recorder row as
+run on the appropriate step. Use the expected log_id on the step to check
+identity. For example, in a synthetic record for game "77" and Protium
+"0.7.2", following a successful install, a launch step could be
+
+```json
+{
+  "stage": "launch", "status": "auto", "log_id": "123@2026-12-17 11:22:33",
+  "run": {
+    "by": "run", "app": 77, "protium": "0.7.2", "end": "crash",
+    "log_id": "123@2026-12-17 11:22:33",
+    "compat_signals": ["Graphics", "modern-gl"], "settings": {"env": []}
+  }
+}
+```
+
+Use a nonempty placeholder list when the fixture has custom environment
+values. The adapter does not copy them into the report. Automatic status
+maps abort, crash and hang to failure at the supplied stage. An ordinary
+end stays untested without an explicit observation. A missing or conflicting
+signal leaves the likely cause unknown. A record without log_id cannot be
+paired safely. Continue using the original manual steps for these cases.
+Identity comparisons rely on the tester providing a trustworthy association.
+The classifier infers a likely area and cannot prove the underlying cause.
