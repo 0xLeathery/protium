@@ -161,3 +161,40 @@ The fixture removes its own synthetic log before refreshing and verifies
 that the refresh leaves its files unchanged. The native UI still needs
 a Mac build and a visual check. Failures before the recorder starts
 continue to use the separate preflight reader.
+
+## Pre-launch checks and one-time recovery
+
+The launcher identifies failures before a game can produce a session record. Check
+the existing launch log for `Protium preflight failed` and the error immediately
+after it. Steam files, the client process, game files, Wine startup and missing
+Windows Steam DLLs are checked at their normal launch steps. A category identifies
+the failed check. It cannot establish entitlement, successful login or gameplay.
+
+Recovery prompts are off by default. In a disposable test environment only, pass
+`PROTIUM_PREFLIGHT_RECOVERY=1` to the launcher process for one launch. Do not save
+it in game settings. This enables prompts only. Cancel is the default. A timeout
+(60 seconds), unavailable dialog or unexpected reply stops the launch.
+
+- **Check Steam Once** repeats the client check once after you start Steam yourself.
+  Nothing opens, closes or signs into Steam on your behalf.
+- **Use Bundled Wine Once** is available only for a missing configured runtime,
+  the expected app bundle layout and an absent Windows prefix. Approval selects
+  that runtime for this launch. A changed binary identity or a newly created prefix
+  blocks the switch. Existing prefixes are never migrated by this action.
+- Other failures stop with diagnostics. Review them manually.
+
+To return to normal, omit the flag on the next invocation. No approval or runtime
+choice is saved. A pending detailed log remains queued for an ordinary launch.
+Normal first launch can create a prefix and install game components. These effects
+are not undone when the runtime override expires. Use disposable data.
+
+Run the isolated replay from the repository root:
+
+```sh
+python3 -IB -m unittest discover -s macos/tests -p test_prelaunch_recovery.py
+```
+
+It copies the launcher into a temporary bundle, simulates Steam and dialog replies,
+checks settings bytes, inode and modification time, and stops before invoking Wine.
+macOS also compiles the prompt without displaying it. This does not verify a live
+dialog, Wine startup or a game.

@@ -3940,9 +3940,18 @@ GAME_CHOICES = {
 GAME_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)")
 
 
-def game_settings():
+def game_settings(strict=False):
     """{app id: {name: value}}, without what this version does not know."""
-    kept = json_file(GAME_SETTINGS, {})
+    if strict:
+        try:
+            with open(GAME_SETTINGS, encoding="utf-8") as source:
+                kept = json.load(source)
+        except FileNotFoundError:
+            kept = {}
+        if not isinstance(kept, dict):
+            raise ValueError("invalid game settings")
+    else:
+        kept = json_file(GAME_SETTINGS, {})
     out = {}
     for key, values in (kept.items() if isinstance(kept, dict) else []):
         if not key.isdigit() or not isinstance(values, dict):
@@ -3998,13 +4007,17 @@ def cmd_game(appid, args):
     steamplay-run.sh (--env, which also uses up a "detailed log for the next start") and for the
     app (--json). Full resolution is not among them: it is one setting for every game (see
     cmd_hires), and --env only passes it on."""
-    settings = game_settings()
+    settings = game_settings(strict=args == ["--peek-env"])
     mine = settings.get(appid, {})
-    if args == ["--env"]:
+    if args in (["--env"], ["--peek-env"]):
+        if args == ["--peek-env"]:
+            # Leave a requested detailed log for the next ordinary launch.
+            settings = {appid: {k: v for k, v in mine.items() if k != "debuglog"}}
+            mine = settings[appid]
         for name, value in game_exports(appid, settings):
             print("export %s=%s" % (name, shlex.quote(value)))
         print('export WINE_MAC_RETINA="${WINE_MAC_RETINA:-%s}"' % HIRES_STATES[hires_setting()])
-        if "debuglog" in mine:
+        if args == ["--env"] and "debuglog" in mine:
             del mine["debuglog"]
             settings[appid] = mine
             write_game_settings(settings)
@@ -6129,7 +6142,7 @@ def main(argv):
     elif argv == ["hires"] or (len(argv) == 2 and argv[0] == "hires" and (argv[1] in HIRES_STATES or argv[1] == "--value")):
         sys.exit(cmd_hires(argv[1] if len(argv) > 1 else None))
     elif len(argv) >= 2 and argv[0] == "game" and argv[1].isdigit() \
-            and (argv[2:] in ([], ["--env"], ["--json"], ["reset"], ["fresh"], ["components"], ["report"], ["report", "--json"])
+            and (argv[2:] in ([], ["--env"], ["--peek-env"], ["--json"], ["reset"], ["fresh"], ["components"], ["report"], ["report", "--json"])
                  or (len(argv) == 5 and argv[2] == "set")):
         sys.exit(cmd_game(int(argv[1]), argv[2:]))
     elif argv in (["leftovers"], ["leftovers", "--json"]):

@@ -116,6 +116,36 @@ failed=
 trap 'failed="line $LINENO: $BASH_COMMAND"' ERR
 trap 'status=$?; [ $status -eq 0 ] || echo "steamplay-run.sh: error: the game was not started: a step failed (status $status${failed:+, $failed})" >&2' EXIT
 
+# Early failures happen before record --after. Emit only a fixed category here.
+# Keep the existing detailed error for the offline preflight reader.
+preflight_stop() {
+    local category=$1
+    shift
+    log "Protium preflight failed ($category)"
+    die "$@"
+}
+
+# Showing a prompt never grants permission. Require the exact affirmative answer
+# from this dialog. No persisted decision, fallback on errors or unattended retry.
+approve_once() {
+    local action=$1 message=$2 answer
+    [ "$offer_recovery" = 1 ] || return 1
+    answer=$(/usr/bin/osascript - "$action" "Steam app $appid. $message" 2>/dev/null <<'APPLESCRIPT'
+on run argv
+    set actionLabel to item 1 of argv
+    set promptResult to display dialog (item 2 of argv) with title "Protium" buttons {"Cancel", actionLabel} default button "Cancel" cancel button "Cancel" giving up after 60
+    if gave up of promptResult then return "Cancel"
+    return button returned of promptResult
+end run
+APPLESCRIPT
+    ) || return 1
+    [ "$answer" = "$action" ]
+}
+
+# Snapshot the launcher's opt-in before any per-game exports are evaluated.
+readonly offer_recovery=${PROTIUM_PREFLIGHT_RECOVERY:-0}
+readonly bundled_runtime="$app_support/runtime"
+
 # Waits for this prefix's wineserver, but no longer than $1 seconds: macOS has no timeout(1), and a
 # session Steam's Stop left behind must not hold the next start for good. Returns 0 when the
 # server ended in time.
@@ -176,19 +206,24 @@ if [ -n "${STEAM_COMPAT_DATA_PATH:-}${STEAMPLAY_LOG:-}" ]; then
     start_log "${STEAM_COMPAT_DATA_PATH:-}"
 fi
 CLIENT_DIR="$STEAM_ROOT/Steam.AppBundle/Steam/Contents/MacOS"
-[ -f "$CLIENT_DIR/steamclient.dylib" ] || die "no steamclient.dylib in $CLIENT_DIR"
-pgrep -f steam_osx >/dev/null || die "Mac Steam is not running; start it and sign in first"
+[ -f "$CLIENT_DIR/steamclient.dylib" ] || preflight_stop Steam "no steamclient.dylib in $CLIENT_DIR"
+if ! pgrep -f steam_osx >/dev/null; then
+    log "Protium preflight detected unavailable Steam"
+    approve_once "Check Steam Once" "Steam is unavailable. Start Steam and sign in yourself, then check again to continue this launch. Protium will not open or close Steam." &&
+        pgrep -f steam_osx >/dev/null ||
+        preflight_stop Steam "Mac Steam is not running; start it and sign in first"
+fi
 
 # The library that holds the app: the one whose steamapps has its manifest
 library=
 while IFS= read -r path; do
     [ -f "$path/steamapps/appmanifest_$appid.acf" ] && { library=$path; break; }
 done < <(sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' "$STEAM_ROOT/steamapps/libraryfolders.vdf")
-[ -n "$library" ] || die "app $appid is not installed in any Steam library"
+[ -n "$library" ] || preflight_stop Steam "app $appid is not installed in any Steam library"
 manifest="$library/steamapps/appmanifest_$appid.acf"
 installdir=$(sed -n 's/^[[:space:]]*"installdir"[[:space:]]*"\(.*\)"$/\1/p' "$manifest")
 game_dir="$library/steamapps/common/$installdir"
-[ -d "$game_dir" ] || die "no install folder $game_dir"
+[ -d "$game_dir" ] || preflight_stop Steam "no install folder $game_dir"
 
 # A game Steam starts through another store's app gets an address instead of a program, e.g.
 # "link2ea://launchgame/1237970?platform=steam&theme=tf2" for an EA game (issue 1, Titanfall 2).
@@ -204,15 +239,20 @@ else
           ! -iname 'unins*' -exec stat -f '%z %N' {} + | sort -rn | head -1 | cut -d' ' -f2-)
 fi
 if [ -z "$url" ] && [ ! -f "$exe" ]; then
-    if [ -n "${GAME_EXE:-}" ]; then die "the game's executable is missing: $exe"; fi
-    die "no game executable in $game_dir (set GAME_EXE)"
+    if [ -n "${GAME_EXE:-}" ]; then preflight_stop Steam "the game's executable is missing: $exe"; fi
+    preflight_stop Steam "no game executable in $game_dir (set GAME_EXE)"
 fi
 
 # Steam Play names the game's compatibility data folder itself; it is the same one
 compat=${STEAM_COMPAT_DATA_PATH:-"$library/steamapps/compatdata/$appid"}
 prefix="$compat/pfx"
 [ -n "$logfile" ] || start_log "$compat"
-mkdir -p "$prefix"
+if [ "$offer_recovery" = 1 ]; then
+    mkdir -p "$compat"
+    readonly prefix
+else
+    mkdir -p "$prefix"
+fi
 export WINEPREFIX="$prefix"
 export STEAM_COMPAT_DATA_PATH="$compat"
 export STEAM_COMPAT_CLIENT_INSTALL_PATH="$CLIENT_DIR"
@@ -225,10 +265,15 @@ export SteamAppId=$appid SteamGameId=$appid SteamOverlayGameId=$appid
 # prefix have to get the same answer: so it is one setting for every game, set here before
 # anything of Wine's starts.
 game_set_text=
-if game_exports=$("$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" game "$appid" --env 2>/dev/null); then
+game_env_mode=--env
+# Recovery must not consume a pending one-shot logging preference.
+if [ "$offer_recovery" = 1 ]; then game_env_mode=--peek-env; fi
+if game_exports=$("$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" game "$appid" "$game_env_mode" 2>/dev/null); then
     eval "$game_exports"
     # for the record of the run: the game's own settings, without the one every game has
     game_set_text=$(printf '%s\n' "$game_exports" | sed -e '/^export WINE_MAC_RETINA=/d' -e 's/^export //')
+elif [ "$offer_recovery" = 1 ]; then
+    preflight_stop Settings "could not read game settings safely"
 fi
 export WINE_MAC_RETINA="${WINE_MAC_RETINA:-auto}"
 # macOS's Metal performance HUD, for every game while "macos/steamplay hud on" has left its file
@@ -257,7 +302,36 @@ if [ -f "$game_env" ]; then
 fi
 # Either settings source can select another Wine. Use that same Wine for the support MSI
 # and the .NET default. An explicit DLL override (even an empty one) still wins.
-[ -x "$WINE_INSTALL/bin/wine" ] || die "no Wine in $WINE_INSTALL"
+bundled_wine_id() {
+    # bundle-wine.sh ships a relative link into wine.app. Reject redirects.
+    local target=lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine root
+    [[ "$SCRIPT_DIR" == *.app/Contents/Resources/steamplay ]] || return 1
+    root=$(cd -P "$bundled_runtime" && pwd -P) || return 1
+    [ "$root" = "${SCRIPT_DIR%/Resources/steamplay}/SharedSupport/runtime" ] &&
+        [ ! -L "$root/bin" ] && [ "$(readlink "$root/bin/wine")" = "../$target" ] &&
+        [ "$(cd -P "$root/${target%/*}" && pwd -P)" = "$root/${target%/*}" ] &&
+        [ ! -L "$root/$target" ] && [ -f "$root/$target" ] && [ -x "$root/$target" ] &&
+        stat -f %i "$root/$target"
+}
+
+if [ ! -x "$WINE_INSTALL/bin/wine" ] || [ ! -f "$WINE_INSTALL/bin/wine" ]; then
+    log "Protium preflight detected missing Wine"
+    # Never migrate an existing prefix, even an empty directory or dangling link.
+    # Fail closed if another launcher wins the race while the dialog is open.
+    if [ "$offer_recovery" = 1 ] && [ "$WINEPREFIX" = "$prefix" ] && [ ! -e "$prefix" ] && [ ! -L "$prefix" ] &&
+        wine_id=$(bundled_wine_id) && [ -n "$wine_id" ] &&
+        approve_once "Use Bundled Wine Once" "The configured Wine is unavailable. Use Protium's bundled Wine for this launch only? A normal first launch creates a Windows prefix and may install game components. Your saved Wine selection will not change."; then
+        [ ! -x "$WINE_INSTALL/bin/wine" ] && [ "$(bundled_wine_id)" = "$wine_id" ] &&
+            mkdir "$prefix" ||
+            preflight_stop Wine "the runtime or prefix changed during approval; retry the launch"
+        WINE_INSTALL=$(cd "$bundled_runtime" && pwd)
+        log "Protium preflight using bundled Wine for this launch only"
+    else
+        preflight_stop Wine "no Wine in $WINE_INSTALL"
+    fi
+elif [ "$offer_recovery" = 1 ]; then
+    mkdir -p "$prefix"
+fi
 mono_support="$WINE_INSTALL/share/wine/mono/wine-mono/support/winemono-support.msi"
 if [ -f "$mono_support" ]; then
     export WINEDLLOVERRIDES="${WINEDLLOVERRIDES-mshtml=}"
@@ -330,7 +404,7 @@ fi
 
 if [ ! -f "$prefix/system.reg" ]; then
     log "creating the prefix in $prefix"
-    "$WINE_INSTALL/bin/wine" wineboot -u >&3 2>&3 3>&- || die "wineboot failed in $prefix (what it said is above)"
+    "$WINE_INSTALL/bin/wine" wineboot -u >&3 2>&3 3>&- || preflight_stop Wine "wineboot failed in $prefix (what it said is above)"
 fi
 # Wine Mono's support package (the .NET Framework's registry entries and stand-in files) goes
 # into each prefix once, and again when the runtime brings a different one: a prefix made with
@@ -421,7 +495,7 @@ steam_in_pfx="$prefix/drive_c/Program Files (x86)/Steam"
 mkdir -p "$steam_in_pfx"
 for dll in steamclient.dll steamclient64.dll; do
     [ -f "$steam_in_pfx/$dll" ] && continue
-    [ -f "$WIN_STEAM_DLLS/$dll" ] || die "no $dll in $WIN_STEAM_DLLS: copy Valve's Windows steamclient.dll and" \
+    [ -f "$WIN_STEAM_DLLS/$dll" ] || preflight_stop Dependencies "no $dll in $WIN_STEAM_DLLS: copy Valve's Windows steamclient.dll and" \
         "steamclient64.dll there from the top folder of a Windows Steam install, or set WIN_STEAM_DLLS"
     cp "$WIN_STEAM_DLLS/$dll" "$steam_in_pfx/$dll"
 done

@@ -34,6 +34,11 @@ GL = re.compile(r"\brequires OpenGL (?:3\.[0-3]|4\.[0-6])(?![\w.])", re.I)
 
 # Match launcher-owned diagnostics, not unrelated Wine warnings in the prefix.
 EARLY_ERRORS = (
+    ("no steamclient.dylib in ", "Steam"),
+    ("no install folder ", "Steam"),
+    ("the game's executable is missing: ", "Steam"),
+    ("no game executable in ", "Steam"),
+    ("the runtime or prefix changed during approval", "Wine"),
     ("Mac Steam is not running", "Steam"),
     ("no Wine in ", "Wine"),
     ("wineboot failed in ", "Wine"),
@@ -51,6 +56,8 @@ def preflight_signals(text):
     for line in text.splitlines():
         if line.startswith("steamplay-run.sh: error: "):
             # A terminal startup error explains the stop even if an earlier installer failed.
+            if re.fullmatch(r"steamplay-run.sh: error: app [0-9]+ is not installed in any Steam library", line):
+                return ["Steam"]
             for prefix, area in EARLY_ERRORS:
                 if line.startswith("steamplay-run.sh: error: " + prefix):
                     return [area]
