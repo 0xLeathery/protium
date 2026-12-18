@@ -121,6 +121,82 @@ def diagnostic(record, step):
             "empty_env": isinstance(settings, dict) and settings.get("env") == []}
 
 
+# These are loaded modules, not requirements or proof of the cause of a crash.
+MODULES = {"d3d9": "D3D9", "d3d10": "D3D10", "d3d11": "D3D11", "d3d12": "D3D12",
+           "opengl": "OpenGL", "vulkan": "Vulkan", "dotnet": ".NET"}
+
+
+def incident(app, version, row):
+    """Project an identified recorder row into a small, non-sensitive diagnostic."""
+    if (not isinstance(row, dict) or row.get("by") != "run" or row.get("protium") != version
+            or not isinstance(row.get("loaded", []), list)):
+        return None
+    try:
+        data = diagnostic({"game": str(app), "protium": version},
+                          {"stage": "launch", "run": row, "log_id": row.get("log_id")})
+    except ValueError:
+        return None
+    end = data["end"]
+    if end == "ended":
+        return None
+    # A lock wait can happen during a playable cutscene.
+    if end == "hang":
+        return {"end": end, "area": "Unknown", "modules": [],
+                "message": "The recorder saw a long wait. Check whether the game actually stopped responding."}
+    modules = [label for key, label in MODULES.items() if key in row.get("loaded", [])]
+    area = classify_labels(data["signals"])
+    message = {"crash": "The last recorded session crashed.", "abort": "The last recorded session aborted.",
+               "preflight failure": "Startup failed before the game opened."}[end]
+    if area in RULES:
+        message += " Possible cause — %s. %s" % (area, RULES[area][1])
+    else:
+        message += " Cause unclear. Review the game log before changing settings."
+    if modules:
+        message += " Loaded " + ", ".join(modules) + "."
+    return {"end": end, "area": area, "modules": modules, "message": message}
+
+
+def launch_insights(histories, version):
+    """Summarize recorded outcomes without opening game files or changing preferences.
+
+    A newer verdict, healthy session or missing identity ends a pattern. Only
+    compare distinct sessions with matching recorded settings on this version.
+    """
+    if not isinstance(version, str) or not version:
+        return {}
+    insights, groups = {}, {}
+    for app, rows in histories.items():
+        if not rows:
+            continue
+        latest = rows[-1]
+        item = incident(app, version, latest)
+        if not item:
+            continue
+        insights[app] = item
+        if item["area"] == "Unknown":
+            continue
+        settings = latest.get("settings")
+        if not isinstance(settings, dict) or not isinstance(settings.get("env"), list):
+            continue
+        fingerprint = (item["end"], item["area"], tuple(item["modules"]),
+                       json.dumps(settings, sort_keys=True))
+        groups.setdefault(fingerprint, []).append(app)
+        identities = {latest["log_id"]}
+        for row in reversed(rows[:-1]):
+            previous = incident(app, version, row)
+            if (not previous or row.get("settings") != settings
+                    or (previous["end"], previous["area"], tuple(previous["modules"])) != fingerprint[:3]):
+                break
+            identities.add(row["log_id"])
+        if len(identities) > 1:
+            item["message"] += " Same pattern in %d recorded sessions." % len(identities)
+    for apps in groups.values():
+        if len(apps) > 1:
+            for app in apps:
+                insights[app]["message"] += " Similar evidence across %d games." % len(apps)
+    return insights
+
+
 @contextmanager
 def runtime_trial(result, environment, exports):
     """Apply the existing launcher export to a disposable dictionary only."""
