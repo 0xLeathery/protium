@@ -92,9 +92,13 @@ RETRY_EVENTS = re.compile(
 def signals(text, *, game_only=False):
     """Reduce each line to fixed labels. Never retain paths, IDs or matched text."""
     found = set() if game_only else set(preflight_signals(text))
+    modern_gl = False
     device_failed = False
     failed_logins = set()
     for line in text.splitlines():
+        if re.search(r"\bRetry succeeded\. Rendering normally\b|\bOpenGL\b.*\b(?:resolved|fixed|"
+                     r"initialized successfully|no longer required|not required|retry succeeded)\b", line, re.I):
+            modern_gl = False
         if re.search(r"\b(no longer|not missing|no missing|resolved|fixed|not required|did not fail)\b", line, re.I):
             continue
         for event in RETRY_EVENTS.finditer(line):
@@ -113,7 +117,9 @@ def signals(text, *, game_only=False):
         if (GL.search(line) and not re.search(
                 r"\b(never|not|no|doesn['’]t|optional(?:ly)?|plugin|plug-in|recommended|"
                 r"loaded|succeeded|only for|if enabled|unless)\b", line, re.I)):
-            found.update(("Graphics", "modern-gl"))
+            modern_gl = True
+    if modern_gl:
+        found.update(("Graphics", "modern-gl"))
     if device_failed:
         found.add("Graphics")
     if failed_logins:

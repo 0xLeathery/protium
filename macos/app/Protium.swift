@@ -33,6 +33,11 @@ struct CompatibilitySummary: Decodable {
     struct Comparison: Decodable {
         let version, stage, previous, classification, confidence: String
     }
+    struct Recommendation: Decodable {
+        let rule_id, confidence, setting, current, suggested, execution: String
+        let matching_failures: Int
+    }
+    let recommendation: Recommendation?
     let schema_version: Int
     let app_id, source, status, guidance: String
     let lifecycle: [String: String]
@@ -50,7 +55,7 @@ struct CompatibilitySummary: Decodable {
         return report
     }
 
-    var details: String {
+    func details(allowAdvice: Bool) -> String {
         guard let test = last_test else { return guidance }
         var lines = ["Last imported test • \(test.observed_at.prefix(10)) UTC • \(test.verification)",
                      "Protium \(test.protium_version) • Game build \(test.game_build)",
@@ -73,7 +78,17 @@ struct CompatibilitySummary: Decodable {
         if let c = comparison {
             lines.append("Protium \(c.version) • \(c.stage) \(c.previous) • \(c.confidence) comparison confidence")
         }
-        lines.append("\n\(guidance)")
+        if allowAdvice, let r = recommendation, r.rule_id == "graphics.modern_opengl.v1",
+           r.setting == "opengl", r.current == "default", r.suggested == "new",
+           r.execution == "recommendation_only", r.confidence == "medium", r.matching_failures >= 2,
+           failure?.category == "Graphics", status == "Needs attention" || status == "Possible regression" {
+            lines.append("\nSuggested test • Medium confidence")
+            lines.append("\(r.matching_failures) consecutive failures reported a newer OpenGL requirement.")
+            lines.append("In Games, turn on “Give this game a newer OpenGL” and repeat the failed step.")
+            lines.append("To undo, turn that option off again. No settings have changed. This suggestion is unverified.")
+        } else {
+            lines.append("\n\(guidance)")
+        }
         return lines.joined(separator: "\n")
     }
 }
@@ -830,13 +845,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         runQuiet(["compatibility", "summary", String(game.app), "--json"]) { status, text in
             self.compatibilityButton.isEnabled = true
             self.compatibilityButton.title = "Compatibility…"
-            guard self.window.isVisible, self.selectedGame?.app == game.app,
-                  self.selectedGame?.runsAs != "mac", self.tabs.selectedTabViewItem === self.tabs.tabViewItem(at: 0) else { return }
+            guard self.window.isVisible, let selected = self.selectedGame, selected.app == game.app,
+                  selected.runsAs == "windows", self.tabs.selectedTabViewItem === self.tabs.tabViewItem(at: 0) else { return }
             guard status == 0, let report = CompatibilitySummary.read(Data(text.utf8), for: game.app) else {
                 _ = self.alert("Compatibility unavailable", "The local evidence could not be checked. You can still use the game as usual.")
                 return
             }
-            _ = self.alert("\(game.name) — \(report.status)", report.details)
+            let eligible = selected.settings.isEmpty && !selected.envFile && selected.windowsBuild
+                && selected.choice != "unconfirmed" && self.shown.guardWarning.isEmpty
+                && self.extraText.string.isEmpty && self.openglCheckbox.state == .off
+                && !self.shown.running.contains(where: { $0.app == selected.app })
+            _ = self.alert("\(game.name) — \(report.status)", report.details(allowAdvice: eligible))
         }
     }
 
@@ -1900,7 +1919,7 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--compatibilit
     guard let id = Int(CommandLine.arguments[2]),
           let report = CompatibilitySummary.read(FileHandle.standardInput.readDataToEndOfFile(), for: id) else { exit(65) }
     print(report.status)
-    print(report.details)
+    print(report.details(allowAdvice: true))
     exit(0)
 }
 

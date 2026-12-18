@@ -27,6 +27,8 @@ DIAGNOSTICS = {
 }
 # Explicit method names prevent an empty discovery run from reporting success.
 SUITES = {
+    "runtime-recommendations": ("test_recommendations", "Recommendations", (
+        "streak", "stages_and_conflicts", "preserve_choices", "old_projection", "recovered_or_optional")),
     "player-summary": ("test_summary", "Summary", (
         "absent_and_synthetic", "lifecycle_and_conflicts", "regression_and_repeats",
         "mismatches_and_downgrade", "fingerprint_and_blocked", "corrupt_store", "large_library")),

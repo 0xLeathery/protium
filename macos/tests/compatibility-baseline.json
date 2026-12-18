@@ -23,6 +23,7 @@
     "launcher-retry": {"expected": "Unknown"},
     "optional-gl": {"expected": "Unknown"},
     "fake-launcher": {"expected": "pass"},
+    "runtime-recommendations": {"expected": "pass"},
     "player-summary": {"expected": "pass"},
     "storage": {"expected": "pass"},
     "intelligence": {"expected": "pass"},

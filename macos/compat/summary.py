@@ -45,7 +45,18 @@ def comparison(history, latest, stage, stages):
     return None
 
 
-def summary(app, history, rows, checker):
+def summary(app, history, rows, checker, current=None):
+    report = observation_summary(app, history, rows, checker)
+    try:
+        rules = runpy.run_path(str(Path(__file__).with_name("recommendations.py")))
+        suggestion, reason = rules["evaluate"](report, history, current)
+    except (ImportError, OSError, ValueError, KeyError, TypeError, RecursionError, SyntaxError):
+        # Optional advice must never prevent reviewing an existing observation.
+        suggestion, reason = None, "recommendation_unavailable"
+    return dict(report, recommendation=suggestion, suppression_reason=reason)
+
+
+def observation_summary(app, history, rows, checker):
     stages = tuple(checker["STAGES"])
     result = dict(schema_version=1, app_id=app, source="observed", status="Untested",
                   lifecycle=dict.fromkeys(stages, "untested"), last_test=None, fingerprint=None,

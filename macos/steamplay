@@ -5154,6 +5154,70 @@ def own_log(logfile, inode):
     return None
 
 
+def recommendation_state(app, build, version):
+    """Return a suppression reason or None. Never invoke launch, cleanup or settings writers."""
+    if version != protium_version():
+        return "version_mismatch"
+    if "WINE_USE_EGL" in os.environ or game_exports(app, {app: {"opengl": "new"}}) != [("WINE_USE_EGL", "1")]:
+        return "runtime_override"
+
+    def present(path):
+        try:
+            os.lstat(path)
+            return True
+        except FileNotFoundError:
+            return False
+
+    if present(os.path.join(RUNNING_DIR, "%d.json" % app)):
+        return "running_marker"
+    if present(choice_marker(app)) or present(choice_marker(None)) or read_choices(strict=True).get(app) == "native":
+        return "unconfirmed_or_native"
+    if present(os.path.join(HOME_DIR, "env.%d" % app)):
+        return "manual_settings"
+    if present(GAME_SETTINGS):
+        # The normal reader filters unknown values. For suggestions, fail closed.
+        def unique(pairs):
+            if len(dict(pairs)) != len(pairs):
+                raise ValueError("duplicate setting")
+            return dict(pairs)
+        settings = json.loads(read_config(GAME_SETTINGS), object_pairs_hook=unique)
+        if not isinstance(settings, dict) or any(not k.isdecimal() or str(int(k)) != k for k in settings):
+            return "settings_unavailable"
+        mine = settings.get(str(app), {})
+        if mine != {}:
+            return "already_enabled" if isinstance(mine, dict) and mine.get("opengl") == "new" else "custom_settings"
+
+    def one(pairs, key):
+        matches = [v for k, v in pairs if k.casefold() == key.casefold()]
+        if len(matches) != 1:
+            raise ValueError("ambiguous Steam state")
+        return matches[0]
+
+    mapping = vdf_parse(read_config(os.path.join(STEAM_ROOT, "config", "config.vdf")), {})
+    for key in ("InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"):
+        mapping = one(mapping, key)
+    tool = str(app) if any(k == str(app) for k, _ in mapping) else "0"
+    if one(one(mapping, tool), "name") != PROTON:
+        return "other_tool"
+
+    # Read the selected app's manifests only. No executable or game directory scan.
+    folders = vdf_parse(read_config(os.path.join(STEAM_ROOT, "steamapps", "libraryfolders.vdf")), {})
+    found = []
+    for index, library in one(folders, "libraryfolders"):
+        if not index.isdecimal():
+            continue
+        root = one(library, "path")
+        if not os.path.isabs(root):
+            return "invalid_library"
+        path = os.path.join(root, "steamapps", "appmanifest_%d.acf" % app)
+        if present(path):
+            state = one(vdf_parse(read_config(path), {}), "AppState")
+            found.append((one(state, "appid"), one(state, "buildid")))
+    if found != [(str(app), build)]:
+        return "build_mismatch"
+    return None
+
+
 def compatibility_module():
     import runpy
     return runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "check.py"))
@@ -6095,7 +6159,7 @@ def main(argv):
         module = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "profiles.py")
         try:
             import sqlite3
-            result = runpy.run_path(module)["command"](argv[1:], HOME_DIR, compatibility_module())
+            result = runpy.run_path(module)["command"](argv[1:], HOME_DIR, compatibility_module(), recommendation_state)
         except ImportError:
             raise SystemExit('{"error":"SQLite support unavailable"}')
         except (OSError, sqlite3.Error):
