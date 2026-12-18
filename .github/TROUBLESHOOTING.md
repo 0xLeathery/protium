@@ -28,9 +28,11 @@ If the failure is hard to reproduce, [save the log](#capture-a-useful-log) befor
 4. Click **Status**. If setup succeeded, reopen Steam and check the game's library page.
    If setup still fails, **Diagnostics** lists the Steam files Protium couldn't find.
 
-If Steam keeps closing at startup, check the status message before retrying. Protium's
-background helper can stop and restart Steam to protect Windows installations when Steam
-loses its compatibility settings. [How the helper works](../macos/ARCHITECTURE.md#steam-setup)
+If Protium cannot verify Steam's tools, Windows installations may be at risk.
+Quit Steam normally. Check **Status** and your build choices before **Repair**.
+The updated helper warns and leaves Steam alone. An older helper can still close and
+reopen Steam until migration finishes. Keep Steam closed through any requested macOS
+sign-out and sign-in. [Check the helper and recover settings](../macos/GUARD_RECOVERY.md).
 
 ## Check the launcher
 
