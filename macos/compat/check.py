@@ -17,9 +17,9 @@ RULES = {
     "Steam": (r"no subscription|missing depot|install button disabled", "Check entitlement and the selected build."),
     "Wine": (r"wine: could not load kernel32|wineserver: version mismatch|wine: version mismatch", "Check the Wine runtime version."),
     "FEX": (r"FEX(?:Core)?: (?:fatal|unsupported opcode)", "Compare the translator version and CPU settings."),
-    "Graphics": (r"DXMT: device creation failed|VK_ERROR_DEVICE_LOST|requires OpenGL [34]\.[0-9]", "Check the renderer and compare default settings."),
+    "Graphics": (r"DXMT: device creation failed|VK_ERROR_DEVICE_LOST", "Check the renderer and compare default settings."),
     "Dependencies": (r"(?:vcruntime140(?:_1)?|msvcp140)\.dll (?:missing|not found)|err:module:import_dll Library [\w.-]+\.dll .{0,240}not found|\.NET runtime missing", "Verify the required runtime and version."),
-    "External launcher": (r"(?:EA app|Ubisoft Connect|Rockstar Launcher): (?:login failed|authentication failed)", "Check the launcher sign-in separately."),
+    "External launcher": (r"(?:EA app|Ubisoft Connect|Rockstar Launcher): (?:login failed|authentication failed)", "Check the launcher installation and sign-in separately."),
 }
 FIELDS = ("game", "game_build", "protium", "mac", "os", "scenario", "settings")
 
@@ -32,17 +32,59 @@ def require(value):
 GL = re.compile(r"\brequires OpenGL (?:3\.[0-3]|4\.[0-6])(?![\w.])", re.I)
 
 
-def signals(text):
-    """Reduce each line to fixed labels. Never retain paths, IDs or matched text."""
+# Match launcher-owned diagnostics, not unrelated Wine warnings in the prefix.
+EARLY_ERRORS = (
+    ("Mac Steam is not running", "Steam"),
+    ("no Wine in ", "Wine"),
+    ("wineboot failed in ", "Wine"),
+    ("no steamclient.dll in ", "Dependencies"),
+    ("no steamclient64.dll in ", "Dependencies"),
+)
+INSTALL = re.compile(r"install script: (.{1,160}?): (.*)")
+EA = re.compile(r'(?:.*[\\/])?EAappInstaller\.exe(?:\s|$)', re.I)
+
+
+def preflight_signals(text):
+    """Pair each install status with its named command, consuming it exactly once."""
+    pending = {}
     found = set()
+    for line in text.splitlines():
+        if line.startswith("steamplay-run.sh: error: "):
+            # A terminal startup error explains the stop even if an earlier installer failed.
+            for prefix, area in EARLY_ERRORS:
+                if line.startswith("steamplay-run.sh: error: " + prefix):
+                    return [area]
+        match = INSTALL.fullmatch(line)
+        if not match:
+            continue
+        name, detail = match.groups()
+        exit_code = re.fullmatch(r"exit (-?\d{1,10})", detail)
+        if exit_code or re.fullmatch(r"stopped after \d+ s", detail):
+            program = pending.pop(name, None)
+            # Match the installer's reboot success codes and their Unix low bytes.
+            if exit_code and int(exit_code[1]) in (0, 3010, 1641, 194, 105):
+                continue
+            if program:
+                found.add("External launcher" if EA.match(program) else "Dependencies")
+        elif not detail.startswith(("no ", "waiting for ")):
+            pending[name] = detail
+    return sorted(found)
+
+
+def signals(text, *, game_only=False):
+    """Reduce each line to fixed labels. Never retain paths, IDs or matched text."""
+    found = set() if game_only else set(preflight_signals(text))
     for line in text.splitlines():
         if re.search(r"\b(no longer|not missing|no missing|resolved|fixed|not required|did not fail)\b", line, re.I):
             continue
         for name, (pattern, _) in RULES.items():
             if re.search(pattern, line, re.I):
                 found.add(name)
-        if GL.search(line):
-            found.add("modern-gl")
+        # A capability string or an optional component is not a game requirement.
+        if (GL.search(line) and not re.search(
+                r"\b(never|not|no|doesn['’]t|optional(?:ly)?|plugin|plug-in|recommended|"
+                r"loaded|succeeded|only for|if enabled|unless)\b", line, re.I)):
+            found.update(("Graphics", "modern-gl"))
     return sorted(found)
 
 
@@ -63,13 +105,19 @@ def diagnostic(record, step):
             and str(run["app"]) == record["game"] and run.get("protium") == record["protium"])
     require(isinstance(step.get("log_id"), str) and step["log_id"] == run.get("log_id")
             and re.fullmatch(r"[0-9]+@\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", step["log_id"]))
-    require(run.get("end") in ("ended", "hang", "abort", "crash"))
+    require(run.get("end") in ("ended", "hang", "abort", "crash")
+            or (run.get("end") == "preflight" and run.get("compat_preflight") is True))
     labels = run.get("compat_signals", [])
     require(isinstance(labels, list) and all(isinstance(x, str) and (x in RULES or x == "modern-gl")
                                              for x in labels))
     require("modern-gl" not in labels or "Graphics" in labels)
+    early = run.get("compat_preflight", False)
+    require(type(early) is bool)
+    if early:
+        require(step["stage"] in ("launch", "relaunch") and labels
+                and set(labels) <= {"Steam", "Wine", "Dependencies", "External launcher"})
     settings = run.get("settings")
-    return {"end": run["end"], "signals": sorted(set(labels)),
+    return {"end": "preflight failure" if early else run["end"], "signals": sorted(set(labels)),
             "empty_env": isinstance(settings, dict) and settings.get("env") == []}
 
 

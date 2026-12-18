@@ -75,8 +75,9 @@ environment prevents a recommendation for attached runs.
 
 **Recorder contract.** The optional PROTIUM_COMPAT_DIAGNOSTICS=1 flag on
 the recorder adds compat_signals to local run rows when the header and
-last game marker match the app. Only the last 65,536 characters after
-that marker are classified. The new field contains fixed labels only.
+single game marker match the app. Only the last 65,536 characters after
+that marker are classified as game evidence. Earlier installer failures
+are recorded separately in compat_install. The new field contains fixed labels only.
 Existing deployments and the public report schema are unchanged by default.
 Never share results.jsonl or private launch logs.
 
@@ -104,3 +105,29 @@ signal leaves the likely cause unknown. A record without log_id cannot be
 paired safely. Continue using the original manual steps for these cases.
 Identity comparisons rely on the tester providing a trustworthy association.
 The classifier infers a likely area and cannot prove the underlying cause.
+
+### Early startup failures
+
+The launcher can stop before the game recorder starts. For a disposable
+fixture, use an explicitly selected log with its original Protium header.
+The following example only reads a synthetic file and prints JSON.
+
+```sh
+trial=$(mktemp -d)
+printf '%s\n' ':: 2026-12-17 11:22:33: Protium 0.7.2, app 77, fixture' \
+    'steamplay-run.sh: error: no Wine in /fixture' > "$trial/fixture.log"
+python3 -IB macos/steamplay compatibility --preflight 77 "$trial/fixture.log"
+```
+
+Expect Wine. The reader rejects mismatched app IDs, combined sessions,
+unrecognized failures and files larger than 1 MiB. It never searches
+Steam folders or writes results. Attach a preflight run only to the matching
+launch or relaunch. An installer observation followed by a game start uses
+the separate installer type, which cannot count as a failed game run.
+
+The parser pairs each installer result with its own command and accepts
+Windows reboot success codes. Missing Wine and wineboot errors point to
+Wine, missing Windows Steam client DLLs and component timeouts to
+Dependencies, and a failed EA installer to External launcher. These are
+diagnostic leads. Negated and optional OpenGL mentions must not trigger
+trials. Only synthetic, default-profile trials can use the OpenGL export.
