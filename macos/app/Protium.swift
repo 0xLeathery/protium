@@ -31,6 +31,7 @@ struct Game {
     let settings: [String: Any]
     let log: String
     let outcome: String
+    let launchDiagnostic: String
     /// when it last ran, "2026-11-29T10:00:00", or "" for a game that never did
     let last: String
     /// what the player last said of it: works, plays-with-problems, menu-only, broken, or ""
@@ -112,7 +113,9 @@ struct Shown {
                               choice: g["choice"] as? String ?? "auto", macBuild: g["mac_build"] as? Bool ?? false,
                               windowsBuild: g["windows_build"] as? Bool ?? true, envFile: g["env_file"] as? Bool ?? false,
                               settings: g["settings"] as? [String: Any] ?? [:], log: g["log"] as? String ?? "",
-                              outcome: g["outcome"] as? String ?? "", last: g["last"] as? String ?? "",
+                              outcome: g["outcome"] as? String ?? "",
+                              launchDiagnostic: (g["launch_diagnostic"] as? [String: Any])?["message"] as? String ?? "",
+                              last: g["last"] as? String ?? "",
                               verdict: g["verdict"] as? String ?? ""))
         }
         for r in o["running"] as? [[String: Any]] ?? [] {
@@ -643,6 +646,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var says = native ? "Steam runs its own Mac version, without Protium." : "Steam runs its Windows version, through Protium."
         if shown.running.contains(where: { $0.app == game.app }) {
             says += " It is running now: a change counts from its next start."
+        } else if !native && !game.launchDiagnostic.isEmpty {
+            says += " " + game.launchDiagnostic
         } else if !game.outcome.isEmpty {
             says += " So far: \(game.outcome)."
         }
