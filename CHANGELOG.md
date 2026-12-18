@@ -15,6 +15,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 - Choose **Include beta updates** in the Protium tab to try signed test builds through
   **Update**. Use **Check Now** to look for a new build at any time. Beta updates start
   off. Turning them off keeps your installed version until a newer stable release arrives.
+- Inspect a Windows game's graphics, engine, CPU and dependency clues with
+  `steamplay fingerprint GAME.exe` without starting the game or changing its settings.
 
 ### Changed
 
