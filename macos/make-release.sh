@@ -201,6 +201,9 @@ rm -rf "$py"/bin/idle* "$py"/bin/pip* "$py"/bin/pydoc* "$py"/lib/tcl* "$py"/lib/
     "$py"/lib/python3.14/lib-dynload/_tkinter*
 "$py/bin/python3" -I -B -c 'import json, plistlib, shlex, hashlib, zipfile, subprocess, zlib' \
     || die "the bundled Python cannot import what steamplay needs"
+# Profiles are optional. Verify the actual bundled interpreter without writing a database.
+"$py/bin/python3" -I -B -c 'import sqlite3; sqlite3.connect(":memory:").close()' \
+    || log "SQLite unavailable: compatibility profile storage will be disabled"
 # Every module is compiled now, before signing, in the form Python uses without looking at dates:
 # a Python that finds no compiled file writes one next to the module, which here is inside the
 # signed app, and a file added there breaks the app's seal. (Releases 0.1.0 and 0.2.0 had only
