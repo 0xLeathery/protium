@@ -198,6 +198,25 @@ class Diagnostics(unittest.TestCase):
                 self.assertNotIn("/fixture", cli.stdout)
         self.assertNotEqual(self.cli("compatibility", "--preflight", "78", str(self.root / "fixture.log")).returncode, 0)
 
+    def test_settings_failure_from_launcher_to_report(self):
+        error = "steamplay-run.sh: error: could not read game settings safely"
+        for text in ("could not read game settings safely", "quoted " + error, error + " yesterday"):
+            self.assertEqual(CHECK["preflight_signals"](text), [])
+        self.capture(error)
+        path = str(self.root / "fixture.log")
+        self.assertNotEqual(self.cli("compatibility", "--preflight", "78", path).returncode, 0)
+        cli = self.cli("compatibility", "--preflight", "77", path)
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        run = json.loads(cli.stdout)
+        self.assertEqual(run["compat_signals"], ["Settings"])
+        self.assertEqual(CHECK["signals"](error, game_only=True), [])
+        with self.assertRaises(ValueError):
+            CHECK["evaluate"](self.attach(dict(run, end="crash", compat_preflight=False)))
+        result = CHECK["evaluate"](self.attach(run))
+        self.assertEqual((result["outcome"], result["area"]), ("fail", "Settings"))
+        self.assertIn("game-settings.json", result["recovery"])
+        self.assertIn("game-settings.json", CHECK["incident"](77, "0.7.2", run)["message"])
+
     def test_installer_status_belongs_to_its_program(self):
         for program, status, expected in [
             ("setup.exe", "stopped after 300 s", "Dependencies"),
