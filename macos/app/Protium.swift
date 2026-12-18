@@ -18,6 +18,66 @@ import UserNotifications
 let steamBundleID = "com.valvesoftware.steam"
 let toolsDir = "/usr/local/share/steam/compatibilitytools.d"
 
+/// One explicit request per player action. Never merge imported tests into live verdicts.
+struct CompatibilitySummary: Decodable {
+    struct Test: Decodable {
+        let game_build, protium_version, observed_at, verification: String
+    }
+    struct Fingerprint: Decodable {
+        let engines, graphics, dependencies, requirements: [String]
+        let architecture: String
+    }
+    struct Failure: Decodable {
+        let stage, category, confidence: String
+    }
+    struct Comparison: Decodable {
+        let version, stage, previous, classification, confidence: String
+    }
+    let schema_version: Int
+    let app_id, source, status, guidance: String
+    let lifecycle: [String: String]
+    let last_test: Test?
+    let fingerprint: Fingerprint?
+    let failure: Failure?
+    let comparison: Comparison?
+    let similar_games, consecutive_failures: Int
+    static let stages = ["install", "launch", "gameplay", "exit", "relaunch"]
+
+    static func read(_ data: Data, for app: Int) -> CompatibilitySummary? {
+        guard let report = try? JSONDecoder().decode(Self.self, from: data),
+              report.app_id == String(app), report.source == "observed", report.schema_version == 1,
+              Set(report.lifecycle.keys) == Set(stages) else { return nil }
+        return report
+    }
+
+    var details: String {
+        guard let test = last_test else { return guidance }
+        var lines = ["Last imported test • \(test.observed_at.prefix(10)) UTC • \(test.verification)",
+                     "Protium \(test.protium_version) • Game build \(test.game_build)",
+                     "Your installed build and settings may differ.", ""]
+        for stage in Self.stages {
+            lines.append("\(stage.capitalized)    \(lifecycle[stage] ?? "untested")")
+        }
+        if let fp = fingerprint {
+            lines.append("\nRecorded fingerprint • \(fp.architecture)")
+            for (title, items) in [("Engine", fp.engines), ("Graphics", fp.graphics),
+                                   ("Dependencies", fp.dependencies), ("CPU requirements", fp.requirements)] where !items.isEmpty {
+                lines.append("\(title)    \(items.joined(separator: ", "))")
+            }
+        }
+        if let f = failure {
+            lines.append("\n\(f.stage.capitalized) failure • \(f.category) • \(f.confidence) confidence")
+            if consecutive_failures > 1 { lines.append("Consecutive matching failures    \(consecutive_failures)") }
+            if similar_games > 0 { lines.append("Other games with similar symptoms    \(similar_games)") }
+        }
+        if let c = comparison {
+            lines.append("Protium \(c.version) • \(c.stage) \(c.previous) • \(c.confidence) comparison confidence")
+        }
+        lines.append("\n\(guidance)")
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// What "steamplay app-state" says, as far as the window and the menu use it.
 struct Game {
     let app: Int
@@ -245,6 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var gameEmpty: NSTextField!
     var gameTitle: NSTextField!
     var gameSays: NSTextField!
+    var compatibilityButton: NSButton!
     var gameGrid: NSGridView!
     var versionPopup: NSPopUpButton!
     var overlayCheckbox: NSButton!
@@ -516,12 +577,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controllerPopup.toolTip = "Most games only know an Xbox controller, so Protium shows them every controller as one. Choose the second for a game that knows PlayStation controllers and should show their buttons."
         verdictPopup = popup(["I haven't said", "It works", "It plays, with problems", "Only its menu works", "It doesn't work"], #selector(verdictChanged))
         verdictPopup.toolTip = "What you say here is what Protium goes by for this game from then on, before anything it works out itself."
+        compatibilityButton = NSButton(title: "Compatibility…", target: self, action: #selector(showCompatibility))
+        compatibilityButton.toolTip = "Review this game's last imported test and suggested checks. No settings change."
+        let results = NSStackView(views: [verdictPopup, compatibilityButton])
+        results.orientation = .horizontal
         gameGrid = NSGridView(views: [[label("Steam runs"), versionPopup],
                                       [label("Steam overlay"), overlayCheckbox],
                                       [label("Frame rate"), hudPopup],
                                       [label("OpenGL"), openglCheckbox],
                                       [label("Controllers come"), controllerPopup],
-                                      [label("How it runs"), verdictPopup]])
+                                      [label("How it runs"), results]])
         gameGrid.column(at: 0).xPlacement = .trailing
         gameGrid.rowAlignment = .firstBaseline
         gameGrid.rowSpacing = 10
@@ -756,6 +821,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         fexCheckbox.state = game.settings["fexcache"] == nil ? .off : .on
         x87Checkbox.state = game.settings["x87"] == nil ? .off : .on
         tsoPopup.selectItem(at: ["all": 1, "syscall": 2, "unix": 3][game.settings["tso"] as? String ?? ""] ?? 0)
+    }
+
+    @objc func showCompatibility() {
+        guard let game = selectedGame, game.runsAs != "mac", compatibilityButton.isEnabled else { return }
+        compatibilityButton.isEnabled = false
+        compatibilityButton.title = "Checking…"
+        runQuiet(["compatibility", "summary", String(game.app), "--json"]) { status, text in
+            self.compatibilityButton.isEnabled = true
+            self.compatibilityButton.title = "Compatibility…"
+            guard self.window.isVisible, self.selectedGame?.app == game.app,
+                  self.selectedGame?.runsAs != "mac", self.tabs.selectedTabViewItem === self.tabs.tabViewItem(at: 0) else { return }
+            guard status == 0, let report = CompatibilitySummary.read(Data(text.utf8), for: game.app) else {
+                _ = self.alert("Compatibility unavailable", "The local evidence could not be checked. You can still use the game as usual.")
+                return
+            }
+            _ = self.alert("\(game.name) — \(report.status)", report.details)
+        }
     }
 
     @objc func showTrouble() {
@@ -1810,6 +1892,15 @@ if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--game-notice"
         }
     }
     notice.run()
+    exit(0)
+}
+
+// Exercise the same decoder and text as Games without starting the application.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--compatibility-dump" {
+    guard let id = Int(CommandLine.arguments[2]),
+          let report = CompatibilitySummary.read(FileHandle.standardInput.readDataToEndOfFile(), for: id) else { exit(65) }
+    print(report.status)
+    print(report.details)
     exit(0)
 }
 

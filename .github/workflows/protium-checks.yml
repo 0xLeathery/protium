@@ -33,6 +33,23 @@ jobs:
           for script in macos/{make-beta,make-release,release-package,release-notes,publish-release}.sh; do
             bash -n "$script"
           done
+      - name: Check the bundled Games compatibility summary without opening the app
+        run: |
+          set -euo pipefail
+          HOME=$(mktemp -d "$RUNNER_TEMP/summary.XXXXXX")
+          export HOME
+          export STEAMPLAY_HOME="$HOME/state" STEAM_ROOT="$HOME/steam" PROTIUM_NO_UPDATE_CHECK=1 STEAMPLAY_NO_SYSTEM_LOG=1
+          C="$RUNNER_TEMP/Protium.app/Contents"
+          cli=(python3 -IB "$C/Resources/steamplay/steamplay" compatibility)
+          "${cli[@]}" import macos/tests/profile-sample.json > /dev/null
+          "${cli[@]}" summary 123 --json > "$HOME/summary.json"
+          "$C/MacOS/Protium" --compatibility-dump 123 < "$HOME/summary.json" | grep -x Untested
+          if "$C/MacOS/Protium" --compatibility-dump 456 < "$HOME/summary.json"; then exit 1; fi
+          python3 -IB -c 'import runpy,json; print(json.dumps(runpy.run_path("macos/tests/test_summary.py")["observation"](1)))' > "$HOME/test.json"
+          "${cli[@]}" import "$HOME/test.json" > /dev/null
+          "${cli[@]}" summary 123 --json | "$C/MacOS/Protium" --compatibility-dump 123 > "$HOME/details"
+          grep -x 'Needs attention' "$HOME/details"
+          grep -F 'Launch failure • Graphics' "$HOME/details"
       - name: Unit tests, and the documents against their data
         run: python3 -B -m unittest discover -s macos/tests
 

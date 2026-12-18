@@ -344,10 +344,10 @@ outcomes, sanitized attempts and decision. A focused run or baseline validation
 alone cannot establish full coverage. No release workflow uses this decision.
 
 Each attempt gets a temporary home, isolated settings, fake inputs and a fresh
-Python process. The 23 fixture groups cover the five lifecycle stages, deliberate
+Python process. The 24 fixture groups cover the five lifecycle stages, deliberate
 failures, an interruption, a scripted improvement, diagnostic labels including
 recovered retries, the fake launcher, storage, cross-game patterns, release
-comparisons and optional fingerprinting. Lifecycle probes insert synthetic baseline
+comparisons, the Games summary and optional fingerprinting. Lifecycle probes insert synthetic baseline
 and candidate sessions into temporary SQLite databases and check the projected
 stages and comparison decisions. Versions 0.0.1 and 0.0.2 identify fixture roles.
 The improvement is a control. These results say nothing about actual gameplay,
@@ -369,6 +369,47 @@ Review changes to `compatibility-baseline.json` alongside the inputs in
 `compatibility_fixtures.py`. Explain any changed expectation, reproduce it with
 a focused run and rerun the full check. The check never updates its baseline.
 When changing the fixture contract, update the version and validator together.
+
+## Games compatibility summary (PR F)
+
+Choose a Windows game in **Games** and click **Compatibility…** next to the
+player verdict. The same read-only report is available from the checkout.
+
+```sh
+python3 -IB macos/steamplay compatibility summary 123 --json
+python3 -IB macos/tests/check_compatibility.py --fixture player-summary
+```
+
+The view describes the latest explicitly imported observation for that Steam
+App ID, including its date, Protium version, game build and optional recorded
+fingerprint. The build or settings installed today may differ. Imports are
+tester declarations. Protium cannot authenticate their source. This view
+excludes synthetic records and keeps the existing live launch hint and player
+verdict separate. It never scans for executables, imports a session, reads raw
+logs, changes settings or starts a retry.
+
+| Status | Interpretation |
+| --- | --- |
+| Untested | No observed import for the game, including when the store is absent. |
+| Verified playable | All five stages passed in the same test. Gameplay requires tester confirmation at import. |
+| Launches | Launch passed with later steps still untested. |
+| Needs attention | A failure was recorded. The suggested check is advisory. |
+| Possible regression | The failed stage passed on the most recently tested different release, an older version with comparable evidence under PR D. |
+| Inconclusive | Blocked, conflicting, simulated environment, ambiguous wait or insufficient progress. |
+
+A comparison needs the same game build, scenario, recorded environment and
+default settings. An upgrade can change runtime components. Missing component
+versions lower confidence. Consecutive failures count matching observations
+including this one. Similar games count distinct other titles whose latest
+observed result matches PR C's failure pattern. Similar symptoms alone cannot
+identify a common cause.
+
+Only a button press starts the asynchronous query. A missing SQLite module,
+corrupt database or unsupported schema shows an unavailable message without
+repairing the store. CI checks the bundled decoder with disposable inputs.
+For a visual check, use a disposable Mac user and imported fixtures. Check the
+five stages and advice, switch games during a query and verify that a stale
+result never appears for the new selection. No real Steam session is required.
 
 ## Pre-launch checks and one-time recovery
 
