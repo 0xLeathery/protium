@@ -344,10 +344,10 @@ outcomes, sanitized attempts and decision. A focused run or baseline validation
 alone cannot establish full coverage. No release workflow uses this decision.
 
 Each attempt gets a temporary home, isolated settings, fake inputs and a fresh
-Python process. The 24 fixture groups cover the five lifecycle stages, deliberate
+Python process. The 25 fixture groups cover the five lifecycle stages, deliberate
 failures, an interruption, a scripted improvement, diagnostic labels including
 recovered retries, the fake launcher, storage, cross-game patterns, release
-comparisons, the Games summary and optional fingerprinting. Lifecycle probes insert synthetic baseline
+comparisons, the Games summary, runtime recommendations and optional fingerprinting. Lifecycle probes insert synthetic baseline
 and candidate sessions into temporary SQLite databases and check the projected
 stages and comparison decisions. Versions 0.0.1 and 0.0.2 identify fixture roles.
 The improvement is a control. These results say nothing about actual gameplay,
@@ -410,3 +410,38 @@ repairing the store. CI checks the bundled decoder with disposable inputs.
 For a visual check, use a disposable Mac user and imported fixtures. Check the
 five stages and advice, switch games during a query and verify that a stale
 result never appears for the new selection. No real Steam session is required.
+
+## Runtime recommendations (PR G)
+
+Open **Games → Compatibility…** or use
+`python3 -IB macos/steamplay compatibility summary 123 --json`.
+The optional `recommendation` field contains one advisory rule or null.
+`suppression_reason` is a fixed diagnostic code when advice is withheld.
+There is no automatic application, launch, retry or rollback.
+
+The first rule, `graphics.modern_opengl.v1`, suggests testing the existing
+**Give this game a newer OpenGL** checkbox. To undo a manual test, turn that
+option off again. Repeat the same failing step to evaluate the result.
+Medium confidence describes the evidence for trying the setting. Its benefit
+for a game remains unverified.
+
+- The newest two or more consecutive imports from distinct observed sessions
+  must fail at the same launch, gameplay or relaunch step. Require matching
+  builds, scenario, Protium, recorded runtime, known environment, default
+  configuration and crash or abort. Each failure needs the recorder's
+  Graphics and modern-gl signals. Notes, fingerprints and other games alone
+  cannot qualify. A conflicting success prevents advice.
+- New imports retain a boolean per diagnostic indicating whether the recorder
+  explicitly reported an empty game environment. No values are stored.
+  Older projections remain unchanged and ineligible, including after replay.
+  Imports are declarations. The summary cannot recheck the original log.
+- Only qualifying evidence triggers a read-only installation check. A different
+  version, ambiguous manifest, other Steam tool, pending preference, running
+  marker (including a stale one), existing game settings or manual env file
+  suppresses advice. The view is a snapshot. Reopen it after settings or
+  installations change. It cannot predict future launcher overrides.
+
+Run the isolated checks with
+`python3 -IB macos/tests/check_compatibility.py --fixture runtime-recommendations`.
+The macOS workflow checks the bundled text and suppression using a disposable
+Steam layout. Neither test runs a game or validates rendering.

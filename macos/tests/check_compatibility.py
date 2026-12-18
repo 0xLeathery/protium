@@ -40,7 +40,7 @@ def baseline(raw):
         require(type(data[key]) is int and data[key] == 1)
     require(data["source"] == "synthetic" and data["conditions"] == FIX["CONDITIONS"])
     specs = data["fixtures"]
-    require(isinstance(specs, dict) and set(specs) == FIX["REGISTRY"] and len(specs) == 24)
+    require(isinstance(specs, dict) and set(specs) == FIX["REGISTRY"] and len(specs) == 25)
     require(all(re.fullmatch("[a-z-]+", name) for name in specs))
     ids = set()
     for name, spec in specs.items():

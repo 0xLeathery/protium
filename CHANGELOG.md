@@ -12,6 +12,7 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Added
 
+- Games can suggest testing newer OpenGL after two matching recorded failures. It explains how to undo the change and leaves your settings alone.
 - In Games, choose Compatibility to review the last imported test for a Windows game, compare failures across versions and see what to check next.
 - Games can show a possible cause after a recorded Windows crash and flag similar failures across titles.
 - Review an offline compatibility test from the Protium menu to see where a run stopped and what to check next.

@@ -125,7 +125,8 @@ def project(record, checker):
         datetime.strptime(step["log_id"].split("@")[1], "%Y-%m-%d %H:%M:%S")
         identity = digest(step["log_id"])
         require(identity not in {d["identity"] for d in diagnostics.values()})
-        diagnostics[step["stage"]] = dict(identity=identity, end=label["end"], signals=label["signals"])
+        diagnostics[step["stage"]] = dict(identity=identity, end=label["end"], signals=label["signals"],
+                                          empty_env=label["empty_env"])
     failure = None
     if report["outcome"] == "fail":
         failure = dict(stage=report["stopped"], category=report["area"], signals=report["signals"],
@@ -198,7 +199,12 @@ def insert(db, p):
     source, session = p["source"], p["session_id"]
     existing = db.execute("SELECT checksum FROM sessions WHERE source=? AND session=?", (source, session)).fetchone()
     if existing:
-        require(existing[0] == digest(p))
+        if existing[0] != digest(p):
+            # An old projection never recorded environment provenance. Replaying it
+            # must neither upgrade the evidence nor turn it into a new observation.
+            legacy = {stage: {k: v for k, v in d.items() if k != "empty_env"}
+                      for stage, d in p["diagnostics"].items()}
+            require(existing[0] == digest(dict(p, diagnostics=legacy)))
         return "duplicate"
     app, build = p["app_id"], p["game_build"]
     context = {key: p[key] for key in ("environment", "runtime", "configuration", "protium_version")}
@@ -262,7 +268,7 @@ def validate(db):
     return sum(1 for _ in sessions(db))
 
 
-def command(args, home, checker):
+def command(args, home, checker, current=None):
     path = Path(home) / "compatibility.sqlite3"
     if args[0] == "summary":
         import runpy
@@ -272,11 +278,11 @@ def command(args, home, checker):
         try:
             path.lstat()
         except FileNotFoundError:
-            return summary(app, [], (), checker)
+            return summary(app, [], (), checker, current)
         with database(path) as db:
             check_integrity(db)
             history = list(sessions(db, app, observed_only=True))
-            return summary(app, history, sessions(db, latest_only=True), checker)
+            return summary(app, history, sessions(db, latest_only=True), checker, current)
     if args[0] == "compare":
         import runpy
         module = runpy.run_path(str(Path(__file__).with_name("regressions.py")))

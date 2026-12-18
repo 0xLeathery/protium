@@ -50,6 +50,21 @@ jobs:
           "${cli[@]}" summary 123 --json | "$C/MacOS/Protium" --compatibility-dump 123 > "$HOME/details"
           grep -x 'Needs attention' "$HOME/details"
           grep -F 'Launch failure • Graphics' "$HOME/details"
+          python3 -IB - <<'PYTHON'
+          import json, runpy
+          from pathlib import Path
+          fixtures = runpy.run_path("macos/tests/test_recommendations.py")
+          fixtures["layout"](Path.home())
+          for i in (2, 3):
+              (Path.home() / f"{i}.json").write_text(json.dumps(fixtures["failure"](i)))
+          PYTHON
+          for i in 2 3; do "${cli[@]}" import "$HOME/$i.json" > /dev/null; done
+          "${cli[@]}" summary 123 --json | "$C/MacOS/Protium" --compatibility-dump 123 > "$HOME/advice"
+          grep -F '2 consecutive failures' "$HOME/advice"
+          grep -F 'To undo' "$HOME/advice"
+          touch "$STEAMPLAY_HOME/env.123"
+          "${cli[@]}" summary 123 --json | "$C/MacOS/Protium" --compatibility-dump 123 > "$HOME/suppressed"
+          if grep -F 'Suggested test' "$HOME/suppressed"; then exit 1; fi
       - name: Unit tests, and the documents against their data
         run: python3 -B -m unittest discover -s macos/tests
 
