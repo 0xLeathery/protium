@@ -40,7 +40,13 @@
                                       undo setup: guard, tools, switch, mappings (Steam quit)
     macos/steamplay prefer <app id> native|proton|auto
                                       your own choice for one game (Steam quit)
-    macos/steamplay guard             put right what would make Steam remove installs (see below)
+    macos/steamplay recover           retry safe rollback of interrupted build changes (Steam quit)
+    macos/steamplay recover --keep-config
+                                      acknowledge a disputed config.vdf after comparing the backups
+    macos/steamplay recover --keep-helper|--keep-launch-options|--keep-switch
+                                      after manual comparison, acknowledge a disputed helper, localconfig or platform setting
+    macos/steamplay guard             check Steam's tools and warn about unverified starts
+    macos/steamplay guard refresh     check the enabled helper after replacing Protium.app
     macos/steamplay guard install|remove
                                       have that done by itself, as a login item of this user
     macos/steamplay tools             install the compatibility tools only (Steam quit)
@@ -99,14 +105,15 @@ says so, and "setup" puts both right. "tools" and "map" are the single steps.
 
 "guard" is the protection against that. Quietly, and as often as it is run: it writes the switch
 back if it is gone, installs the tools again if they are missing and, while Steam is not running,
-maps games that are not mapped yet (new purchases). If Steam is running without Steam Play (its
-compatibility log shows our tools ignored or never registered), installs are seconds from being
-removed: it tells the user, stops Steam, repairs and starts Steam again. "guard install" copies
+maps new games and reapplies saved preferences to plain Protium entries. If the running client
+started without Steam Play, installs can be removed within seconds. The log cannot identify
+its writer. The guard warns and leaves Steam alone. Quit normally and use Repair before
+reopening Steam. This cannot guarantee preservation of installed games. "guard install" copies
 this script and the tools to ~/Library/Application Support/SteamPlay, on the internal disk, where
 a background job may read them, and adds a LaunchAgent that keeps "guard watch" running from
 login on: a small process that looks every two seconds and runs the guard when the switch or a
-tool is gone, when Steam starts (its compatibility log grows) or its settings change, and every
-five minutes. It logs what it did to ~/Library/Logs/SteamPlay/guard.log.
+tool is gone, when Steam starts (its compatibility log grows), quits or changes its settings,
+and every five minutes. It logs what it did to ~/Library/Logs/SteamPlay/guard.log.
 
 "links" mends what the switch breaks in a Mac build: while Steam takes the Mac for a Linux
 machine it installs a Mac depot without the symbolic links the depot lists, and an app bundle
@@ -125,14 +132,18 @@ import sys
 # bundle (its own Python's library) and break the seal macOS checks.
 sys.dont_write_bytecode = True
 
+import contextlib
 import datetime
+import fcntl
+import functools
+import hashlib
 import json
 import os
 import plistlib
 import re
 import shlex
 import shutil
-import signal
+import stat
 import struct
 import subprocess
 import time
@@ -246,25 +257,39 @@ def app_setting(text, appid, key, change):
     return "\n".join(out), old, new
 
 
-def vdf_parse(text):
-    """A text VDF file as nested lists of [key, value] pairs (value: str or list), in order."""
+def vdf_parse(text, spans=None):
+    """A text VDF file as nested lists of [key, value] pairs. For edits, validate
+    the complete file and record each block's source span, including its key."""
+    strict = spans is not None
     stack = [[]]
     key = None
+    end = 0
     for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|\{|\}|//[^\n]*', text):
         token = m.group(0)
+        if strict and (text[end:m.start()].strip() or (token == "{" and key is None)
+                       or (token == "}" and (len(stack) == 1 or key is not None))):
+            raise ValueError("unexpected config.vdf data")
+        end = m.end()
         if token == "{":
             block = []
             stack[-1].append([key, block])
             stack.append(block)
+            if strict:
+                spans[id(block)] = start
             key = None
         elif token == "}":
-            stack.pop()
+            block = stack.pop()
+            if strict:
+                spans[id(block)] = (spans[id(block)], end)
         elif token.startswith('"'):
             if key is None:
+                start = m.start()
                 key = vdf_unquote(m.group(1))
             else:
                 stack[-1].append([key, vdf_unquote(m.group(1))])
                 key = None
+    if strict and (key is not None or len(stack) != 1 or not stack[0] or text[end:].strip()):
+        raise ValueError("incomplete config.vdf")
     return stack[0]
 
 
@@ -355,18 +380,22 @@ def cmd_list():
 
 def steam_pids():
     """Process ids of the running Steam client. For trying things on a copy of a Steam folder:
-    STEAMPLAY_FAKE_STEAM=1 says none, STEAMPLAY_FAKE_RUNNING_PID names a stand-in process."""
+    STEAMPLAY_FAKE_STEAM=1 says none, STEAMPLAY_FAKE_RUNNING_PID supplies a simulated observation, never a process to probe."""
     fake = os.environ.get("STEAMPLAY_FAKE_RUNNING_PID")
     if fake:
-        try:
-            os.kill(int(fake), 0)
-            return [int(fake)]
-        except OSError:
-            return []
+        pid = int(fake)
+        if pid <= 0:
+            raise ValueError("expected one positive Steam PID")
+        return [pid]
     if os.environ.get("STEAMPLAY_FAKE_STEAM"):
         return []
-    out = subprocess.run(["pgrep", "-x", "steam_osx"], stdout=subprocess.PIPE, universal_newlines=True).stdout
-    return [int(x) for x in out.split()]
+    scan = subprocess.run(["pgrep", "-x", "steam_osx"], stdout=subprocess.PIPE, universal_newlines=True)
+    pids = scan.stdout.split()
+    if scan.returncode == 1 and not pids:  # pgrep found no matches
+        return []
+    if scan.returncode or not pids or not all(p.isdecimal() and int(p) > 0 for p in pids):
+        raise OSError("couldn't check for Steam (pgrep exit %d)" % scan.returncode)
+    return [int(p) for p in pids]
 
 
 def steam_running():
@@ -386,8 +415,7 @@ def unhook(appids):
     "hook" command, before Steam Play itself worked on Mac Steam). What the player had after
     %command% stays. Steam must not be running."""
     path = os.path.join(steam_user_config(), "localconfig.vdf")
-    with open(path, encoding="utf-8", errors="surrogateescape") as f:
-        text = original = f.read()
+    text = original = read_config(path)
 
     def change(old):
         if old is None or "steamplay-launch" not in old or "%command%" not in old:
@@ -398,9 +426,10 @@ def unhook(appids):
         text, old, new = app_setting(text, appid, "LaunchOptions", change)
     if text == original:
         return
-    os.makedirs(BACKUPS, exist_ok=True)
-    shutil.copy2(path, os.path.join(BACKUPS, "localconfig.vdf.%s" % time.strftime("%Y%m%d-%H%M%S")))
-    write_file(path, text, encoding="utf-8", errors="surrogateescape")
+    vdf_parse(original, {})
+    vdf_parse(text, {})
+    with checked_replacement("launch-options", path, original, text):
+        pass
     print("Removed an old launch option from %d game(s)." % len(appids))
 
 
@@ -512,12 +541,529 @@ def rule(app):
     return PROTON, "Windows only"
 
 
-def read_choices():
+@contextlib.contextmanager
+def private_file(path, create=False):
+    """Never block on a FIFO or follow a link in place of a lock or receipt."""
+    flags = (os.O_RDWR | os.O_CREAT if create else os.O_RDONLY) | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "r+" if create else "r") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
+            raise OSError("Expected a private regular file at %s" % path)
+        yield f
+
+
+@contextlib.contextmanager
+def mapping_lock(wait=True):
+    """Serialize Protium's config.vdf and choices.json writers across processes.
+    Lock a stable file, since the data files themselves are replaced."""
+    folder = os.path.dirname(CHOICES)
+    os.makedirs(folder, exist_ok=True)
+    with private_file(os.path.join(folder, "mappings.lock"), create=True) as lock:
+        # Never unlink or steal a busy lock. It follows the open descriptor
+        # and is released by the OS on exit, even after an interrupted update.
+        deadline = time.monotonic() + (2 if wait else 0)
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as e:
+                if time.monotonic() >= deadline:
+                    raise BlockingIOError("Another Protium settings change is in progress. Try again shortly.") from e
+                time.sleep(0.05)
+        yield
+
+
+def parse_choices(text):
+    def unique(pairs):
+        choices = {}
+        for key, value in pairs:
+            if not key.isdecimal() or int(key) in choices or value not in ("native", "proton"):
+                raise ValueError("invalid or duplicated game preference")
+            choices[int(key)] = value
+        return choices
+    choices = json.loads(text, object_pairs_hook=unique)
+    if not isinstance(choices, dict):
+        raise ValueError("invalid choices.json")
+    return choices
+
+
+def read_choices(strict=False):
     try:
-        with open(CHOICES) as f:
-            return {int(k): v for k, v in json.load(f).items() if v in ("native", "proton")}
-    except (OSError, ValueError):
+        return parse_choices(read_config(CHOICES))
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        if strict:  # don't treat a damaged or unreadable preference as a request for automatic selection
+            raise
+        return {}
+
+
+class UnconfirmedChoice(OSError):
+    """Rollback failed or another writer took over a tentative update."""
+
+
+def unconfirmed_choices():
+    try:
+        names = os.listdir(os.path.dirname(CHOICES))
+    except FileNotFoundError:
+        return set()
+    return {int(m.group(1)) for name in names if (m := re.fullmatch(r"unconfirmed-choice-(\d+)", name))}
+
+
+def choice_marker(appid):
+    name = "unconfirmed-config" if appid is None else "unconfirmed-choice-%d" % appid
+    return os.path.join(os.path.dirname(CHOICES), name)
+
+
+def file_receipt(path, text):
+    """An inode alone can be reused. Size and mtime can survive an edit."""
+    if text is None:
+        return None
+    digest = hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+    stamp = file_stamp(path)
+    if stamp is None:
+        raise FileNotFoundError(path)
+    return [*stamp, digest]
+
+
+def current_receipt(path):
+    if os.path.islink(path):
+        raise OSError("unexpected symlink in build settings")
+    try:
+        return file_receipt(path, read_config(path))
+    except FileNotFoundError:
+        return None
+
+
+def save_journal(journal, rows):
+    # A single envelope, including the record count and digest, so loss of
+    # the last complete record can't turn a paired write into a single one.
+    payload = json.dumps(rows)
+    header = {"target": os.path.basename(journal.name), "count": len(rows),
+              "sha256": hashlib.sha256(payload.encode()).hexdigest()}
+    journal.seek(0)
+    journal.truncate()
+    journal.write(json.dumps(header) + "\n" + payload + "\n")
+    journal.flush()
+    os.fsync(journal.fileno())
+
+
+def edit_journal(marker):
+    def opener(path, flags):
+        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
+            os.close(fd)
+            raise OSError("Expected a private recovery record.")
+        return fd
+    return open(marker, "r+", opener=opener)
+
+
+@contextlib.contextmanager
+def confirm_choice(appid):
+    """Reserve a hold before publication. A retry must never let an older
+    receipt acknowledge changes made by the new attempt."""
+    marker = choice_marker(appid)
+    prior = None
+    try:
+        journal = open(marker, "x")
+    except FileExistsError:
+        if appid is None:
+            raise OSError(pending_builds())
+        # This receipt couldn't be resolved automatically. An explicit
+        # choice can supersede it only on success. Preserve the earlier
+        # record and journal every new publication, including on retries.
+        prior = os.path.basename(stage_settings("unresolved-choice-%d" % appid, read_config(marker)))
+        journal = edit_journal(marker)
+    rows = {}
+
+    def remember(path, original, stage, updated, displaced=False, restored=False, collision=None):
+        name = os.path.basename(path)
+        if restored:
+            rows.pop(name, None)
+            return
+        if collision:
+            rows[name] = collision
+        elif displaced:
+            # The exchange caught a newer edit. Its exact file, not
+            # the earlier snapshot, is what a rollback must recover.
+            rows[name]["old"] = file_receipt(stage, original)
+        else:
+            rows[name] = dict(previous=os.path.basename(stage), old=file_receipt(path, original),
+                              new=file_receipt(stage, updated))
+        if prior:
+            rows[name]["prior"] = prior
+        save_journal(journal, rows)
+
+    try:
+        with journal:
+            yield remember
+    except UnconfirmedChoice as e:
+        advice = ("Retry recovery with Repair." if appid is None else
+                  "Choose the build for game %d again if recovery fails." % appid)
+        raise OSError("%s. Keep Steam closed. %s" % (str(e).rstrip("."), advice)) from e
+    except BaseException:
+        # An interrupt may arrive immediately after the system call but
+        # before the exception handler for the tentative write is active.
+        if not prior and (not rows or recovery_plan(marker) == []):
+            os.unlink(marker)
+        raise
+    else:
+        os.unlink(marker)
+
+
+def read_journal(marker):
+    """Invalid and legacy markers always require explicit confirmation."""
+    if os.path.islink(marker) or not os.path.isfile(marker):
+        return None
+    try:
+        line, payload = read_config(marker).splitlines()
+        header, rows = json.loads(line), json.loads(payload)
+        if (not isinstance(rows, dict) or not rows or
+                header != {"target": os.path.basename(marker), "count": len(rows),
+                           "sha256": hashlib.sha256(payload.encode()).hexdigest()}):
+            return None
+        if marker == replacement_marker("launch-options"):
+            allowed = {"localconfig.vdf"}
+        else:
+            allowed = {"config.vdf"} if marker == choice_marker(None) else {"choices.json", "config.vdf"}
+        if set(rows) - allowed:
+            return None
+        for name, row in rows.items():
+            suffix = re.escape(name) + r"\.\d{8}-\d{6}\.[a-zA-Z0-9_-]+"
+            if not re.fullmatch(r"(previous|restore)-" + suffix, row["previous"]):
+                return None
+            if "rollback" in row and (row["old"] is None or not re.fullmatch(r"restore-" + suffix, row["rollback"])):
+                return None
+            keys = ("new", "old", "frozen") if "rollback" in row else ("new", "old")
+            for key in keys:
+                value = row[key]
+                if key == "old" and value is None and name == "choices.json":
+                    continue
+                if (not isinstance(value, list) or len(value) != 5 or not all(type(n) is int for n in value[:4])
+                        or not re.fullmatch("[a-f0-9]{64}", value[4])):
+                    return None
+        return rows
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def recovery_plan(marker):
+    """Plan every file before touching any. A tentative publication must
+    match its exact identity AND bytes. A restored file must also have
+    displaced exactly the provisional file named by the recovery intent."""
+    rows = read_journal(marker)
+    if not rows:
+        return None
+    plan = []
+    for name, row in rows.items():
+        path = CHOICES if name == "choices.json" else os.path.join(STEAM_ROOT, "config", name)
+        stage = os.path.join(BACKUPS, row["previous"])
+        old, new = row["old"], row["new"]
+        current = current_receipt(path)
+        if old is None and os.path.lexists(stage + ".failed"):
+            # The first preference was withdrawn. A concurrent first save
+            # may have been moved instead, just before a failed relink.
+            if current_receipt(stage + ".failed") != new:
+                if current is not None:
+                    return None
+                plan.append((path, stage, row))
+                continue
+        if "rollback" in row:
+            other = current_receipt(os.path.join(BACKUPS, row["rollback"]))
+            if current_receipt(stage) != old or row["frozen"][-1] != old[-1]:
+                return None
+            if current == row["frozen"] and other == new:
+                continue  # Both sides of the recovery exchange are intact.
+            if current != new or other != row["frozen"]:
+                return None  # Interrupted while displacing a different save.
+        if current == old:
+            continue
+        if current != new or (old is not None and current_receipt(stage) != old):
+            return None
+        plan.append((path, stage, row))
+    return plan
+
+
+def restore_publication(marker, path, stage, row, remember=None, running=None):
+    running = running or steam_running
+    old, new = row["old"], row["new"]
+    if running():
+        raise OSError("Quit Steam before retrying build recovery.")
+    if old is None and not os.path.lexists(path):
+        failed = stage + ".failed"
+        original = read_config(failed)
+        parse_choices(original)
+        saved = file_receipt(failed, original)
+        if saved != new:
+            if running() or current_receipt(failed) != saved:
+                return False
+            os.link(failed, path)  # never displace another first save
+        return False  # ask which build to keep
+    updated = read_config(path)
+    if file_receipt(path, updated) != new:
+        return False
+    written = tuple(new[:-1])
+    def verify_closed():
+        if running():
+            raise OSError("Steam started during recovery. Quit it and retry.")
+
+    if old is None:
+        return undo_first_choice(path, stage, written, updated, verify_closed)
+
+    # Never promote an inode that an editor can still have open. Verify
+    # exactly the bytes copied to the private recovery file.
+    original = read_config(stage)
+    if file_receipt(stage, original) != old:
+        return False
+    if path == CHOICES:
+        parse_choices(original)
+    elif os.path.basename(path) == "config.vdf":
+        mapping_edits(original, {}, None)
+    elif os.path.basename(path) == "localconfig.vdf":
+        vdf_parse(original, {})
+    name = os.path.basename(path)
+
+    def update_record(replacement):
+        if "prior" in row:
+            replacement["prior"] = row["prior"]
+        if marker is not None:
+            rows = read_journal(marker)
+            if not rows or rows.get(name) != row:
+                raise OSError("A recovery record changed. Check the backups before starting Steam.")
+            rows[name] = replacement
+            with edit_journal(marker) as f:
+                save_journal(f, rows)
+        elif remember:
+            remember(path, original, stage, updated, collision=replacement)
+        row.clear()
+        row.update(replacement)
+
+    if "rollback" in row:
+        copy, frozen = os.path.join(BACKUPS, row["rollback"]), row["frozen"]
+    else:
+        copy = stage_settings("restore-" + name, original)
+        shutil.copymode(stage, copy)
+        frozen = file_receipt(copy, original)
+        # Record BOTH destinations before exchange. If interrupted at the
+        # syscall or denied the post-swap read, a different displaced save
+        # must stay named and disputed, even if active bytes look restored.
+        update_record(dict(previous=os.path.basename(stage), old=old, new=new,
+                           rollback=os.path.basename(copy), frozen=frozen))
+
+    for attempt in range(3):
+        if current_receipt(path) != new:
+            return False
+        verify_closed()
+        if current_receipt(stage) != old or current_receipt(copy) != frozen:
+            raise OSError("A backup changed during recovery.")
+        try:
+            exchange_files(copy, path)
+        except OSError as e:
+            if attempt == 2:
+                raise OSError("couldn't restore %s. Check %s before starting Steam" % (path, stage)) from e
+            continue
+        # Keep a name for both displaced inodes, including late saves.
+        displaced = current_receipt(copy)
+        if displaced != new:
+            if displaced and current_receipt(stage) == old and current_receipt(path) == frozen:
+                update_record(dict(previous=os.path.basename(copy), old=displaced, new=frozen))
+            raise OSError("Steam settings changed during recovery. Keep Steam closed and retry recovery.")
+        break
+    verify_closed()
+    return current_receipt(stage) == old and current_receipt(path) == frozen and current_receipt(copy) == new
+
+
+def config_held():
+    return os.path.lexists(choice_marker(None))
+
+
+def replacement_marker(kind):
+    return os.path.join(HOME_DIR, "unconfirmed-" + kind)
+
+
+def settings_location(path):
+    # The newest userdata folder can change between Repair and recovery.
+    # Bind account-specific receipts without storing the account path.
+    return hashlib.sha256(os.fsencode(os.path.realpath(path))).hexdigest()
+
+
+def replacement_problem(kind):
+    if os.path.lexists(replacement_marker(kind)):
+        what = {"helper": "helper script", "launch-options": "localconfig.vdf", "switch": "steam_dev.cfg"}[kind]
+        return ("Unconfirmed %s. Keep Steam closed. Compare the active file and its backups. "
+                "Only after checking them, acknowledge the selected file with recover --keep-%s." % (what, kind))
+    return ""
+
+
+@contextlib.contextmanager
+def checked_replacement(kind, path, original, updated, running=None):
+    """An executable or account-specific launch file must never be replayed
+    automatically. Leave a durable warning on a crash or disputed rollback."""
+    marker = replacement_marker(kind)
+    os.makedirs(HOME_DIR, exist_ok=True)
+    before = file_receipt(path, original)
+    undone = False
+    try:
+        journal = open(marker, "x")
+    except FileExistsError:
+        raise OSError(replacement_problem(kind))
+    try:
+        with journal:
+            def remember(path, old, stage, new, **kw):
+                nonlocal undone
+                undone = bool(kw.get("restored"))
+                if not kw or kw.get("collision"):
+                    record = kw.get("collision") or dict(previous=os.path.basename(stage), old=before,
+                                                         new=file_receipt(stage, new))
+                    save_journal(journal, {os.path.basename(path): dict(record, location=settings_location(path))})
+            with settings_change(path, original, updated, running=running, remember=remember):
+                yield
+    except BaseException:
+        if current_receipt(path) == before or (undone and read_config(path) == original):
+            os.unlink(marker)
+        raise
+    else:
+        os.unlink(marker)
+
+
+def keep_replacement(kind):
+    """Manual acknowledgement never makes a backup executable or writes a
+    launch option. Only a known app copy can be acknowledged as a helper."""
+    with mapping_lock():
+        marker = replacement_marker(kind)
+        if steam_running() or not os.path.lexists(marker):
+            stop("Quit Steam and check the outstanding recovery request first.")
+        receipt = read_config(marker)
+        if kind == "switch":
+            paths = SWITCH_FILES
+        elif kind == "helper":
+            if not app_contents() or not app_bundle_id():
+                stop("Use the installed Protium app to verify this helper.")
+            paths = [guard_script()]
+        else:
+            paths = [os.path.join(steam_user_config(), "localconfig.vdf")]
+        active = [current_receipt(p) for p in paths]
+        if not all(active):
+            stop("A file is missing. Check the copies again.")
+        if kind == "helper" and read_config(paths[0]) != read_config(__file__):
+            stop(GUARD_UNKNOWN)
+        if kind == "launch-options":
+            record = (read_journal(marker) or {}).get("localconfig.vdf", {})
+            if record.get("location") != settings_location(paths[0]):
+                stop("The affected Steam user cannot be verified. Keep the recovery record and check the backups.")
+            try:
+                tree = vdf_parse(read_config(paths[0]), {})
+            except ValueError:
+                stop("Check localconfig.vdf before acknowledging its contents.")
+            if len(tree) != 1 or tree[0][0].lower() != "userlocalconfigstore" or not isinstance(tree[0][1], list):
+                stop("Check localconfig.vdf before acknowledging its contents.")
+        stage_settings("unresolved-" + kind, receipt)
+        if (steam_running() or [current_receipt(p) for p in paths] != active
+                or read_config(marker) != receipt or (kind == "helper" and read_config(paths[0]) != read_config(__file__))
+                or (kind == "launch-options" and (os.path.dirname(paths[0]) != steam_user_config()
+                    or record["location"] != settings_location(paths[0])))):
+            stop("A file changed. Check the copies again.")
+        os.unlink(marker)
+        print("Kept the active file. Check status and verify the running helper before starting Steam.")
+
+
+def recover_choices(allow_deferred=False, only=None, running=None):
+    """Under mappings.lock, retry verified restores before normal writes.
+    If only choices.json remains locked, keep the affected game on hold
+    and allow other games to acquire their missing mappings."""
+    deferred = None
+    ids = [only] if only is not None else ([None] if config_held() else []) + sorted(unconfirmed_choices())
+    for appid in ids:
+        marker = choice_marker(appid)
+        plan = recovery_plan(marker)
+        if plan is not None:
+            for path, stage, row in reversed(plan):
+                try:
+                    if not restore_publication(marker, path, stage, row, running=running):
+                        break
+                except OSError as e:
+                    if not allow_deferred or path != CHOICES or recovery_plan(marker) != [(path, stage, row)]:
+                        raise
+                    # Subsequent guard writes can change config.vdf. It
+                    # was already restored, so stop tracking that file.
+                    if len(read_journal(marker)) > 1:
+                        with edit_journal(marker) as f:
+                            save_journal(f, {"choices.json": row})
+                    deferred = e
+                    break
+            else:
+                if not (running or steam_running)() and recovery_plan(marker) == []:
+                    rows = read_journal(marker)
+                    if not rows or any("prior" in row for row in rows.values()):
+                        continue  # an earlier dispute still needs explicit confirmation
+                    os.unlink(marker)
+                    guard_log("Recovered the previous %s." % ("Steam settings" if appid is None
+                                                           else "build settings for game %d" % appid))
+        if appid is None and config_held():
+            raise OSError(pending_builds())
+    return deferred
+
+
+def pending_builds():
+    options = replacement_problem("launch-options") or replacement_problem("switch")
+    if options:
+        return options
+    if config_held():
+        return ("Unconfirmed Steam configuration. Keep Steam closed. Retry with Repair. If it still fails, "
+                "compare config.vdf with the displaced file in backups before choosing which to keep.")
+    held = sorted(unconfirmed_choices())
+    if held:
+        return ("Unconfirmed build settings for game(s) %s. Keep Steam closed. Retry recovery with Repair. "
+                "If still unconfirmed, choose each build again before opening Steam." % ", ".join(map(str, held)))
+    return ""
+
+
+def cmd_recover(keep_config=False):
+    with mapping_lock():
+        if steam_running():
+            stop("Quit Steam before retrying build recovery.")
+        if keep_config:
+            if not config_held():
+                stop("No global configuration hold. Check the individual build choices.")
+            # Explicitly keep the active file after comparing the copies.
+            # Archive the unresolved receipt. Never delete a displaced file.
+            marker = choice_marker(None)
+            path = os.path.join(STEAM_ROOT, "config", "config.vdf")
+            text = read_config(path)
+            mapping_edits(text, {}, None)
+            receipt = read_config(marker)
+            stage_settings("unresolved-config", receipt)
+            # A per-game rollback may reference this same file. Archive
+            # each receipt and require an explicit choice. Otherwise a
+            # watcher could undo the acknowledgement on its next poll.
+            for appid in sorted(unconfirmed_choices()):
+                held = choice_marker(appid)
+                saved = read_config(held)
+                stage_settings("unresolved-choice-%d" % appid, saved)
+                with private_file(held, create=True) as f:
+                    if steam_running() or f.read() != saved:
+                        stop("Steam or a build setting changed. Check both copies again.")
+                    f.truncate(0)
+                    os.fsync(f.fileno())
+            if steam_running() or read_config(path) != text or read_config(marker) != receipt:
+                stop("Steam or its settings changed. Check both copies again.")
+            os.unlink(marker)
+        else:
+            recover_choices()
+        if pending_builds():
+            stop(pending_builds())
+        print("No build changes are awaiting confirmation.")
+
+
+def read_switch(path):
+    def opener(path, flags):
+        return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with open(path, encoding="utf-8", errors="surrogateescape", newline="", opener=opener) as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise OSError("Expected a regular platform settings file.")
+        return f.read()
 
 
 def switch_state():
@@ -525,28 +1071,61 @@ def switch_state():
     out = []
     for path in SWITCH_FILES:
         try:
-            with open(path) as f:
-                found = [l.split()[1] for l in f.read().splitlines() if l.startswith(SWITCH + " ") and len(l.split()) > 1]
+            found = [l.split()[1] for l in read_switch(path).splitlines()
+                     if l.startswith(SWITCH + " ") and len(l.split()) > 1]
         except OSError:
             found = []
         out.append(found[-1] if found else None)
     return out
 
 
-def write_switch(platform):
+def write_switch(platform, running=None):
+    if replacement_problem("switch"):
+        raise OSError(replacement_problem("switch"))
     for path in SWITCH_FILES:
-        if not os.path.isdir(os.path.dirname(path)):
-            continue
         try:
-            with open(path) as f:
-                lines = [l for l in f.read().splitlines() if not l.startswith(SWITCH + " ")]
+            original = read_switch(path)
+        except FileNotFoundError:
+            original = None
+        # Preserve unrelated lines byte for byte. An unreadable file
+        # isn't an absent file and must never be replaced as one.
+        lines = [l for l in (original or "").splitlines(True) if not l.startswith(SWITCH + " ")]
+        if lines and not lines[-1].endswith("\n"):
+            lines.append("\n")
+        updated = "".join(lines) + "%s %s\n" % (SWITCH, platform)
+        if original == updated:
+            continue
+        if (running or steam_running)():
+            raise OSError("Quit Steam normally before restoring its platform settings.")
+        if original is None:
+            if not os.path.isdir(os.path.dirname(path)):
+                raise OSError("Steam's platform settings folder is missing.")
+            create_guard_file(path, updated.encode("utf-8", "surrogateescape"), 0o600)
+        else:
+            with checked_replacement("switch", path, original, updated, running):
+                pass
+
+
+def tool_present(tool):
+    directory = os.path.join(TOOLS_DIR, tool)
+    if os.path.islink(directory) or not os.access(os.path.join(directory, "run"), os.X_OK):
+        return False
+    required = ["run", "compatibilitytool.vdf", "toolmanifest.vdf"]
+    if app_contents() or os.path.abspath(__file__) == guard_script():
+        required.append("protium.conf")  # The installed tool needs paths into the app.
+    for name in required:
+        path = os.path.join(directory, name)
+        try:
+            info = os.lstat(path)
         except OSError:
-            lines = []
-        write_file(path, "\n".join(lines + ["%s %s" % (SWITCH, platform)]) + "\n")
+            return False
+        if not stat.S_ISREG(info.st_mode) or not os.access(path, os.R_OK) or not info.st_size:
+            return False
+    return True
 
 
 def tools_installed():
-    return all(os.access(os.path.join(TOOLS_DIR, t, "run"), os.X_OK) for t in TOOLS)
+    return set(TOOLS) == {PROTON, NATIVE} and all(tool_present(t) for t in TOOLS)
 
 
 def current_mapping():
@@ -557,21 +1136,28 @@ def current_mapping():
     return {int(k): next((x for n, x in v if n == "name"), None) for k, v in mapping if isinstance(v, list) and k.isdigit()}
 
 
-def wanted_mapping():
+def mappable(app):
+    return app["type"] in ("game", "demo", "application", "beta") and bool(app["oslist"])
+
+
+def wanted_mapping(cache=None, choices=None):
     """{app id: (tool, why)} for the default and every game in Steam's cache. A Windows-only game
     gets an entry of its own as well, though the default names the same tool for it: a player
     found Install greyed out for one such game until it had its own entry (issue 16; why Steam
     passed over the default for it is not known). An entry of our own, at priority 250, is the
     one Steam's compatibility log shows winning over every other."""
-    choices = read_choices()
+    if choices is None:
+        choices = read_choices()
     out = {0: (PROTON, "the default, for games Steam's cache does not have yet")}
-    for appid, app in app_cache().items():
-        if app["type"] not in ("game", "demo", "application", "beta") or not app["oslist"]:
+    for appid, app in (app_cache() if cache is None else cache).items():
+        if not mappable(app):
             continue
         tool, why = rule(app)
         if appid in choices:
             tool, why = (NATIVE if choices[appid] == "native" else PROTON), "your choice"
         out[appid] = (tool, why)
+    for appid in unconfirmed_choices():
+        out.pop(appid, None)
     return out
 
 
@@ -580,14 +1166,34 @@ def cmd_setup(dry_run):
         stop(steam_ready())
     if not dry_run and steam_running():
         stop("Quit Steam first, then try again.")
-    wanted = wanted_mapping()
-    have = current_mapping()
-    changes = {a: t for a, (t, _) in wanted.items() if have.get(a) != t}
+    if not dry_run:
+        recover_choices()
+        if pending_builds():
+            stop(pending_builds())
+    # Rotate before the work starts. A new rejection can now latch an
+    # independent warning even if this Repair never sees that client.
+    repairing = warning_path() + "-repair"
+    if not dry_run and os.path.lexists(warning_path()):
+        os.replace(warning_path(), repairing)
+    log = os.path.join(STEAM_ROOT, "logs", "compat_log.txt")
+    observed = file_stamp(log)
+    cache_path = os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf")
+    config = os.path.join(STEAM_ROOT, "config", "config.vdf")
+    inputs = [(cache_path, file_stamp(cache_path), None)]
+    stamp = file_stamp(CHOICES)
+    saved = read_config(CHOICES) if stamp else None
+    explicit = parse_choices(saved) if saved is not None else {}
+    inputs.append((CHOICES, stamp, saved))
+    original = read_config(config)
     cache = app_cache()
+    wanted = wanted_mapping(cache, explicit)
+    requested = {a: t for a, (t, _) in wanted.items()}
+    editable, _ = mapping_edits(original, requested, explicit)
+    changes = {a: requested[a] for a in editable}
     native = sum(1 for t, _ in wanted.values() if t == NATIVE)
     others = sum(1 for a, (t, _) in wanted.items() if a and t == PROTON and cache[a]["oslist"] != ["windows"])
-    print("%d games will use their Mac version. %d games that have a Mac or Linux version will use their Windows "
-          "version instead. All other games use their Windows version." % (native, others))
+    print("Protium recommends the Mac build for %d games and the Windows build for %d games with Mac or Linux "
+          "alternatives. Existing custom tool settings are preserved." % (native, others))
     names = {a: cache[a]["name"] for a in cache}
     for appid, _, lib, _ in installed_apps():
         if appid in cache and cache[appid]["type"] in ("game", "demo", "application", "beta"):
@@ -599,13 +1205,21 @@ def cmd_setup(dry_run):
     cmd_tools()
     write_switch("linux")
     print("Steam is set to offer Windows games.")
+    if steam_running() or mapping_inputs_changed(inputs) or read_config(config) != original:
+        stop("Steam or its settings changed. Quit Steam and retry Repair.")
     if changes:
-        cmd_map(changes, quiet=True)
+        cmd_map(changes, quiet=True, guard_choices=explicit, inputs=inputs)
     else:
         print("Steam's game settings are already up to date.")
     hooked = hooked_apps()
     if hooked:
         unhook(hooked)
+    if (steam_running() or not tools_installed() or switch_state() != ["linux", "linux"]
+            or pending_builds() or mapping_inputs_changed(inputs) or file_stamp(log) != observed
+            or os.path.lexists(warning_path()) or mapping_edits(read_config(config), requested, explicit)[0]):
+        stop(GUARD_WARNING)
+    if os.path.lexists(repairing):
+        os.unlink(repairing)
     print("Steam is set up.")
 
 
@@ -615,6 +1229,10 @@ def cmd_uninstall(dry_run):
     SteamPlay's own folder stay."""
     if not dry_run and steam_running():
         stop("Quit Steam first, then try again.")
+    if not dry_run:
+        disputed = pending_builds() or replacement_problem("helper")
+        if disputed:
+            stop(disputed)
     # a Steam that never started has no settings to undo; the rest is still taken out
     have_settings = os.path.isfile(os.path.join(STEAM_ROOT, "config", "config.vdf"))
     mapped = sorted(a for a, t in current_mapping().items() if t in (PROTON, NATIVE)) if have_settings else []
@@ -657,11 +1275,11 @@ def cmd_uninstall(dry_run):
 def cmd_prefer(appid, choice):
     if steam_running():
         die("quit Steam first: it rewrites its settings when it quits")
+    path = os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf")
+    inputs = [(path, file_stamp(path), None)]
     cache = app_cache()
     if appid not in cache:
         die("Steam's cache has no app %d" % appid)
-    choices = read_choices()
-    choices.pop(appid, None)
     if choice != "auto":
         if choice == "native" and "macos" not in cache[appid]["oslist"]:
             die("%s has no Mac build" % cache[appid]["name"])
@@ -669,13 +1287,35 @@ def cmd_prefer(appid, choice):
         # told to run a program this macOS cannot start
         if choice == "native" and not {"macosapplesilicon", "macos64"} & set(cache[appid]["osextended"]):
             die("%s has only a 32-bit Mac build, which this macOS cannot run" % cache[appid]["name"])
-        choices[appid] = choice
-    os.makedirs(os.path.dirname(CHOICES), exist_ok=True)
-    with open(CHOICES, "w") as f:
-        json.dump({str(k): v for k, v in sorted(choices.items())}, f, indent=1)
-    tool, why = wanted_mapping().get(appid, (None, "Windows only: Proton by default"))
+    with mapping_lock(), contextlib.ExitStack() as stack:
+        if config_held():
+            raise OSError(pending_builds())
+        if os.path.lexists(choice_marker(appid)):
+            recover_choices(only=appid)
+        remember = stack.enter_context(confirm_choice(appid))
+        choice_stamp = file_stamp(CHOICES)
+        try:
+            original = read_config(CHOICES)
+        except FileNotFoundError:
+            original = None
+        choices = {} if original is None else parse_choices(original)
+        if choice == "auto":
+            saved = choices.pop(appid, None)
+            tool, why = rule(cache[appid]) if mappable(cache[appid]) else (None, "Windows only: Proton by default")
+            # Keep the previous preference until the automatic mapping is
+            # in place. A hard interruption leaves the hold for reconfirmation.
+            clear = (original, json.dumps(choices, sort_keys=True, indent=1)) if saved else None
+            if not clear:
+                inputs.append((CHOICES, choice_stamp, original))
+            cmd_map({appid: tool}, quiet=True, silent=True, clear_choice=clear, inputs=inputs, remember=remember)
+        else:
+            choices[appid] = choice
+            tool, why = (NATIVE if choice == "native" else PROTON), "your choice"
+            updated = json.dumps(choices, sort_keys=True, indent=1)
+            with settings_change(CHOICES, original, updated, inputs, remember=remember) as stamp:
+                cmd_map({appid: tool}, quiet=True, silent=True, inputs=inputs + [(CHOICES, stamp, updated)],
+                        remember=remember)
     print("%d %s: %s (%s)" % (appid, cache[appid]["name"], tool or PROTON, why))
-    cmd_map({appid: tool}, quiet=True)
 
 
 def installed_apps():
@@ -711,23 +1351,43 @@ def cmd_status():
         stop(steam_ready())
     problems = []
     root, bundle = switch_state()
-    print("Steam is %s" % ("running" if steam_running() else "not running"))
+    try:
+        pids = steam_pids()
+    except (OSError, ValueError):
+        print("PROBLEM: Protium couldn't check whether Steam is running. " + GUARD_WARNING)
+        return 1
+    print("Steam is %s" % ("running" if pids else "not running"))
     print("Platform setting: %s (in Steam's app folder, the one Steam reads); %s (in Steam's data folder)"
           % (bundle or "none", root or "none"))
     if bundle != "linux":
         problems.append("Windows games are switched off in Steam. At its next start Steam will treat installed "
                         "Windows games as broken.")
-    present = [t for t in TOOLS if os.access(os.path.join(TOOLS_DIR, t, "run"), os.X_OK)]
+    elif root != "linux":
+        problems.append("Steam's data folder is missing its linux platform setting.")
+    present = [t for t in TOOLS if tool_present(t)]
     print("Tools in %s: %s" % (TOOLS_DIR, ", ".join(present) or "none"))
-    if len(present) != len(TOOLS):
+    if not tools_installed():
         problems.append("Protium's tools are missing from Steam, so Steam will treat the games that use them as Linux games.")
-    have, wanted, cache = current_mapping(), wanted_mapping(), app_cache()
+    try:
+        explicit = read_choices(strict=True)
+    except (OSError, ValueError):
+        print("PROBLEM: " + BAD_CHOICES)
+        return 1
+    have, cache = current_mapping(), app_cache()
+    wanted = wanted_mapping(cache, explicit)
     print("Default tool for games not listed below: %s" % (have.get(0) or "none"))
-    if have.get(0) != PROTON:
+    if not have.get(0):
         problems.append("Steam has no default tool set for Windows games.")
+    elif have[0] != PROTON:
+        print("Keeping your custom default tool. Review it before installing new games.")
     # a game without its entry that the default gives the right tool meanwhile is no problem: the
     # background helper writes its entry the next time Steam is closed
-    missing = [a for a, (t, _) in wanted.items() if have.get(a) != t]
+    editable, _ = mapping_edits(read_config(os.path.join(STEAM_ROOT, "config", "config.vdf")),
+                                {a: t for a, (t, _) in wanted.items()}, explicit)
+    missing = [a for a in editable if have.get(a) != wanted[a][0]]
+    kept = [a for a, (t, _) in wanted.items() if have.get(a) != t and a not in editable]
+    if kept:
+        print("Keeping %d existing tool selection(s) or custom options. Review them individually." % len(kept))
     stale = sum(1 for a in missing if (have.get(a) or have.get(0)) != wanted[a][0])
     print("Games assigned to Protium's tools: %d (%d still to update%s)"
           % (sum(1 for t in have.values() if t in TOOLS), stale,
@@ -740,17 +1400,26 @@ def cmd_status():
         tool, why = wanted.get(appid, (PROTON, "Windows only"))
         mapped = have.get(appid) or ("%s (default)" % have.get(0) if have.get(0) else "none")
         print("  %-9d %-42s %-13s %s; mapped: %s; depots: %s" % (appid, name[:42], tool, why, mapped, " ".join(depots) or "none"))
-    loaded = subprocess.run(["/bin/launchctl", "print", "gui/%d/%s" % (os.getuid(), GUARD_LABEL)],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-    print("Background helper: %s" % ("running" if loaded else "not running, so nothing repairs Steam's setup if it gets lost"))
-    if steam_running():
-        print("Steam's log for this session: %s" % session_state())
-    if guard_gave_up():
-        problems.append("Steam started without Protium's tools %d times in a row, so the background helper stopped "
-                        "restarting it." % GUARD_TRIES)
+    helper_issue = ""
+    try:
+        helper = guard_state()
+        print("Background helper: %s" % helper)
+        if helper == "absent" and (present or bundle == "linux"):
+            problems.append(NO_HELPER)
+    except (OSError, ValueError, plistlib.InvalidFileException) as e:
+        helper_issue = str(e)
+        problems.append(helper_issue)
+    if pids:
+        print("Latest Steam log entry: %s" % session_state())
+    if guard_warning() or startup_problem(pids, waiting=False):
+        problems.append(GUARD_WARNING)
+    if pending_builds():
+        problems.append(pending_builds())
     for p in problems:
         print("PROBLEM: " + p)
-    if problems:
+    if helper_issue:
+        print("Verify the helper before repairing Steam or changing any builds.")
+    elif problems:
         print("To fix this, quit Steam and press Repair (or run: %s setup)." % os.path.abspath(__file__))
     return 1 if problems else 0
 
@@ -801,10 +1470,12 @@ def install_paths():
         return {}
 
 
-def install_tools():
+def install_tools(missing_only=False, running=None):
     """Copies the tools into the folder Steam scans, each with a protium.conf that tells its run
     script where steamplay-launch, the Wine install, Python and its log are. Returns what it
     installed, or None when the folder is missing or not writable."""
+    if set(TOOLS) != {PROTON, NATIVE}:
+        raise OSError("Protium's source tools are missing or incomplete.")
     if not os.path.isdir(TOOLS_DIR) or not os.access(TOOLS_DIR, os.W_OK):
         return None
     paths = install_paths()
@@ -818,6 +1489,19 @@ def install_tools():
         os.makedirs(os.path.dirname(paths["tool_log"]), exist_ok=True)
     for tool in TOOLS:
         target = os.path.join(TOOLS_DIR, tool)
+        if missing_only:
+            # Automatic maintenance must never remove a partially
+            # populated directory or overwrite a customized tool.
+            if (running or steam_running)() or os.path.islink(target):
+                raise OSError("Couldn't safely restore Steam's tools.")
+            for name in ("run", "compatibilitytool.vdf", "toolmanifest.vdf"):
+                source = os.path.join(TOOLS_SRC, tool, name)
+                with open(source, "rb") as f:
+                    create_guard_file(os.path.join(target, name), f.read(), 0o755 if name == "run" else 0o644)
+            config = os.path.join(target, "protium.conf")
+            if paths.get("macos_dir") and not os.path.lexists(config):
+                create_guard_file(config, ("\n".join(conf) + "\n").encode(), 0o600)
+            continue
         if os.path.isdir(target):
             shutil.rmtree(target)
         shutil.copytree(os.path.join(TOOLS_SRC, tool), target)
@@ -1321,31 +2005,25 @@ def cmd_tools():
 
 
 def cmd_tools_refresh():
-    """After an update of the app: installs the tools again when the ones in Steam's folder are
-    not the app's (their protium.conf apart). Says nothing when they are the same."""
-    def files(folder):
-        out = {}
-        for root, _, names in os.walk(folder):
-            for name in names:
-                if name not in ("protium.conf", ".DS_Store"):
-                    path = os.path.join(root, name)
-                    with open(path, "rb") as f:
-                        out[os.path.relpath(path, folder)] = f.read()
-        return out
-    if guard_job_is_old() and app_contents() and not os.environ.get("STEAMPLAY_FAKE_STEAM"):
-        guard_job_install()
-    if all(os.path.isdir(os.path.join(TOOLS_DIR, t)) and files(os.path.join(TOOLS_DIR, t)) == files(os.path.join(TOOLS_SRC, t)) for t in TOOLS):
-        return 0
+    """The known upgrades share these tool files. Restore missing files
+    offline and leave conflicting files for inspection and explicit Repair."""
+    if cmd_guard_refresh():
+        return 1
     if not any(os.path.isdir(os.path.join(TOOLS_DIR, t)) for t in TOOLS):
         return 0        # never set up: "Set up Steam" does it
-    if steam_running():
-        print("This version has newer tools for Steam. Quit Steam and press Repair.")
-        return 0
-    if install_tools() is None:
-        print("This version has newer tools for Steam. Press Repair.")
-        return 0
-    print("Protium's tools in Steam have been updated.")
-    return 0
+    try:
+        if tools_installed():
+            if all(read_config(os.path.join(TOOLS_DIR, t, name)) == read_config(os.path.join(TOOLS_SRC, t, name))
+                   for t in TOOLS for name in ("run", "compatibilitytool.vdf", "toolmanifest.vdf")):
+                return 0
+        else:
+            with mapping_lock(wait=False):
+                if not steam_running() and install_tools(missing_only=True) is not None and tools_installed():
+                    return 0
+    except OSError as e:
+        print(e)
+    print("Quit Steam normally and check the existing tool files and backups before using Repair.")
+    return 1
 
 
 def cmd_version_notify():
@@ -1797,47 +2475,176 @@ def cmd_installscript(appid, dry_run, again, mark_done):
 
 # ---------------------------------------------------------------- the guard
 
-def session_lines():
-    """The first lines Steam's compatibility log has of the client's latest start, or []."""
-    path = os.path.join(STEAM_ROOT, "logs", "compat_log.txt")
+LOG_LIMIT = 32 << 20
+
+
+@contextlib.contextmanager
+def compatibility_log(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("Invalid compatibility log")
+        yield f
+
+
+def start_headers(f, end, since=0, limit_count=2):
+    """Find recent starts, newest first. Allow markers and their
+    timestamps to cross a read boundary. Never read an unbounded log."""
     marker = b"] Client version:"
-    try:    # the log runs to megabytes a start: find the last start from the end, then read its head
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            end = pos = f.tell()
-            at = -1
-            while pos > 0 and at < 0 and end - pos < (256 << 20):
-                step = min(pos, 1 << 20)
-                pos -= step
-                f.seek(pos)
-                chunk = f.read(step + len(marker))
-                at = chunk.rfind(marker)
-            if at < 0:
-                return []
-            f.seek(max(0, pos + at - 22))
-            head = f.read(65536).decode("utf-8", "replace")
+    pos, limit, found = end, max(0, since - len(marker) + 1, end - LOG_LIMIT), 0
+    while pos > limit:
+        last = pos
+        pos = max(limit, pos - (1 << 20))
+        f.seek(pos)
+        chunk = f.read(min(end - pos, last - pos + len(marker) - 1))
+        at = chunk.rfind(marker)
+        while at >= 0:
+            start = max(0, pos + at - 20)
+            f.seek(start)
+            yield start, log_time(f.read(20).decode("ascii", "replace"))
+            found += 1
+            if found == limit_count:
+                return
+            at = chunk.rfind(marker, 0, at)
+
+
+def session_lines():
+    """For diagnostics only. The safety check also scans beyond the head."""
+    try:
+        with compatibility_log(os.path.join(STEAM_ROOT, "logs", "compat_log.txt")) as f:
+            latest = next(start_headers(f, f.seek(0, os.SEEK_END)), None)
+            if latest:
+                f.seek(latest[0])
+                return f.read(65536).decode("utf-8", "replace").splitlines()
     except OSError:
-        return []
-    return head[head.index("["):].splitlines() if "[" in head else []
+        pass
+    return []
 
 
-def session_state(session=None):
-    """What Steam's compatibility log says of the client's latest start: "ok" (our tools are
-    registered), "ignored" (they were turned down: Steam's platform is not linux), "no-tools"
-    (they were not there when it started), or "unknown" (too early to say, or no log)."""
-    if session is None:
-        session = session_lines()
-    if not session:
-        return "unknown"
-    if any("Ignoring tool %s " % t in l for l in session for t in TOOLS):
-        return "ignored"
-    if all(any("Registering tool %s," % t in l for l in session) for t in TOOLS):
-        return "ok"
-    try:    # the tools are read in the first second: give a start five before judging
-        began = time.mktime(time.strptime(session[0][1:20], "%Y-%m-%d %H:%M:%S"))
-    except ValueError:
-        return "unknown"
-    return "no-tools" if time.time() - began > 5 else "unknown"
+def registrations(f, start, end):
+    """A late rejection wins even after both tools were registered."""
+    ignored = [("Ignoring tool %s " % t).encode() for t in (PROTON, NATIVE)]
+    missing = {("Registering tool %s," % t).encode() for t in (PROTON, NATIVE)}
+    keep = max(map(len, ignored + list(missing)), default=1) - 1
+    pos = max(0, start - keep)
+    f.seek(pos)
+    tail = b""
+    while pos < end:
+        data = f.read(min(end - pos, 1 << 20))
+        if not data:
+            return "unknown"
+        block = tail + data
+        if any(block.find(key, max(0, start - pos + len(tail) - len(key) + 1)) >= 0 for key in ignored):
+            return "ignored"
+        missing = {key for key in missing if block.find(key, max(0, start - pos + len(tail))) < 0}
+        pos += len(data)
+        tail = block[-keep:]
+    return "ok" if set(TOOLS) == {PROTON, NATIVE} and not missing else "unknown"
+
+
+@functools.lru_cache(maxsize=1)
+def registration_snapshot(path, stamp):
+    """Cache just the verdict and header times for the same unchanged
+    file. An incomplete search can never turn into a positive result."""
+    end = stamp[3]
+    with compatibility_log(path) as f:
+        headers = list(start_headers(f, end))
+        first, began = headers[0] if headers else (max(0, end - LOG_LIMIT), None)
+        verdict = registrations(f, first, end)
+        st = os.fstat(f.fileno())
+        if stamp[:5] != (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, st.st_ctime_ns):
+            return "unknown", None, None
+    prior = headers[1][1] if len(headers) == 2 else None
+    incomplete = len(headers) < 2 and end > LOG_LIMIT
+    if verdict == "ok" and (incomplete or began is None or (len(headers) == 2 and prior is None)):
+        verdict = "unknown"
+    return verdict, began, prior
+
+
+def registration():
+    path = os.path.join(STEAM_ROOT, "logs", "compat_log.txt")
+    try:
+        st = os.stat(path, follow_symlinks=False)
+        stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, st.st_ctime_ns, tuple(TOOLS))
+        state, began, prior = registration_snapshot(path, stamp)
+        if state == "unknown" and began is not None and time.time() - began > 5:
+            state = "no-tools"
+        return state, began, prior
+    except OSError:
+        return "unknown", None, None
+
+
+def session_state():
+    return registration()[0]
+
+
+def log_digest(f, end):
+    """Bound the continuity check and retain no compatibility-log text."""
+    size = min(end, LOG_LIMIT)
+    f.seek(end - size)
+    digest = hashlib.sha256()
+    while size:
+        part = f.read(min(1 << 20, size))
+        if not part:
+            raise OSError("Steam's compatibility log changed during the check.")
+        digest.update(part)
+        size -= len(part)
+    return digest.digest()
+
+
+def log_checkpoint(path, previous=None):
+    try:
+        st = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, st.st_ctime_ns)
+    if previous and previous[:5] == stamp:
+        return previous
+    with compatibility_log(path) as f:
+        return (*stamp, log_digest(f, st.st_size))
+
+
+def changed_registration(path, before, after, incomplete=False):
+    """Check new bytes even if a writer exited before discovery or another
+    start has already replaced the last header. An old rejection that was
+    present before the watcher started isn't a new event. None means a
+    fresh header still needs confirmation, even if its writer has gone."""
+    if not after or after == before:
+        return INCOMPLETE_START if incomplete else ""
+    try:
+        with compatibility_log(path) as f:
+            # A truncate and rapid regrowth can increase size without
+            # changing inode. Only skip bytes verified across both reads.
+            start = 0
+            if (before and before[:2] == after[:2] and before[3] < after[3]
+                    and log_digest(f, before[3]) == before[5]):
+                start = before[3]
+            if incomplete:
+                # The previous checkpoint ended mid-start. Discovery
+                # could already have seen a successor. Recheck that
+                # header's interval using only the captured log bytes.
+                pending = next(start_headers(f, start), None)
+                if not pending:
+                    return INCOMPLETE_START  # continuity was lost
+                start = pending[0]
+            if after[3] - start > LOG_LIMIT:
+                return "Steam wrote more compatibility data than Protium could check."
+            if registrations(f, start, after[3]) == "ignored":
+                return "Steam's log reports a rejected tool. The writing client is unknown."
+            # A burst of restarts can contain more than two headers.
+            # Inspect each completed start in the new bytes. Bound the
+            # extra seeks even for a log full of spurious markers.
+            headers = list(start_headers(f, after[3], start, limit_count=33))
+            if len(headers) > 32:
+                return "Steam logged too many starts for Protium to verify."
+            for newer, older in zip(headers, headers[1:]):
+                if registrations(f, older[0], newer[0]) != "ok":
+                    return INCOMPLETE_START
+            if headers and registrations(f, headers[0][0], after[3]) != "ok":
+                return None
+    except OSError:
+        return "Steam's changed compatibility log could not be checked."
+    return ""
 
 
 def guard_log(message):
@@ -1851,138 +2658,357 @@ def guard_log(message):
     print(line)
 
 
-GUARD_STOPS = os.path.join(HOME_DIR, "guard-stops.json")
-GUARD_TRIES, GUARD_WINDOW = 3, 600
+INCOMPLETE_START = "A Steam start ended before Protium could verify both tools."
+GUARD_WARNING = ("Protium couldn't verify Steam's tools. Windows installs may be at risk. "
+                 "Quit Steam normally, check your build choices and press Repair before reopening Steam.")
 
 
-def guard_gave_up():
-    """The start of the Steam session the guard gave up on (its first log line), or None."""
-    return json_file(GUARD_STOPS, {}).get("gave_up")
+def warning_path():
+    return os.path.join(HOME_DIR, "guard-warning")
 
 
-def guard_may_stop(session):
-    """Whether the guard may stop this Steam session, which runs without Steam Play. It may
-    GUARD_TRIES times in GUARD_WINDOW seconds. When a Steam turns the tools down at every start,
-    stopping it again only keeps the player from Steam: the guard then says so once, lets this
-    session run, and looks again at the next. Counts the stop it allows."""
-    start = session[0] if session else ""
-    state = json_file(GUARD_STOPS, {})
-    if state.get("gave_up") == start and start:
-        return False
-    stops = [t for t in state.get("stops", []) if isinstance(t, (int, float)) and 0 <= time.time() - t < GUARD_WINDOW]
-    gave_up = len(stops) >= GUARD_TRIES
-    if gave_up:
-        state = {"stops": stops, "gave_up": start}
-        guard_log("PROBLEM: Steam started without Protium's tools %d times in %d minutes. Leaving it running. "
-                  "Open Protium and press Repair." % (GUARD_TRIES, GUARD_WINDOW // 60))
-        if not (os.environ.get("STEAMPLAY_FAKE_STEAM") or os.environ.get("STEAMPLAY_FAKE_RUNNING_PID")):
-            subprocess.run(["/usr/bin/osascript", "-e", 'display notification "Steam is running without Protium. '
-                            'Open Protium and press Repair." with title "Protium"'],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        state = {"stops": stops + [time.time()]}
+def guard_warning():
+    for path in (warning_path(), warning_path() + "-repair"):
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            continue
+        return GUARD_WARNING
+    return ""
+
+
+def warn_startup(reason):
+    """Latch once, even across watcher restarts. Only a successful offline
+    repair clears this. Another client's positive log isn't an all-clear."""
+    os.makedirs(HOME_DIR, exist_ok=True)
     try:
-        os.makedirs(HOME_DIR, exist_ok=True)
-        with open(GUARD_STOPS, "w") as f:
-            json.dump(state, f)
-    except OSError:
+        with open(warning_path(), "x"):
+            pass
+    except FileExistsError:
+        return
+    guard_log("PROBLEM: %s %s" % (reason, GUARD_WARNING))
+    if not (os.environ.get("STEAMPLAY_FAKE_STEAM") or os.environ.get("STEAMPLAY_FAKE_RUNNING_PID")):
+        # Fixed local text only. The marker and guard log also work when
+        # macOS has disabled notifications or the scripting tool fails.
+        with contextlib.suppress(OSError):
+            subprocess.run(["/usr/bin/osascript", "-e", 'display notification "Quit Steam normally and press '
+                            'Repair in Protium. Windows installs may be at risk." with title "Protium"'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def client_start(pid):
+    result = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "lstart="],
+                            env=dict(os.environ, LC_ALL="C"), stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, universal_newlines=True)
+    try:
+        if not result.returncode:
+            return time.mktime(time.strptime(result.stdout.strip(), "%a %b %d %H:%M:%S %Y"))
+    except (ValueError, OverflowError):
         pass
-    return not gave_up
+    raise OSError("couldn't establish the process start time")
 
 
-def stop_steam():
-    """Stops the Steam client: asks first, insists after eight seconds."""
-    for sig, wait in ((signal.SIGTERM, 8), (signal.SIGKILL, 4)):
-        pids = steam_pids()
-        if not pids:
-            return True
-        for pid in pids:
-            try:
-                os.kill(pid, sig)
-            except OSError:
-                pass
-        deadline = time.time() + wait
-        while time.time() < deadline and steam_pids():
-            time.sleep(0.25)
-    return not steam_pids()
+def log_time(line):
+    try:
+        return time.mktime(time.strptime(line[1:20], "%Y-%m-%d %H:%M:%S"))
+    except (ValueError, OverflowError):
+        return None
+
+
+def startup_problem(pids, waiting, started=...):
+    """A client can write and exit entirely between polls. Even one PID,
+    a plausible start time and a later rejection cannot identify the writer.
+    Use timestamps only to discount stale registrations. Never signal or open
+    a client. None means allow another poll for late registration."""
+    if not pids:
+        return ""
+    state, logged, previous = registration()
+    if len(pids) > 1:
+        return "More than one Steam client was observed. Tool registration is uncertain."
+    fake = os.environ.get("STEAMPLAY_FAKE_RUNNING_PID")
+    # An observed None is a failed lookup. Looking up the same PID
+    # again here could return a successor's identity in this very scan.
+    if started is ...:
+        started = observed_birth(pids)
+    if state == "ignored":
+        if waiting and started is not None and logged is not None and logged < started:
+            return None  # allow a new client's first lines after a repair
+        return "Steam's log reports a rejected tool. The writing client is unknown."
+    if state == "ok" and (fake or (started is not None and logged is not None and started <= logged <= time.time())):
+        if started is not None and previous is not None and previous >= started:
+            return "Steam logged multiple starts during one observed client lifetime."
+        return ""
+    if waiting:
+        return None
+    return "Steam's log has no clear, current registration for both tools."
+
+
+def guard_steam(watch=None):
+    """Check both tools and both switches. Restore them only while
+    Steam is observed closed, independently of mapping retries."""
+    if set(TOOLS) != {PROTON, NATIVE}:
+        raise OSError("Protium's source tools are missing or incomplete.")
+    root, bundle = switch_state()
+    needs_switch = bundle != "linux" or root != "linux"
+    needs_tools = not tools_installed()
+    if not needs_switch and not needs_tools:
+        return
+    saw_client = False
+
+    def interrupted():
+        # A positive scan inside tool, switch or rollback code can be
+        # the only observation of a client using incomplete settings.
+        nonlocal saw_client
+        if not saw_client:
+            saw_client = bool(watch.before_write()) if watch is not None else steam_running()
+        return saw_client
+
+    try:
+        with mapping_lock(wait=False):
+            if interrupted():
+                raise OSError("Quit Steam normally before restoring its tools and settings.")
+            if needs_tools:
+                if install_tools(missing_only=True, running=interrupted) is None or not tools_installed():
+                    raise OSError("Protium's tools are missing and %s can't be written to." % TOOLS_DIR)
+                guard_log("Protium's tools were missing. Reinstalled them in %s." % TOOLS_DIR)
+            if needs_switch:
+                write_switch("linux", running=interrupted)
+                if switch_state() != ["linux", "linux"]:
+                    raise OSError("Couldn't verify both Steam platform settings.")
+                guard_log("Restored Steam's linux platform setting.")
+    finally:
+        if saw_client:
+            reason = "Steam appeared before Protium could verify both tools and platform settings."
+            if watch is None:
+                warn_startup(reason)
+            else:
+                # Route this through the same retry as log warnings.
+                # Both the client and the missing file can be gone by
+                # the time a full disk permits the marker to be saved.
+                watch.problem = watch.problem or reason
+
+
+def file_stamp(path):
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def guard_mappings(running=None):
+    """Defer to a live client. Parse the large cache outside the lock so a user
+    can change a preference while we read it. Then read both settings afresh."""
+    running = running or steam_pids
+    pids = running()
+    if pids:
+        return pids, None
+    deferred = None
+    if config_held() or unconfirmed_choices():
+        with mapping_lock(wait=False):
+            deferred = recover_choices(allow_deferred=True, running=running)
+    path = os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf")
+    before = file_stamp(path)
+    cache = app_cache()
+    with mapping_lock(wait=False):
+        if config_held():
+            raise OSError(pending_builds())
+        if set(TOOLS) != {PROTON, NATIVE}:
+            raise OSError("Protium's source tools are missing or incomplete.")
+        if file_stamp(path) != before:
+            raise OSError("Steam changed its app cache")
+        stamp = file_stamp(CHOICES)
+        text = read_config(CHOICES) if stamp is not None else None
+        inputs = [(path, before, None), (CHOICES, stamp, text)]
+        explicit = parse_choices(text) if text is not None else {}
+        wanted = wanted_mapping(cache, explicit)
+        tools = {a: t for a, (t, _) in wanted.items()}
+        stamp = cmd_map(tools, quiet=True, silent=True, guard_choices=explicit, inputs=inputs, running=running)
+    if deferred:
+        raise deferred
+    return [], stamp
 
 
 def cmd_guard():
-    fake = os.environ.get("STEAMPLAY_FAKE_STEAM") or os.environ.get("STEAMPLAY_FAKE_RUNNING_PID")
-    root, bundle = switch_state()
-    if bundle != "linux" or root != "linux":
-        write_switch("linux")
-        if bundle != "linux":
-            guard_log("Steam's platform setting was %s. Set it back to linux." % (bundle or "missing"))
-    if not tools_installed():
-        if install_tools() is None:
-            guard_log("PROBLEM: Protium's tools are missing and %s can't be written to." % TOOLS_DIR)
-        else:
-            guard_log("Protium's tools were missing. Reinstalled them in %s." % TOOLS_DIR)
-    if steam_running():
-        session = session_lines()
-        state = session_state(session)
-        for _ in range(6):      # Steam has only just started: its log says within seconds
-            if state != "unknown" or not steam_running():
-                break
-            time.sleep(2)
-            session = session_lines()
-            state = session_state(session)
-        if state == "ok" and os.path.exists(GUARD_STOPS):
-            os.remove(GUARD_STOPS)
-        if state in ("ignored", "no-tools") and guard_may_stop(session):
-            guard_log("Steam started without Protium's tools (%s). Stopping it before it deletes installed Windows games." % state)
-            if not fake:
-                subprocess.run(["/usr/bin/osascript", "-e", 'display notification "Steam started without Protium\'s tools. '
-                                'Restarting it to protect your installed games." with title "Protium"'],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if not stop_steam():
-                guard_log("PROBLEM: Steam didn't stop.")
-                return 1
-            guard_log("Steam stopped. The platform setting and the tools are in place.")
-            if tools_installed() and switch_state()[1] == "linux" and not fake:
-                subprocess.run([OPEN, "-g", "-a", "Steam"])
-                guard_log("Restarted Steam.")
-    if not steam_running():
+    problem = None
+
+    def check_client():
+        nonlocal problem
+        active = steam_pids()
+        problem = problem or startup_problem(active, waiting=False)
+        return active
+
+    try:
         try:
-            wanted, have = wanted_mapping(), current_mapping()
-            changes = {a: t for a, (t, _) in wanted.items() if have.get(a) != t}
-            if changes:
-                cmd_map(changes, quiet=True, silent=True)
-                guard_log("Assigned a tool to %d game(s)." % len(changes))
-        except (OSError, ValueError, SystemExit) as e:
-            guard_log("PROBLEM: couldn't check the games' tool settings: %s" % e)
-    return 0
+            path = os.path.join(STEAM_ROOT, "logs", "compat_log.txt")
+            before = log_checkpoint(path)
+            check_client()
+            if problem:
+                warn_startup(problem)
+                problem = None
+        finally:
+            guard_steam()
+        try:
+            guard_mappings(check_client)
+            change = changed_registration(path, before, log_checkpoint(path, before))
+            problem = problem or (INCOMPLETE_START if change is None else change)
+        finally:
+            if problem:
+                warn_startup(problem)
+        return int(bool(guard_warning() or pending_builds()))
+    except (OSError, ValueError, struct.error, SystemExit) as e:
+        guard_log("PROBLEM: couldn't check Steam: %s" % e)
+        return 1
+
+
+def observed_birth(pids):
+    """Use a change of start time only to detect a client handoff.
+    The same PID and start second cannot establish who wrote the log."""
+    if len(pids) == 1 and not os.environ.get("STEAMPLAY_FAKE_RUNNING_PID"):
+        with contextlib.suppress(OSError):
+            return client_start(pids[0])
+    return None
+
+
+class StartupWatch:
+    """Track the same startup grace period for every positive observation,
+    including a brief appearance during the mapping transaction."""
+    def __init__(self):
+        self.clients = self.problem = self.birth = None
+        self.waiting_on_log = self.unverified = False
+        self.poll = self.first_seen = self.check_log = 0
+
+    def observe(self, observed, clock, changed):
+        birth = observed_birth(observed)
+        handoff = self.clients != observed or (birth is not None and self.birth is not None and birth != self.birth)
+        if observed and handoff:
+            # A successor gets its own grace period. Its registration
+            # cannot cover for an earlier unverified client.
+            if self.unverified:
+                self.problem = self.problem or INCOMPLETE_START
+            self.first_seen = clock
+        if not observed and self.waiting_on_log:
+            # After an empty scan neither ps nor a later positive log
+            # can confirm the departed client. A PID may be reused.
+            self.problem = self.problem or INCOMPLETE_START
+            self.waiting_on_log = self.unverified = False
+        if observed and (changed or handoff or clock >= self.check_log):
+            finding = startup_problem(observed, waiting=clock - self.first_seen < 6, started=birth)
+            self.waiting_on_log = self.unverified = finding is None
+            self.problem = self.problem or finding
+            self.check_log = clock + (2 if finding is None else 10)
+        if handoff or birth is not None:
+            self.birth = birth
+        self.clients = observed
+        self.poll = clock + (2 if observed else 10)
+
+    def before_write(self):
+        active = sorted(steam_pids())
+        if active:
+            # The positive observation must survive even if cmd_map
+            # aborts, or the client exits before the next normal poll.
+            self.observe(active, time.monotonic(), True)
+        return active
 
 
 def cmd_guard_watch():
-    """The guard as a process that stays: looks every two seconds, which costs a few file checks,
-    and runs the guard proper when the switch or a tool is gone, when Steam's compatibility log
-    has grown (Steam started, or is busy), when Steam's settings or app cache changed, and every
-    five minutes. launchd's own file watching proved too slow and unsure for this: up to a
-    minute for a deleted file, where Steam removes installs within half a minute of a bad start."""
+    """Check files every two seconds. While deferred, observe Steam by name
+    on every poll. Check an idle system every ten seconds for silent starts.
+    Reconcile every five minutes even if no file changed."""
     watched = [os.path.join(STEAM_ROOT, "logs", "compat_log.txt"), os.path.join(STEAM_ROOT, "config", "config.vdf"),
-               os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf")]
-
-    def stamps():
-        out = []
-        for path in watched:
-            try:
-                st = os.stat(path)
-                out.append((st.st_mtime, st.st_size))
-            except OSError:
-                out.append(None)
-        return out
-
-    seen, last = None, 0
+               os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf"), CHOICES]
+    watch = StartupWatch()
+    seen = last_log = scan_failed_at = None
+    observed_log = incomplete = False
+    error = protection_error = scan_error = warning_error = None
+    heartbeat = delay = retry = 0
     while True:
+        clock = time.monotonic()
+        periodic = clock >= heartbeat
+        if periodic:
+            heartbeat = clock + 300
         try:
-            now = stamps()
-            if switch_state()[1] != "linux" or not tools_installed() or now != seen or time.time() - last > 300:
-                cmd_guard()
-                seen, last = stamps(), time.time()
-        except Exception as e:      # the watch must outlive anything a pass trips over
-            guard_log("PROBLEM: %s: %s" % (type(e).__name__, e))
+            log = log_checkpoint(watched[0], last_log)
+        except OSError:
+            log = None
+        changed = last_log != log
+        if observed_log and changed:
+            change = changed_registration(watched[0], last_log, log, incomplete)
+            incomplete = change is None
+            if incomplete:
+                watch.waiting_on_log = True
+            else:
+                watch.problem = watch.problem or change
+        observed_log = True
+        last_log = log
+        try:
+            if periodic or changed or switch_state() != ["linux", "linux"] or not tools_installed():
+                guard_steam(watch)
+            protection_error = None
+        except (Exception, SystemExit) as e:
+            message = "%s: %s" % (type(e).__name__, e)
+            if message != protection_error:
+                guard_log("PROBLEM: %s" % message)
+            protection_error = message
+
+        try:
+            if periodic or changed or clock >= watch.poll:
+                observed = sorted(steam_pids())
+                previous = watch.clients
+                watch.observe(observed, clock, changed)
+                if previous and not observed:
+                    retry = 0
+                    seen = None
+            if watch.clients and protection_error:
+                watch.problem = watch.problem or "Protium couldn't restore Steam's settings or tools."
+            scan_error = scan_failed_at = None
+        except (Exception, SystemExit) as e:
+            message = "%s: %s" % (type(e).__name__, e)
+            if message != scan_error:
+                guard_log("PROBLEM: %s. %s" % (message, GUARD_WARNING))
+            scan_error = message
+            if scan_failed_at is None:
+                scan_failed_at = clock
+            if session_state() == "ignored":
+                watch.problem = watch.problem or "Steam's log reports a rejection and its process could not be checked."
+            elif clock - scan_failed_at >= 6:
+                watch.problem = watch.problem or "Protium couldn't check whether Steam was running."
+            watch.poll = 0
+            # A failed observation isn't evidence that Steam exited.
+            if not watch.clients:
+                watch.clients = None
+
+        try:
+            now = [file_stamp(path) for path in watched[1:]]
+            if watch.clients == [] and (periodic or changed or now != seen or (error and clock >= retry)):
+                seen = now
+                _, written = guard_mappings(watch.before_write)
+                error, delay, retry = None, 0, 0
+                if written is not None:
+                    seen[0] = written
+        except (Exception, SystemExit) as e:
+            message = "%s: %s" % (type(e).__name__, e)
+            if message not in (error, protection_error):
+                guard_log("PROBLEM: %s" % message)
+            error = message
+            delay = min(30, delay * 2 or 2)
+            retry = time.monotonic() + delay
+
+        # Do not lose a pending warning when the disk is full and the
+        # client exits, or let a failed warning block an offline repair.
+        if watch.problem:
+            try:
+                warn_startup(watch.problem)
+                # The durable warning now covers this checkpoint. A
+                # successful Repair may acknowledge it before the next
+                # start. Only follow unreported headers across polls.
+                incomplete = False
+                watch.problem = warning_error = None
+            except OSError as e:
+                if str(e) != warning_error:
+                    guard_log("PROBLEM: %s %s Can't save the warning: %s" % (watch.problem, GUARD_WARNING, e))
+                warning_error = str(e)
+
         time.sleep(2)
 
 
@@ -2060,12 +3086,16 @@ exit 0
 """
 
 
-def write_guard_wrapper(python, script):
+def guard_wrapper_text(python, script):
     contents = app_contents()
     values = {"python": python, "script": script, "app": os.path.dirname(contents) if contents else "",
               "home": HOME_DIR, "steam_root": STEAM_ROOT, "tools_dir": TOOLS_DIR, "plist": GUARD_PLIST, "label": GUARD_LABEL,
               "menu_plist": MENU_PLIST, "menu_label": MENU_LABEL}
-    write_file(GUARD_WRAPPER, GUARD_WRAPPER_TEXT % {k: shlex.quote(v) for k, v in values.items()})
+    return GUARD_WRAPPER_TEXT % {k: shlex.quote(v) for k, v in values.items()}
+
+
+def write_guard_wrapper(python, script):
+    write_file(GUARD_WRAPPER, guard_wrapper_text(python, script))
     os.chmod(GUARD_WRAPPER, 0o755)
 
 
@@ -2100,67 +3130,363 @@ def guard_job_plist():
     return plist
 
 
-def guard_job_is_old():
-    """Whether launchd's job for the guard is one to write again: from before the wrapper (it
-    starts the app's Python itself, and so cannot do anything once the app is gone), or from
-    before it said which app it belongs to, or with a wrapper from before the menu bar icon,
-    which does not take that icon's job away when the app is deleted."""
-    try:
-        with open(GUARD_PLIST, "rb") as f:
-            job = plistlib.load(f)
-    except (OSError, ValueError):
+# Released copies sharing exactly this LaunchAgent, wrapper and tool set.
+# Do not overwrite unknown scripts (including a newer version on rollback).
+PREVIOUS_GUARDS = {
+    "81982b625b3276e2e0964359152bffc706f5b753718734bd65eec363fbe3c498",  # v0.7.2
+    "4b42047d7774f87a6f29e59ab3ef77c351b41eb82e580e81e9e2192f2736292e",  # v0.7.3-beta.3
+    "b5f613cb6ff062c3e3e0181edb0a88b1a7fa70bf3801916a94abc95c8f8755ba",  # macos-port 58a2dcfe
+}
+GUARD_LOGIN = ("Protium couldn't verify the running helper. Keep Steam closed. "
+               "Sign out of macOS, sign back in, then check Protium before starting Steam.")
+GUARD_UNKNOWN = ("Protium couldn't verify its helper files. Keep Steam closed. "
+                 "Check the installed app and the helper copies before continuing.")
+GUARD_CODE = sys._getframe().f_code
+
+
+def guard_script():
+    return os.path.join(HOME_DIR, "steamplay")
+
+
+def guard_receipt():
+    return os.path.join(HOME_DIR, "guard-running.json")
+
+
+def guard_identity(pid, source):
+    executable = os.path.realpath(sys.executable)
+    return {"pid": pid, "started": client_start(pid), "python": executable,
+            "runtime": list(file_stamp(executable) or ()), "sha256": hashlib.sha256(source).hexdigest()}
+
+
+@contextlib.contextmanager
+def running_guard():
+    """A single installed watcher holds the receipt for its lifetime. A
+    replacement after loading the file must not certify different code."""
+    if os.path.abspath(__file__) != guard_script():
+        yield
+        return
+    source = read_config(__file__).encode("utf-8", "surrogateescape")
+    if compile(source, GUARD_CODE.co_filename, "exec", dont_inherit=True) != GUARD_CODE:
+        raise OSError("The guard changed while starting. Retry with the new copy.")
+    with private_file(guard_receipt(), create=True) as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lease.truncate(0)
+        try:
+            json.dump(guard_identity(os.getpid(), source), lease)
+            lease.flush()
+            yield
+        finally:
+            lease.truncate(0)
+
+
+def guard_loaded(pid, source):
+    """An unlocked or stale receipt does not establish a live watcher.
+    The PID and start time must also match the registered service."""
+    if not pid:
         return False
     try:
-        with open(GUARD_WRAPPER) as f:
-            wrapper_is_old = "MENU_LABEL=" not in f.read()
-    except OSError:
-        wrapper_is_old = False
-    bundle = app_bundle_id()
-    return job.get("ProgramArguments", [""])[0] != "/bin/sh" or wrapper_is_old \
-        or bool(bundle and bundle not in job.get("AssociatedBundleIdentifiers", []))
+        with private_file(guard_receipt()) as lease:
+            try:
+                fcntl.flock(lease, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                expected = guard_identity(pid, source)
+                return (bool(expected["runtime"]) and json.load(lease) == expected
+                        and os.path.samestat(os.fstat(lease.fileno()), os.lstat(guard_receipt())))
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def guard_service():
+    """Read the per-user service, including opt-outs. Never issue a service
+    control command during migration. Unrecognized output fails closed."""
+    domain = "gui/%d" % os.getuid()
+    def query(action, target):
+        return subprocess.run(["/bin/launchctl", action, target], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, universal_newlines=True)
+    disabled = query("print-disabled", domain)
+    if disabled.returncode or not re.fullmatch(r"\s*disabled services\s*=\s*\{.*\}\s*", disabled.stdout, re.S):
+        raise OSError("Couldn't check disabled background items in macOS.")
+    entries = [line.strip() for line in disabled.stdout.splitlines() if GUARD_LABEL in line]
+    off = False
+    if entries:
+        match = re.fullmatch(r'"' + re.escape(GUARD_LABEL) + r'"\s*=>\s*(enabled|disabled|true|false|0|1)', entries[0])
+        if len(entries) != 1 or not match:
+            raise OSError("Couldn't check whether the background helper is disabled.")
+        off = match[1] in ("disabled", "true", "1")
+    job = query("print", domain + "/" + GUARD_LABEL)
+    if job.returncode == 113:  # launchctl: service not found
+        return off, None
+    # Ignore PIDs and paths of nested resources in launchctl print.
+    depth, fields = 0, []
+    for line in job.stdout.splitlines():
+        line = line.strip()
+        if line.endswith(" = {"):
+            depth += 1
+        elif line == "}":
+            depth -= 1
+            if depth < 0:
+                raise OSError(GUARD_UNKNOWN)
+        elif depth == 1:
+            fields.append(line)
+    paths = [line[7:] for line in fields if line.startswith("path = ")]
+    if job.returncode or depth or paths != [GUARD_PLIST]:
+        raise OSError("Couldn't identify the registered Protium helper.")
+    pid = [line[6:] for line in fields if line.startswith("pid = ")]
+    if len(pid) != 1 or not pid[0].isdecimal() or int(pid[0]) < 1:
+        raise OSError(GUARD_UNKNOWN)
+    return off, int(pid[0])
+
+
+def guard_files_match(check_plist=True):
+    """The automatic path only covers the stock wrapper, interpreter, job
+    and tools of the known releases. Leave customized files in place."""
+    script = guard_script()
+    required = [GUARD_WRAPPER, script] + ([GUARD_PLIST] if check_plist else [])
+    if not app_bundle_id() or any(os.path.islink(p) or not os.path.isfile(p) or os.stat(p).st_uid != os.getuid()
+                                  for p in required):
+        return False
+    if check_plist:
+        with open(GUARD_PLIST, "rb") as f:
+            if plistlib.load(f) != guard_job_plist():
+                return False
+    if read_config(GUARD_WRAPPER) != guard_wrapper_text(sys.executable, script):
+        return False
+    return guard_tools_match()
+
+
+def guard_tools_match(partial=False):
+    """During first setup, allow absent files. Reject foreign residue
+    before creating a service definition or replacing a known helper."""
+    dest = os.path.join(HOME_DIR, "steamplay-tools")
+    if set(TOOLS) != {NATIVE, PROTON}:
+        return False
+    if not os.path.lexists(dest):
+        return partial
+    if os.path.islink(dest) or not os.path.isdir(dest):
+        return False
+    tools = set(os.listdir(dest)) - {".DS_Store"}
+    if tools - set(TOOLS) or (not partial and tools != set(TOOLS)):
+        return False
+    for tool in tools:
+        directory = os.path.join(dest, tool)
+        files = {"compatibilitytool.vdf", "toolmanifest.vdf", "run"}
+        if os.path.islink(directory) or not os.path.isdir(directory):
+            return False
+        present = set(os.listdir(directory)) - {".DS_Store"}
+        if present - files or (not partial and present != files):
+            return False
+        for name in present:
+            path = os.path.join(dest, tool, name)
+            if (os.path.islink(path) or not os.path.isfile(path) or os.stat(path).st_uid != os.getuid()
+                    or (name == "run" and not os.access(path, os.X_OK))):
+                return False
+            if read_config(path) != read_config(os.path.join(TOOLS_SRC, tool, name)):
+                return False
+    return True
+
+
+def guard_state(refresh=False):
+    """Absent and disabled jobs stay that way. For an enabled, known old
+    job replace only the stale file under the settings lock, while offline.
+    Its legacy process cannot acknowledge the change until the next login."""
+    contents = app_contents()
+    if os.environ.get("STEAMPLAY_FAKE_STEAM"):
+        return "unmanaged"
+    if replacement_problem("helper"):
+        raise OSError(replacement_problem("helper"))
+    if not contents:
+        if os.path.abspath(__file__).endswith("/Contents/Resources/steamplay/steamplay"):
+            raise OSError(GUARD_UNKNOWN)
+        return "unmanaged"
+    if "/AppTranslocation/" in contents or contents.startswith("/Volumes/"):
+        raise OSError("Open Protium from Applications before checking the helper.")
+    off, pid = guard_service()
+    if off or not os.path.lexists(GUARD_PLIST):
+        if pid:
+            raise OSError(GUARD_UNKNOWN)
+        return "disabled" if off else "absent"
+    if not guard_files_match():
+        raise OSError(GUARD_UNKNOWN)
+    script = guard_script()
+    source = read_config(__file__)
+    installed = read_config(script)
+    if installed != source and not known_script(installed):
+        raise OSError(GUARD_UNKNOWN)
+    if pid is None:
+        raise OSError("The helper definition is present but unloaded. Verify the files and Login Items before proceeding.")
+    if installed != source:
+        if not refresh or steam_running():
+            raise OSError("The background helper is out of date. Quit Steam normally and reopen Protium.")
+        with mapping_lock(wait=False):
+            if guard_service() != (False, pid) or not guard_files_match() or read_config(__file__) != source:
+                raise OSError(GUARD_UNKNOWN)
+            with checked_replacement("helper", script, installed, source):
+                if guard_service() != (False, pid) or not guard_files_match():
+                    raise OSError(GUARD_UNKNOWN)
+            print("Protium updated its helper file. The running helper still needs verification.")
+    loaded = guard_loaded(pid, source.encode("utf-8"))
+    if (guard_service() != (False, pid) or not guard_files_match() or read_config(script) != source
+            or read_config(__file__) != source or replacement_problem("helper")):
+        raise OSError(GUARD_UNKNOWN)
+    if not loaded:
+        raise OSError(GUARD_LOGIN)
+    return "current"
+
+
+NO_HELPER = "No background helper is registered. Use Set up Steam if you want Protium to maintain the settings."
+BAD_CHOICES = "Protium can't read choices.json. Keep Steam closed and check the saved preferences and backups."
+
+
+def guard_problem(refresh=False, configured=False):
+    try:
+        if guard_state(refresh) == "absent" and configured:
+            return NO_HELPER
+        return ""
+    except (OSError, ValueError, plistlib.InvalidFileException) as e:
+        return "Background helper check failed. Keep Steam closed. %s" % e
+
+
+def cmd_guard_refresh():
+    problem = guard_problem(refresh=True)
+    if problem:
+        print(problem)
+        return 1
+    return 0
 
 
 def cmd_guard_install():
-    if install_tools() is None and not tools_installed():
-        stop("%s is missing or can't be written to. Press Set up Steam first." % TOOLS_DIR)
-    guard_job_install()
+    if os.environ.get("STEAMPLAY_FAKE_STEAM"):
+        stop("A test copy cannot register a background helper.")
+    if steam_running():
+        stop("Quit Steam normally before setting up the helper.")
+    state = guard_state()
+    if state == "disabled":
+        print("The background helper is disabled. Its settings were left alone.")
+        return
+    if state == "current":
+        print("The running background helper matches this app.")
+        return
+    with mapping_lock():
+        if guard_service() != (False, None) or os.path.lexists(GUARD_PLIST) or steam_running():
+            stop("The helper registration changed. Check Protium again before setting up.")
+        if not guard_residue_matches():
+            raise OSError(GUARD_UNKNOWN)
+        if not tools_installed() and (install_tools(missing_only=True) is None or not tools_installed()):
+            stop("Check %s and press Set up Steam first. The background helper was not registered." % TOOLS_DIR)
+        guard_job_install()
+
+
+def create_guard_file(path, data, mode):
+    """Publish a complete new file exclusively. A retry can reuse previously
+    staged files but must not discard unrelated files or follow symlinks."""
+    import tempfile
+    folder = os.path.dirname(path)
+    if os.path.islink(folder):
+        raise OSError(GUARD_UNKNOWN)
+    os.makedirs(folder, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=folder) as f:
+        f.write(data)
+        f.flush()
+        os.fchmod(f.fileno(), mode)
+        os.fsync(f.fileno())
+        try:
+            os.link(f.name, path)
+        except FileExistsError:
+            if os.path.islink(path) or not os.path.isfile(path):
+                raise OSError(GUARD_UNKNOWN)
+            with open(path, "rb") as existing:
+                if existing.read() != data:
+                    raise OSError(GUARD_UNKNOWN)
+
+
+def known_script(text):
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest() in PREVIOUS_GUARDS
+
+
+def guard_residue_matches():
+    """An explicit reinstall can reuse a stock helper left by Uninstall."""
+    script = guard_script()
+    for path in (script, GUARD_WRAPPER):
+        if os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path)
+                                     or os.stat(path).st_uid != os.getuid()):
+            return False
+    if os.path.lexists(script):
+        text = read_config(script)
+        if text != read_config(__file__) and not known_script(text):
+            return False
+    if os.path.lexists(GUARD_WRAPPER) and app_contents():
+        if read_config(GUARD_WRAPPER) != guard_wrapper_text(sys.executable, script):
+            return False
+    return guard_tools_match(partial=True)
 
 
 def guard_job_install():
-    os.makedirs(HOME_DIR, exist_ok=True)
-    here = os.path.dirname(os.path.abspath(__file__))
-    script = os.path.join(HOME_DIR, "steamplay")
-    if os.path.abspath(__file__) != script:
-        shutil.copy2(os.path.abspath(__file__), script)
-        dest = os.path.join(HOME_DIR, "steamplay-tools")
-        if os.path.isdir(dest):
-            shutil.rmtree(dest)
-        shutil.copytree(os.path.join(here, "steamplay-tools"), dest)
-    # Protium.app runs this with its own Python, which a fresh Mac's /usr/bin/python3 (a stub that
-    # asks for the Command Line Tools) cannot stand in for
-    if app_contents():
-        python = sys.executable
+    """Explicit first setup only. Auto-refresh never registers a job."""
+    script = guard_script()
+    dest = os.path.join(HOME_DIR, "steamplay-tools")
+    if not guard_residue_matches():
+        raise OSError(GUARD_UNKNOWN)
+    with open(__file__, "rb") as source:
+        payload = source.read()
+    if os.path.lexists(script):
+        # Uninstall intentionally leaves this directory. An explicit new
+        # setup may replace an intact known copy, never a customized one.
+        if os.path.islink(script) or not os.path.isfile(script) or os.stat(script).st_uid != os.getuid():
+            raise OSError(GUARD_UNKNOWN)
+        with open(script, "rb") as f:
+            previous = f.read()
+        if previous != payload:
+            if hashlib.sha256(previous).hexdigest() not in PREVIOUS_GUARDS:
+                raise OSError(GUARD_UNKNOWN)
+            with checked_replacement("helper", script, previous.decode(), payload.decode()):
+                pass
     else:
-        python = "/usr/bin/python3" if os.access("/usr/bin/python3", os.X_OK) else sys.executable
-    write_guard_wrapper(python, script)
-    plist = guard_job_plist()
+        create_guard_file(script, payload, 0o700)
+    for tool in TOOLS:
+        for name in ("compatibilitytool.vdf", "run", "toolmanifest.vdf"):
+            with open(os.path.join(TOOLS_SRC, tool, name), "rb") as source:
+                create_guard_file(os.path.join(dest, tool, name), source.read(), 0o755 if name == "run" else 0o644)
+    python = sys.executable
+    if not app_contents() and os.access("/usr/bin/python3", os.X_OK):
+        python = "/usr/bin/python3"
+    create_guard_file(GUARD_WRAPPER, guard_wrapper_text(python, script).encode(), 0o755)
     os.makedirs(os.path.dirname(GUARD_LOG), exist_ok=True)
-    os.makedirs(os.path.dirname(GUARD_PLIST), exist_ok=True)
-    with open(GUARD_PLIST, "wb") as f:
-        plistlib.dump(plist, f)
-    domain = "gui/%d" % os.getuid()
-    subprocess.run(["/bin/launchctl", "bootout", "%s/%s" % (domain, GUARD_LABEL)], stderr=subprocess.DEVNULL)
-    # launchd is still taking the old job down when bootout returns, and refuses to load the
-    # new one until it has (error 5): the guard must not stay unloaded, so try for a while
-    for attempt in range(10):
-        r = subprocess.run(["/bin/launchctl", "bootstrap", domain, GUARD_PLIST],
-                           stderr=subprocess.DEVNULL if attempt < 9 else None)
-        if not r.returncode:
-            break
-        time.sleep(1)
-    if r.returncode:
-        stop("macOS couldn't start Protium's background helper (%s)." % GUARD_PLIST)
-    print("Protium's background helper is running. It keeps Steam set up for Windows games and logs to %s." % GUARD_LOG)
+    if steam_running() or guard_service() != (False, None):
+        raise OSError("Steam or the background helper started. Check Protium again.")
+    # launchd may load a new plist immediately. Check every input first.
+    if (read_config(script) != payload.decode() or read_config(__file__) != payload.decode()
+            or (app_contents() and not guard_files_match(check_plist=False))):
+        raise OSError(GUARD_UNKNOWN)
+    create_guard_file(GUARD_PLIST, plistlib.dumps(guard_job_plist()), 0o600)
+    if app_contents() and (not guard_files_match() or read_config(script) != payload.decode()):
+        raise OSError(GUARD_UNKNOWN)
+    # macOS may have already loaded the new definition. Don't bootstrap
+    # twice and never boot out a service to get a successful result.
+    off, pid = guard_service()
+    if off:
+        stop("The background helper is disabled. Check Login Items in System Settings.")
+    if not pid:
+        domain = "gui/%d" % os.getuid()
+        result = subprocess.run(["/bin/launchctl", "bootstrap", domain, GUARD_PLIST])
+        if result.returncode:
+            stop("macOS couldn't start Protium's background helper. Verify the installed files and Login Items.")
+    if app_contents():
+        for _ in range(10):
+            try:
+                if guard_state() == "current":
+                    break
+            except (OSError, ValueError, plistlib.InvalidFileException):
+                pass
+            time.sleep(0.25)
+        else:
+            # The registration or files may have changed during startup.
+            try:
+                if guard_state() != "current":
+                    stop(GUARD_UNKNOWN)
+            except (OSError, ValueError, plistlib.InvalidFileException) as e:
+                stop(str(e))
+    print("Protium's background helper was registered. It logs to %s." % GUARD_LOG)
 
 
 def cmd_guard_remove():
@@ -2276,33 +3602,259 @@ def cmd_menu(choice):
     return 0
 
 
-def cmd_map(choices, dry_run=False, quiet=False, silent=False):
-    """choices: {app id: tool name or None}. Writes them into config.vdf's CompatToolMapping."""
-    if not dry_run and steam_running():
+def exchange_files(left, right):
+    """Swap two existing files atomically. Ordinary replace would discard the
+    other writer's file if it landed between our final check and the rename."""
+    import ctypes
+    lib = ctypes.CDLL(None, use_errno=True)
+    paths = os.fsencode(left), os.fsencode(right)
+    if sys.platform == "darwin":
+        result = lib.renamex_np(*paths, 2)  # RENAME_SWAP
+    elif sys.platform.startswith("linux"):
+        result = lib.renameat2(-100, paths[0], -100, paths[1], 2)  # AT_FDCWD, RENAME_EXCHANGE
+    else:
+        raise OSError("config.vdf needs atomic file exchange")
+    if result:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), right)
+
+
+def read_config(path):
+    # A raced-in pipe must not hang the watcher or the foreground command.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, encoding="utf-8", errors="surrogateescape", newline="") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("Expected a regular file at %s" % path)
+        return f.read()
+
+
+def stage_settings(name, text):
+    """Allocate and finish the write before swapping anything. Keep an
+    independent snapshot even if a writer still holds the old inode open."""
+    import tempfile
+    os.makedirs(BACKUPS, mode=0o700, exist_ok=True)
+    prefix = name + time.strftime(".%Y%m%d-%H%M%S.")
+    with tempfile.NamedTemporaryFile(dir=BACKUPS, prefix=prefix, delete=False) as f:
+        try:
+            f.write(text.encode("utf-8", "surrogateescape"))
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            os.unlink(f.name)
+            raise
+        return f.name
+
+
+def undo_first_choice(path, stage, written, updated, verify=None):
+    """Withdraw our exclusive creation. Keep an editor's racing first
+    preference active without replacing anything created since the move."""
+    failed = stage + ".failed"
+    for attempt in range(3):
+        if file_stamp(path) != written or read_config(path) != updated:
+            return False
+        if verify:
+            verify()
+        if os.path.lexists(failed):
+            return False
+        try:
+            os.replace(path, failed)
+            break
+        except OSError as e:
+            if attempt == 2:
+                raise OSError("couldn't withdraw the first preference. Check %s before starting Steam" % path) from e
+    if file_stamp(failed) == written and read_config(failed) == updated:
+        # Keep a name for late saves through a descriptor opened while the
+        # first preference was visible. This file never becomes a choice.
+        return True
+    with contextlib.suppress(FileExistsError):
+        os.link(failed, path)
+    return False
+
+
+def mapping_inputs_changed(inputs):
+    # Compare small settings by content as well. An editor can leave both
+    # mtime and size intact. Avoid parsing or copying the large cache again.
+    return any(file_stamp(path) != stamp or (text is not None and read_config(path) != text)
+               for path, stamp, text in inputs)
+
+
+@contextlib.contextmanager
+def settings_change(path, original, updated, inputs=(), running=None, remember=None):
+    """Tentative write under mappings.lock. Steam doesn't take that lock.
+    Exchange directly into the backup folder so archiving can't fail after
+    commit. A competing writer's exact file stays recoverable there."""
+    if os.path.islink(path) or (original is not None and not os.path.isfile(path)):
+        raise OSError("expected a regular settings file")
+
+    def check_quiet():
+        if (running or steam_running)():
+            raise OSError("Steam started. Quit it normally and retry recovery.")
+
+    def check_inputs():
+        check_quiet()
+        if mapping_inputs_changed(inputs):
+            raise OSError("Steam started or mapping inputs changed")
+
+    name = os.path.basename(path)
+    stage = stage_settings("previous-" + name, updated)
+    published = file_receipt(stage, updated)
+    written = tuple(published[:-1])
+    snapshot = None
+    try:
+        if remember:
+            remember(path, original, stage, updated)
+        if original is None:  # first preference: create exclusively, never replace a racing choice
+            check_inputs()
+            os.link(stage, path)
+            try:
+                yield written
+            except BaseException:
+                try:
+                    restored = undo_first_choice(path, stage, written, updated, check_quiet)
+                except OSError as e:
+                    raise UnconfirmedChoice(str(e)) from e
+                if not restored:
+                    raise UnconfirmedChoice("Another writer edited the first preference")
+                if remember:
+                    remember(path, original, stage, updated, restored=True)
+                raise
+            return
+
+        shutil.copymode(path, stage)
+        if read_config(path) != original:
+            raise OSError("%s changed before the update" % name)
+        snapshot = stage_settings(name, original)
+        check_inputs()
+        previous = None
+        exchange_files(stage, path)
+        try:
+            displaced = read_config(stage)
+            previous = file_receipt(stage, displaced)
+            if displaced != original and remember:
+                remember(path, displaced, stage, updated, displaced=True)
+            if displaced != original or file_stamp(path) != written:
+                raise OSError("%s changed during the update" % name)
+            check_inputs()
+            if file_stamp(path) != written or read_config(path) != updated:
+                raise OSError("%s changed during verification" % name)
+            yield written
+        except BaseException:
+            # The displaced inode can still have a writer. Use the same
+            # validated private-copy path as recovery after a restart.
+            try:
+                restored = previous and restore_publication(None, path, stage,
+                                                             dict(old=previous, new=published), remember, running)
+            except (OSError, ValueError) as e:
+                snapshot = None
+                raise UnconfirmedChoice(str(e)) from e
+            if not restored:
+                snapshot = None
+                raise UnconfirmedChoice("Another writer edited %s during rollback" % name)
+            if remember:
+                remember(path, original, stage, updated, restored=True)
+            raise
+        snapshot = None  # committed: keep both the snapshot and actual displaced file
+    finally:
+        # Cleanup must never present a committed change as a failed preference.
+        with contextlib.suppress(OSError):
+            if file_stamp(stage) == written and read_config(stage) == updated:
+                os.unlink(stage)
+            if snapshot:
+                os.unlink(snapshot)
+
+
+def commit_mapping(path, original, updated, inputs, clear_choice=None, running=None, remember=None):
+    with settings_change(path, original, updated, inputs, running, remember) as written:
+        if clear_choice:
+            with settings_change(CHOICES, *clear_choice, inputs=[*inputs, (path, written, updated)], remember=remember):
+                return written
+        return written
+
+
+def mapping_edits(text, choices, guard_choices):
+    """Return changes to the requested entries only. Keep the rest byte for
+    byte, including Steam's comments, unknown escapes and other tools."""
+    path = ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"]
+    spans = {}
+    pairs = vdf_parse(text, spans)
+    depth = 0
+    for name in path:
+        matches = [v for k, v in pairs if k.lower() == name.lower()]
+        if not matches and depth:
+            break
+        if len(matches) != 1 or not isinstance(matches[0], list):
+            raise ValueError("invalid %s block in config.vdf" % name)
+        pairs = matches[0]
+        depth += 1
+
+    previous = {}
+    if depth == len(path):
+        for key, entry in pairs:
+            if key.isdecimal() and int(key) in choices:
+                if not isinstance(entry, list) or int(key) in previous:
+                    raise ValueError("invalid mapping for %s" % key)
+                previous[int(key)] = entry
+
+    edits, additions, changes = [], [], {}
+    for appid, tool in sorted(choices.items()):
+        old = previous.get(appid)
+        fields = dict(old or [])
+        name = fields.get("name")
+        if guard_choices is not None and old:
+            # Only an explicit saved preference can correct a stale Protium
+            # mapping. Respect a custom tool, priority, parameters or flags.
+            if (appid not in guard_choices or name == tool or name not in TOOLS
+                    or len(fields) != len(old) or set(fields) - {"name", "config", "priority"}
+                    or fields.get("config") or fields.get("priority", "250") != "250"):
+                continue
+        changes[appid] = name
+        record = [[str(appid), [["name", tool], ["config", ""], ["priority", "250"]]]] if tool else []
+        if old is None:
+            additions.extend(record)
+        else:
+            start, end = spans[id(old)]
+            edits.append((start, end, "\n".join(vdf_dump(record, depth)).lstrip()))
+
+    if additions:
+        new = []
+        vdf_block(new, path[depth:]).extend(additions)
+        close = spans[id(pairs)][1] - 1
+        edits.append((close, close, "\n" + "\n".join(vdf_dump(new, depth)) + "\n" + "\t" * (depth - 1)))
+    chunks, pos = [], 0
+    for start, end, replacement in sorted(edits):
+        chunks.extend([text[pos:start], replacement])
+        pos = end
+    return changes, "".join(chunks) + text[pos:]
+
+
+def cmd_map(choices, dry_run=False, quiet=False, silent=False, guard_choices=None, inputs=(), clear_choice=None,
+            running=None, remember=None):
+    """choices: {app id: tool name or None}. Hold mapping_lock for writes."""
+    if not dry_run and (running or steam_running)():
         die("quit Steam first: it rewrites its settings when it quits")
     path = os.path.join(STEAM_ROOT, "config", "config.vdf")
-    with open(path, encoding="utf-8", errors="surrogateescape") as f:
-        original = f.read()
-    tree = vdf_parse(original)
-    mapping = vdf_block(tree, ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"])
-    names = {} if quiet else {appid: name for appid, name, _, _ in windows_games()}
-    for appid, tool in sorted(choices.items()):
-        old = next((v for k, v in mapping if k == str(appid) and isinstance(v, list)), None)
-        oldname = next((v for k, v in old if k == "name"), None) if old else None
-        mapping[:] = [kv for kv in mapping if kv[0] != str(appid)]
-        if tool:
-            mapping.append([str(appid), [["name", tool], ["config", ""], ["priority", "250"]]])
-        if not quiet:
+    original = read_config(path)
+    changes, updated = mapping_edits(original, choices, guard_choices)
+    if not quiet:
+        names = {appid: name for appid, name, _, _ in windows_games()}
+        for appid, oldname in changes.items():
             print("%-11s %-9d %s: %s -> %s" % ("would map" if dry_run else "map", appid,
                                                names.get(appid, "default for all games" if appid == 0 else "?"),
-                                               oldname or "(none)", tool or "(none)"))
+                                               oldname or "(none)", choices[appid] or "(none)"))
     if dry_run:
         return
-    os.makedirs(BACKUPS, exist_ok=True)
-    shutil.copy2(path, os.path.join(BACKUPS, "config.vdf.%s" % time.strftime("%Y%m%d-%H%M%S")))
-    write_file(path, "\n".join(vdf_dump(tree)) + "\n", encoding="utf-8", errors="surrogateescape")
+    if updated == original and not clear_choice:
+        if guard_choices is None and (steam_running() or mapping_inputs_changed(inputs)
+                                      or read_config(path) != original):
+            raise OSError("Steam or its settings changed while checking the mapping")
+        return
+    with contextlib.nullcontext(remember) if remember else confirm_choice(None) as record:
+        written = commit_mapping(path, original, updated, inputs, clear_choice, running, record)
+    if guard_choices is not None:
+        guard_log("Assigned a tool to %d game(s)." % len(changes))
     if not silent:
-        print("Updated the tool settings of %d game(s) in %s." % (len(choices), path))
+        print("Updated the tool settings of %d game(s) in %s." % (len(changes), path))
+    return written
 
 
 HUD_FLAG = os.path.join(HOME_DIR, "hud")
@@ -2761,8 +4313,21 @@ def window_state():
     """What Protium's window and menu show, as one object: every installed game that goes
     through one of Protium's tools, the games that run now, and the state of the setup."""
     newer = cached_newer_release()
-    state = {"version": protium_version(), "steam_running": steam_running(), "games": [], "running": [],
-             "set_up": tools_installed() and switch_state() == ["linux", "linux"],
+    switches = switch_state()
+    configured = tools_installed() and switches == ["linux", "linux"]
+    warning = guard_problem(configured=configured) or pending_builds() or guard_warning()
+    if "linux" in switches and not configured and not warning:
+        warning = "Steam's tools or platform settings are incomplete. Quit Steam normally and check Status."
+    try:
+        pids = steam_pids()
+        live = bool(pids)
+        if live and configured and not warning and startup_problem(pids, waiting=False):
+            warning = GUARD_WARNING
+    except (OSError, ValueError):
+        live = True  # Unknown is unsafe for settings changes.
+        warning = warning or "Protium couldn't check whether Steam was running. " + GUARD_WARNING
+    state = {"version": protium_version(), "steam_running": live, "games": [], "running": [],
+             "guard_warning": warning, "set_up": configured,
              "menu": menu_wanted(), "hires": hires_setting(), "hud": os.path.exists(HUD_FLAG),
              "update": {"version": newer["version"], "page": newer.get("page", ""), "download": bool(newer.get("download"))} if newer else None}
     names = {}
@@ -2772,7 +4337,13 @@ def window_state():
         except (OSError, ValueError, SystemExit) as e:
             cache, mapping = {}, {}
             state["error"] = str(e)
-        choices, store, runs = read_choices(), game_settings(), results()
+        try:
+            choices = read_choices(strict=True)
+        except (OSError, ValueError):
+            choices = {}
+            state["guard_warning"] = BAD_CHOICES
+        store, runs = game_settings(), results()
+        unconfirmed = unconfirmed_choices()
         for appid, name, lib, _ in installed_apps():
             app = cache.get(appid, {})
             tool = mapping.get(appid, mapping.get(0))
@@ -2787,7 +4358,7 @@ def window_state():
             good, text = outcome(mine)
             state["games"].append({
                 "app": appid, "name": name, "runs_as": "mac" if tool == NATIVE else "windows",
-                "choice": choices.get(appid, "auto"),
+                "choice": "unconfirmed" if appid in unconfirmed else choices.get(appid, "auto"),
                 "mac_build": "macos" in app.get("oslist", []) and bool({"macosapplesilicon", "macos64"} & set(app.get("osextended", []))),
                 "windows_build": "windows" in app.get("oslist", ["windows"]),
                 "settings": store.get(appid, {}), "log": log if os.path.isfile(log) else "",
@@ -4389,6 +5960,11 @@ def cmd_survey(args):
 
 
 def main(argv):
+    if ((argv and argv[0] in ("prefer", "map", "setup", "recover") and "--dry-run" not in argv
+         and argv != ["recover", "--keep-helper"]) or argv == ["guard"]):
+        problem = guard_problem()
+        if problem:
+            stop(problem)
     if len(argv) >= 1 and argv[0] == "list":
         cmd_list()
     elif argv == ["diagnose"]:
@@ -4397,15 +5973,25 @@ def main(argv):
         if steam_ready():
             stop(steam_ready())
     elif argv in (["setup"], ["setup", "--dry-run"]):
-        cmd_setup("--dry-run" in argv)
+        with mapping_lock() if "--dry-run" not in argv else contextlib.nullcontext():
+            cmd_setup("--dry-run" in argv)
     elif argv == ["status"]:
         sys.exit(cmd_status())
     elif len(argv) == 3 and argv[0] == "prefer" and argv[1].isdigit() and argv[2] in ("native", "proton", "auto"):
         cmd_prefer(int(argv[1]), argv[2])
+    elif argv in (["recover"], ["recover", "--keep-config"]):
+        cmd_recover("--keep-config" in argv)
+    elif argv in (["recover", "--keep-helper"], ["recover", "--keep-launch-options"], ["recover", "--keep-switch"]):
+        keep_replacement(argv[1][len("--keep-"):])
     elif argv == ["guard"]:
         sys.exit(cmd_guard())
     elif argv == ["guard", "watch"]:
-        cmd_guard_watch()
+        if replacement_problem("helper"):
+            stop(replacement_problem("helper"))
+        with running_guard():
+            cmd_guard_watch()
+    elif argv == ["guard", "refresh"]:
+        sys.exit(cmd_guard_refresh())
     elif argv == ["guard", "install"]:
         cmd_guard_install()
     elif argv == ["guard", "remove"]:
@@ -4449,7 +6035,8 @@ def main(argv):
     elif len(argv) >= 1 and argv[0] == "survey":
         sys.exit(cmd_survey(argv[1:]))
     elif argv in (["uninstall"], ["uninstall", "--dry-run"]):
-        cmd_uninstall("--dry-run" in argv)
+        with mapping_lock() if "--dry-run" not in argv else contextlib.nullcontext():
+            cmd_uninstall("--dry-run" in argv)
     elif argv in (["steamclient"], ["steamclient", "--again"]):
         sys.exit(cmd_steamclient("--again" in argv))
     elif argv == ["hires"] or (len(argv) == 2 and argv[0] == "hires" and (argv[1] in HIRES_STATES or argv[1] == "--value")):
@@ -4476,7 +6063,8 @@ def main(argv):
     elif len(argv) >= 3 and argv[0] == "map" and len(argv[1:]) % 2 == 0 \
             and all(a.isdigit() for a in argv[1::2] if a != "--dry-run"):
         args = [a for a in argv[1:] if a != "--dry-run"]
-        cmd_map({int(a): (None if t == "none" else t) for a, t in zip(args[::2], args[1::2])}, "--dry-run" in argv)
+        with mapping_lock() if "--dry-run" not in argv else contextlib.nullcontext():
+            cmd_map({int(a): (None if t == "none" else t) for a, t in zip(args[::2], args[1::2])}, "--dry-run" in argv)
     else:
         sys.exit(__doc__)
 
@@ -4749,7 +6337,7 @@ def cmd_diagnose():
                 "tools in %s: %s\nguard: %s%s\n"
                 % (steam_ready() or "yes", " (not there: %s)" % ", ".join(missing) if missing else "", "running" if steam_running() else "not running", bundle or "none", root or "none",
                    TOOLS_DIR, ", ".join(present) or "none", "loaded" if loaded else "not loaded",
-                   ", and it gave up on a Steam session that started %s" % guard_gave_up()[:21] if guard_gave_up() else ""))
+                   ", " + GUARD_WARNING if guard_warning() else ""))
 
     def status():
         if steam_ready():
