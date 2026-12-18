@@ -194,6 +194,22 @@ esac''')
         self.assertEqual(signals(self.launch(STEAM="absent", ANSWER="yes")), ["Steam"])
         self.assertEqual(len((self.lab / "checks").read_text().splitlines()), 5)
 
+    def test_unreadable_settings_reach_the_offline_reader(self):
+        self.settings.unlink()
+        self.settings.mkdir()  # Opening a directory as a settings file fails even as root.
+        (self.script.parent / "VERSION").write_text("0.7.2")
+        for mode in ("0", "1"):
+            result = subprocess.run(["/bin/bash", str(self.script), "123"], cwd=self.lab,
+                                    env=dict(self.env, PROTIUM_PREFLIGHT_RECOVERY=mode))
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(self.dialogs.exists())
+            self.assertFalse(self.prefix.exists())
+            log = self.lab / "compat/steamplay-run.log"
+            report = subprocess.run([sys.executable, "-B", str(MACOS / "steamplay"), "compatibility",
+                                     "--preflight", "123", str(log)], env=self.env, capture_output=True,
+                                    text=True, check=True)
+            self.assertEqual(json.loads(report.stdout)["compat_signals"], ["Settings"])
+
     def test_missing_manifest(self):
         self.manifest.unlink()
         self.assertEqual(signals(self.launch(ANSWER="yes")), ["Steam"])
