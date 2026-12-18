@@ -80,7 +80,10 @@ Protium stores settings and run history under `~/Library/Application Support/Ste
 | `settings.json`, `choices.json`, `game-settings.json` | App preferences, version choices and per-game settings. |
 | `results.jsonl` | Run summaries, launch settings including custom values, local file identifiers for matching logs, performance data when available and your **How it runs** choices. |
 | `runs/<app id>/` | Up to 100 recent detailed recording files per game. This limit applies only to these files. |
-| `backups/`, `steamclient-windows/`, `data/` | Backups of Steam settings, Valve's Windows client files and locally cached compatibility data. |
+| `backups/` | Snapshots and displaced settings, helper scripts and archived recovery records. These may include private paths and launch options. Retain them while a change is disputed. |
+| `mappings.lock`, `guard-warning*`, `unconfirmed-*` | Local lock, warning markers and recovery data including affected game IDs, file identifiers, digests and backup names. |
+| `guard-running.json` | Helper process ID, start time, interpreter location and file identity, and a digest of the helper source. |
+| `steamclient-windows/`, `data/` | Valve's Windows client files and locally cached compatibility data. |
 | `update-check.json`, `update-check.json.beta` | Cached stable and beta release checks. Turning off update checks removes the caches. |
 
 The app and background helper keep logs under `~/Library/Logs/Protium/` and

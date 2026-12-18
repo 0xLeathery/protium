@@ -28,7 +28,7 @@
      "linux": "Steam Play settings",
      "status": "works",
      "here": "Steam uses `macos-native` for compatible Mac builds and `proton-macos` for Windows. Kerbal Space Program got its Mac build. The Games tab and `steamplay prefer` can override the default.",
-     "takes": "Check the in-app override with a game and whether Steam's Properties shows the choice."
+     "takes": "Synthetic tests cover missing mappings on exit, competing preferences, recovery and warning-only handoffs. Verify the loaded helper, in-app override and Steam's Properties on a Mac."
     },
     {
      "feature": "Steamworks API (login, ownership, Steam DRM, stats, achievements)",
