@@ -977,7 +977,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Runs steamplay quietly and gives its exit status and all it said, on the main thread.
     func runQuiet(_ args: [String], then done: @escaping (Int32, String) -> Void) {
-        let logged = args.count == 5 && args[0] == "game" && args[2] == "set" && args[3] == "extra"
+        let logged = args.first == "compatibility" ? ["compatibility", "(local report)"]
+            : args.count == 5 && args[0] == "game" && args[2] == "set" && args[3] == "extra"
             ? Array(args.prefix(4)) + ["(omitted)"] : args
         note("$ steamplay \(logged.joined(separator: " ").replacingOccurrences(of: "\n", with: "; "))")
         let process = Process()
@@ -1625,6 +1626,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         runSteamplay(["status"]) { _ in self.setBusy(false) }
     }
 
+    @objc func reviewCompatibility() {
+        guard !busy else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Review a compatibility test"
+        panel.message = "Choose a test JSON file. No games will start or settings change."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        setBusy(true)
+        runQuiet(["compatibility", url.path, "--summary"]) { status, text in
+            self.setBusy(false)
+            _ = self.alert(status == 0 ? "Compatibility results" : "Couldn’t review test", text)
+        }
+    }
+
     /// Writes the diagnostics file and shows it in the Finder, for the player to attach to an issue.
     @objc func diagnose() {
         guard !busy else { return }
@@ -1843,6 +1857,8 @@ if delegate.menuOnly && !delegate.mayShowIcon { exit(0) }
 let mainMenu = NSMenu()
 let appMenuItem = NSMenuItem()
 let appMenu = NSMenu()
+appMenu.addItem(withTitle: "Review Compatibility Test…", action: #selector(AppDelegate.reviewCompatibility), keyEquivalent: "").target = delegate
+appMenu.addItem(.separator())
 appMenu.addItem(withTitle: "Quit Protium", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 appMenuItem.submenu = appMenu
 let editMenuItem = NSMenuItem()
