@@ -62,6 +62,17 @@ Extra settings values**, Mac model, chip, memory and software versions in the we
 This happens when the page opens, even if you never submit the issue. The address can
 also appear in browser history. You still choose which files to attach.
 
+## Experimental Metal archive checks
+
+In a separate developer build, setting `KK_ARCHIVE_PROBE=1` checks each
+compute or render pipeline descriptor against the loaded Metal archives.
+The extra standard error lines give the pipeline type, counts of hits,
+misses and errors, and whether the compiler and fallback succeeded.
+They contain no shader source, descriptor contents, file paths or frames.
+These checks are off by default. They add no upload or separate log file.
+If you redirect output or the launcher records it, these lines stay in that
+log until it is rotated or deleted. Review logs before sharing them.
+
 ## What to check before sharing files
 
 **Protium → Diagnostics** saves `Protium-diagnostics-<date>.txt` to your Desktop without
