@@ -223,3 +223,17 @@ unanswered questions, community posts without replies, stale work or an API erro
 Review active work after seven days and Ready or Awaiting verification after fourteen.
 The report never posts replies or moves cards. Renew the read:project token in
 PROTIUM_PROJECTS_READ before expiry and update TOKEN_EXPIRY in the workflow.
+
+### Keeping one task across sessions
+
+| When | Action |
+| --- | --- |
+| Starting or resuming | Search active and closed work by key. Reuse the board card and its issue. Wait for [draft conversion](upkeep/CONVERSION.md) instead of filing a parallel issue. |
+| Experiment or interrupted run | Commit on the working branch and add dated evidence to the issue. Keep the current conclusion above older entries. |
+| Before opening | Run `python3 -IB .github/upkeep/review.py --prepare BODY_FILE` on the exact PR description using the latest macos-port tools. This reads GitHub without publishing anything. |
+| Existing PR or changed board | Update the existing PR. Recheck with `--pr NUMBER` immediately before merge. An earlier green check may predate the change. |
+| Closed without merge | Keep the issue open and link the branch, commit and unresolved reviews. Resume on the issue. |
+| Weekly review | Investigate active cards without open issues and PRs that no longer match delivery requirements. The report makes no changes. |
+
+GitHub checks run after PR creation. The local check catches mistakes earlier.
+The board issue holds the evidence. A reviewer still checks the results.

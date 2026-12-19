@@ -114,7 +114,7 @@ def open_pulls():
         yield from page
 
 
-def delivery(pr, key, issue_url):
+def delivery(pr, key, issue_url, pulls=None):
     body = visible(pr["body"])
     if pr["state"] != "open" or pr["draft"] or field(body, "Status") != "Testing":
         raise ValueError("Keep incomplete work on the issue. Submit a non-draft PR in Testing.")
@@ -129,7 +129,7 @@ def delivery(pr, key, issue_url):
     evidence = field(body, "Verified")
     if re.match(r"(?i)(?:pending|todo|tbd|not verified|awaiting|unverified)\b", evidence):
         raise ValueError("Summarise the verified acceptance results")
-    for other in open_pulls():
+    for other in open_pulls() if pulls is None else pulls:
         if other["number"] == pr["number"]:
             continue
         text = visible(other["body"])
@@ -137,6 +137,20 @@ def delivery(pr, key, issue_url):
                 or re.search(rf"(?im)^Closes #{closing[0]}\b", text)):
             raise ValueError(f"Consolidate work with PR #{other['number']} and rerun the check")
     print(f"Verified delivery metadata for {key} and issue #{closing[0]}.")
+
+
+def audit_delivery(rows, issues, pulls):
+    for key, (status, _, _) in rows.items():
+        if status in ACTIVE and key not in issues:
+            yield f"{key} needs an open project issue. Check the existing card before creating one."
+    for pr in pulls:
+        try:
+            key = field(visible(pr["body"]), "Project")
+            if key not in rows or rows[key][0] != "Testing":
+                raise ValueError("Project missing or no longer in Testing")
+            delivery(pr, key, issues.get(key), pulls)
+        except ValueError as error:
+            yield f"PR #{pr['number']} needs review: {error}"
 
 
 def review(rows, threads, now):
@@ -182,10 +196,18 @@ def recent_work(now):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--pr", type=int)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pr", type=int)
+    mode.add_argument("--prepare", type=argparse.FileType("r", encoding="utf-8"),
+                      help="Check a proposed PR body against live tasks before opening it")
     args = parser.parse_args()
     if os.getenv("GITHUB_ACTIONS") and not os.getenv("GH_TOKEN"):
         raise ValueError("Missing PROTIUM_PROJECTS_READ")
+    if args.prepare is not None:
+        with args.prepare as stream:
+            body = stream.read()
+        check(body, dict(number=None, state="open", draft=False, body=body))
+        return
     if args.pr is not None:
         if args.pr < 1:
             raise ValueError("Expected a positive PR number")
@@ -195,11 +217,13 @@ def main():
             raise ValueError("PR head changed")
         check(pr["body"], pr)
         return
-    rows = projects()
+    issues = {}
+    rows = projects(issues=issues)
     threads = list(pages(THREADS, ("repository", "discussions")))
     print(f"Reviewed {len(rows)} items on four boards and {len(threads)} discussions.")
     now = dt.datetime.now(dt.timezone.utc)
     findings = list(review(rows, threads, now))
+    findings.extend(audit_delivery(rows, issues, list(open_pulls())))
     for note in recent_work(now):
         print("- " + note)
     if os.getenv("TOKEN_EXPIRY"):

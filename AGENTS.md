@@ -25,3 +25,16 @@ before public updates. Report any pending updates and verification gaps.
   by the PR. Follow the template and retain all unresolved review links.
 - After merge, verify the integrated result before marking Done. Record release
   evidence separately. Obtain permission for public writes, pushes and merges.
+
+## Prevent duplicate work across sessions
+
+- Start and resume from the latest `macos-port` instructions, even in an older
+  worktree. Search the board, open and closed issues, PRs and retained branches.
+  The issue behind the project card is the task. Never create a second issue for
+  a session, experiment or PR. Wait for an active draft to convert in place.
+- Keep the current conclusion and next check above dated history. When a PR
+  closes unmerged, retain its branch, review links and findings on that issue.
+  Keep the task open while acceptance is outstanding.
+- Before opening a PR, run `python3 -IB .github/upkeep/review.py --prepare BODY_FILE`
+  with the exact proposed description. After board changes and immediately before
+  merge, run the same tool with `--pr NUMBER`. Stop on failure and update the task.

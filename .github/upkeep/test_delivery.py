@@ -52,3 +52,26 @@ class DeliveryTests(unittest.TestCase):
         for status in ("In Progress", "Awaiting verification"):
             with self.subTest(status=status), self.assertRaisesRegex(ValueError, "non-draft"):
                 self.run_cli(dict(PR, body=BODY.replace("Testing", status)), status=status)
+
+    def test_prepare_before_publication(self):
+        import io
+        for pulls in ([], [PR]):
+            with patch("sys.argv", ["review.py", "--prepare", "-"]), \
+                    patch("sys.stdin", io.StringIO(BODY)), \
+                    patch.object(review, "pages", return_value=[
+                        dict(isArchived=False, updatedAt="", status=dict(name="Testing"), content=ISSUE)]), \
+                    patch.object(review, "open_pulls", return_value=pulls):
+                if pulls:
+                    with self.assertRaisesRegex(ValueError, "PR #94"):
+                        review.main()
+                else:
+                    review.main()
+
+    def test_weekly_rechecks_task_and_pr_drift(self):
+        rows = {"G7": ("Testing", "", "")}
+        issues = {"G7": ISSUE["url"]}
+        self.assertEqual(list(review.audit_delivery(rows, issues, [PR])), [])
+        self.assertEqual(len(list(review.audit_delivery(rows, {}, [PR]))), 2)
+        self.assertEqual(len(list(review.audit_delivery(rows, issues, [PR, dict(PR, number=95)]))), 2)
+        rows["G7"] = ("In Progress", "", "")
+        self.assertIn("no longer", next(review.audit_delivery(rows, issues, [PR])))
