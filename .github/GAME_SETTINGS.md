@@ -82,4 +82,5 @@ the frame rate display. Remove the line and save again to use the **Frame rate**
 ## Record a result
 
 **How it runs** saves your assessment locally. Protium uses it ahead of automated estimates.
-To share your experience with other players, [file a game report](CONTRIBUTING.md#reporting-a-game).
+Share a successful setup in [Games That Work](https://github.com/0xLeathery/protium/discussions/categories/games-that-work).
+For a bug, [file a game report](CONTRIBUTING.md#reporting-a-game).

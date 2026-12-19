@@ -1,1 +1,17 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Games That Work
+    url: https://github.com/0xLeathery/protium/discussions/categories/games-that-work
+    about: Share a working game and the settings that helped.
+  - name: Questions and help
+    url: https://github.com/0xLeathery/protium/discussions/categories/q-a
+    about: Ask the community for help with setup or a game.
+  - name: Ideas
+    url: https://github.com/0xLeathery/protium/discussions/categories/ideas
+    about: Suggest a feature or improvement.
+  - name: General
+    url: https://github.com/0xLeathery/protium/discussions/categories/general
+    about: Discuss Protium and share tips for playing on Mac.
+  - name: Follow development
+    url: https://github.com/0xLeathery/protium#follow-development
+    about: See the four public projects and what is waiting for verification.

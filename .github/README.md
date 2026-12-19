@@ -10,13 +10,17 @@ Apple silicon · macOS 27.0 or later · Steam for Mac
 
 **[Download Protium](https://github.com/0xLeathery/protium/releases/latest)** ·
 [Tested games](#tested-games) · [Release notes](../CHANGELOG.md) ·
-[Report a game](#report-a-game) · [Build from source](#build-from-source)
+[Community](#community) · [Projects](#follow-development) ·
+[Report a problem](#report-a-game) · [Build from source](#build-from-source)
 
 </div>
 
 Protium brings Steam Play to macOS. It uses Valve's Proton 11 with a native arm64 build of
 Wine. FEX translates the game's x86 code and Metal handles the graphics. You can install
 and launch Windows games in Steam without Rosetta or a virtual machine.
+
+Got a game running? [See what to include in your post](https://github.com/0xLeathery/protium/discussions/49)
+and share your settings in [Games That Work](https://github.com/0xLeathery/protium/discussions/categories/games-that-work).
 
 ## Install
 
@@ -87,9 +91,37 @@ The [troubleshooting guide](TROUBLESHOOTING.md) covers launcher failures, black 
 crashes and low frame rates. [Check your local saves](TROUBLESHOOTING.md#protect-local-saves)
 before using **Start fresh** or **Clean up**.
 
-### Report a game
+## Community
 
-Run the game again and note how far you get. You can always use the
+Share successful setups in [Games That Work](https://github.com/0xLeathery/protium/discussions/categories/games-that-work).
+Mention the game, your Mac chip, macOS and Protium versions, how far you played and any settings that helped.
+Search for an existing thread first. You don’t need to file an issue to share a success.
+
+- [Announcements](https://github.com/0xLeathery/protium/discussions/categories/announcements) has release and compatibility news.
+- [General](https://github.com/0xLeathery/protium/discussions/categories/general) is for tips and experiences.
+- [Q&A](https://github.com/0xLeathery/protium/discussions/categories/q-a) is for help getting started or getting a game running.
+- [Ideas](https://github.com/0xLeathery/protium/discussions/categories/ideas) is for feature suggestions.
+
+Discussions and issues are public. [Check what you share](PRIVACY.md#what-to-check-before-sharing-files).
+
+## Follow development
+
+Our public GitHub Projects show what’s planned, in progress and waiting for verification.
+
+| Project | What to follow |
+| --- | --- |
+| [Graphics & Performance](https://github.com/users/0xLeathery/projects/6) | Shader compilation, memory use and frame timing |
+| [Compatibility & Testing](https://github.com/users/0xLeathery/projects/7) | Game tests, Mac configurations and regressions |
+| [Application & Privacy](https://github.com/users/0xLeathery/projects/8) | App settings, diagnostics and privacy controls |
+| [Releases](https://github.com/users/0xLeathery/projects/9) | Release checks, blockers and rollback plans |
+
+A task marked **Awaiting verification** still needs evidence. Check the
+[release notes](https://github.com/0xLeathery/protium/releases) to see what has shipped.
+
+## Report a game
+
+For a crash, regression or other bug, [search existing issues](https://github.com/0xLeathery/protium/issues)
+and add details if someone has reported it. For a new problem, use the
 [game report template](https://github.com/0xLeathery/protium/issues/new?template=game-report.md).
 The in-app steps depend on your version.
 

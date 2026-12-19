@@ -1,7 +1,10 @@
 ---
-name: Game report
-about: Tell us how a Windows game runs on Protium, including games that work.
+name: Report a game problem
+about: Report a launch failure, crash, graphics problem, performance issue or regression.
 ---
+
+<!-- If the game works and you want to share your setup, use Games That Work instead.
+https://github.com/0xLeathery/protium/discussions/categories/games-that-work -->
 
 If you used **Copy and Open GitHub**, paste your reviewed draft here. Otherwise try the
 [latest Protium release](https://github.com/0xLeathery/protium/releases/latest), run the
@@ -10,7 +13,7 @@ game again and fill in what you know. Include the full version if you tested a b
 ## Game
 
 - Name and Steam app ID (the number in the Steam store URL)
-- How far you got (won't launch, menu, plays with issues, works)
+- How far you got (won't launch, menu, gameplay)
 - What you did, what you expected and what happened
 - Exact error or point where it stops, if any
 - Graphics API, if known (Direct3D, Vulkan or OpenGL)
