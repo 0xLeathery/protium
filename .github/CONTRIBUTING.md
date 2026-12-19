@@ -237,3 +237,8 @@ PROTIUM_PROJECTS_READ before expiry and update TOKEN_EXPIRY in the workflow.
 
 GitHub checks run after PR creation. The local check catches mistakes earlier.
 The board issue holds the evidence. A reviewer still checks the results.
+
+After linking, read the card again. Project automation can move Testing back to
+In Progress. Confirm the evidence before restoring Testing, then rerun the failed
+review on the existing PR. After merging, verify the integrated result. If an
+issue closed automatically with work outstanding, reopen it and record the gap.

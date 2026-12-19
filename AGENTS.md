@@ -38,3 +38,7 @@ before public updates. Report any pending updates and verification gaps.
 - Before opening a PR, run `python3 -IB .github/upkeep/review.py --prepare BODY_FILE`
   with the exact proposed description. After board changes and immediately before
   merge, run the same tool with `--pr NUMBER`. Stop on failure and update the task.
+- Re-read the card immediately after linking the PR. GitHub can move a verified
+  task from Testing back to In Progress. Confirm the evidence and restore Testing
+  with authorisation, then rerun project-review on the same PR. If the work
+  really is incomplete, return to the task. Never open a replacement to retry.
