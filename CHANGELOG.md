@@ -18,6 +18,10 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 - Share working games and settings in [Games That Work](https://github.com/0xLeathery/protium/discussions/categories/games-that-work).
   The [issue chooser](https://github.com/0xLeathery/protium/issues/new/choose) now links to community help and the four public projects.
 
+### Fixed
+
+- Fixed a hang that could leave a 32-bit Windows program running after you closed it.
+
 ## [0.7.3] - 2026-12-19
 
 Protium can now set up Steam and find games when Steam splits its library cache

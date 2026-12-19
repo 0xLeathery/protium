@@ -1,0 +1,36 @@
+ntdll: Avoid waking critical section waiters after their threads have exited
+
+Wine eaa5983f603, Protium macOS build. RtlExitUserProcess terminates other
+threads before process detach. A worker interrupted inside RtlWaitOnAddress
+can leave the FLS critical section's address queue locked. Releasing that
+section during detach then spins in RtlWakeAddressSingle.
+
+Keep the semaphore update and skip only the address wake when shutdown is
+in progress and Wine confirms this is the last thread. Keep all normal
+wakes, including when the query fails or there are still peers.
+
+Retire after verifying an upstream fix with macos/tests/exit_queue.c and
+the sync_test endrace stress run on both FEX configurations.
+
+--- a/dlls/ntdll/sync.c
++++ b/dlls/ntdll/sync.c
+@@ -338,6 +338,19 @@
+     {
+         LONG *lock = (LONG *)&crit->LockSemaphore;
+         InterlockedExchange( lock, 1 );
++#ifdef WINE_MACOS_AARCH64
++        /* ExitProcess can terminate a waiter while it holds the address queue
++         * lock. During detach the last thread has nobody left to wake, and
++         * entering that queue can spin forever. Keep normal wakes if the
++         * thread count is unknown or LdrShutdownProcess ran with peers. */
++        if (RtlDllShutdownInProgress())
++        {
++            ULONG last;
++            if (!NtQueryInformationThread( GetCurrentThread(), ThreadAmILastThread,
++                                           &last, sizeof(last), NULL ) && last)
++                return STATUS_SUCCESS;
++        }
++#endif
+         RtlWakeAddressSingle( lock );
+         ret = STATUS_SUCCESS;
+     }
