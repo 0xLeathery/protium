@@ -171,11 +171,24 @@ evidence when handing over. Use Testing during checks and Awaiting verification
 when public or real-game evidence is outstanding. Mark Done only after verifying
 the acceptance checks. A merge alone cannot establish gameplay.
 
-Fill in these lines in your PR using the current board status.
+Keep a short current summary in the issue. Add dated comments with the branch,
+commit, experiments, failures, review findings and next steps. Reuse the working
+branch until the acceptance checks pass. Keep research out of the PR queue.
+
+Open one non-draft PR when the change is ready to ship. Update it for review
+feedback. Split independently deliverable changes into separate issues with
+their own keys. Use Testing for the final review checks after local verification.
+Keep incomplete work in In Progress or Awaiting verification as appropriate.
+
+Use the live project key and its open Protium issue number. Include one closing
+line and summarise the verified result. Link related work without closing it.
+Maintainers must check the evidence against the issue before merging.
 
 ```text
 Project: G1
 Status: Testing
+Closes #55
+Verified: Matched session fixtures passed with complete and missing samples.
 Discussions: None - Only the internal test fixtures changed
 ```
 

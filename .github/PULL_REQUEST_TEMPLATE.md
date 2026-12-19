@@ -23,7 +23,10 @@
 
 ### Project and community review
 
-<!-- Fill all three lines. Use the live item key and current board status.
+<!-- Open only when acceptance checks pass. Reuse the existing PR for this
+task. Replace NUMBER with the open issue number and summarise the result on
+the Verified line. Keep experiments and incomplete verification on the issue.
+Fill all fields. Use the live item key and current board status.
 Use "Roundup" for the weekly General post alone. A thread link or "Planned - "
 with a category and action also requires a maintainer update mentioning the PR
 number after merge. Use "None - " with a reason to opt out of both.
@@ -31,6 +34,10 @@ Check that the public PR title reads well in General. See CONTRIBUTING.md. -->
 
 Project:
 
-Status:
+Status: Testing
+
+Closes #NUMBER
+
+Verified:
 
 Discussions:
