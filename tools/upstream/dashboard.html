@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en-AU">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Protium · Upstream review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#172a3e;font:15px/1.52 -apple-system,BlinkMacSystemFont,Arial,sans-serif}
+main,header>div{width:min(1200px,92%);margin:auto}header{background:#112337;color:white;padding:25px 0 30px}
+nav,.bar,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav{justify-content:space-between;color:#c7d6e3}nav b{color:white;font-size:18px;letter-spacing:2px}
+nav i{display:inline-block;vertical-align:middle;width:25px;height:17px;border:2px solid #86edce;transform:rotate(-38deg);border-radius:100%;margin-right:9px}
+h1{font-size:clamp(31px,4vw,48px);letter-spacing:-1.7px;margin:25px 0 14px}h2{font-size:25px;letter-spacing:-.6px;margin:0}h3{font-size:21px;line-height:1.2;letter-spacing:-.5px;margin:16px 0 10px}
+.bar{margin:30px 0 14px;justify-content:space-between}.stats{display:flex;gap:6%;color:#cbdae8;flex-wrap:wrap}.stats strong{font-size:24px;margin-right:6px;color:#8bf4d3}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+article,.table{background:white;border:1px solid #dbe1e9;border-radius:14px;overflow:hidden}
+article{padding:21px;display:flex;flex-direction:column;align-items:start;border-top:4px solid #19977b}
+article p{margin:6px 0 12px;color:#3b5166}.risk{font-size:14px;background:#f2f5f9;padding:12px;border-radius:8px}
+small{color:#08705f;font-weight:650;letter-spacing:.6px}a{color:#155b99;text-underline-offset:3px}
+.draft{margin-top:auto;padding-top:12px;font-weight:600}
+summary{cursor:pointer;font-weight:600;padding:12px 0}summary:hover{color:#1167ac}
+.tools{margin:14px 0}input,select{padding:10px;border-radius:8px;border:1px solid #b7c6d3;font:inherit;color:inherit;background:white;max-width:100%}
+.row>summary,.labels{display:grid;grid-template-columns:2fr 1fr 1.2fr 1.3fr 1fr;gap:12px;padding:13px 20px;align-items:center;font-weight:400;border-top:1px solid #e4eaf1}
+.row>summary::-webkit-details-marker{display:none}.row b:before{content:'＋ ';color:#57718b}.row[open] b:before{content:'− '}
+.labels,.row[open]>summary{background:#e9eff5}.labels{font-size:13px;color:#425972;font-weight:600}
+em{font-size:13px;padding:3px 10px;border-radius:8px;background:#edf1f5;width:fit-content;font-weight:600;font-style:normal}
+.Backport{background:#d7f7ea;color:#106044}.Hold,.Review{background:#fff0d6;color:#894b06}.Unknown{color:#a12239;background:#ffe5e8}
+.body{padding:6px 25px 20px;overflow-wrap:anywhere}.body details{max-height:340px;overflow:auto}
+pre{white-space:pre-wrap;background:#f4f6f9;padding:12px}footer{padding:22px 0 45px;color:#455e74}code{font-size:13px}
+@media(max-width:850px){.cards{grid-template-columns:1fr}.labels{display:none}.row>summary{grid-template-columns:1fr 1fr}.row b{grid-column:1/-1}.stats{display:grid;grid-template-columns:1fr 1fr;gap:6px}.row>summary span:nth-child(4):before{content:'Up / pin: '}}
+</style>
+<header><div><nav><b><i></i>PROTIUM</b><span>LOCAL PREVIEW · @DATE · @BASE</span></nav>
+<h1>Upstream review</h1><div class="stats"><span><strong>@TOTAL</strong>source pins</span><span><strong>@AHEAD</strong>with upstream changes</span><span><strong>@COUNT</strong>candidates</span><span><strong>@ERRORS</strong>failed comparisons</span></div></div></header>
+<main>
+<div class="bar"><h2>Backports to test</h2><span>Applied in isolation · Build and gameplay untested</span></div>
+<p>Results describe the dated snapshot. Check current pins and patches before testing. Record findings on the existing project issue linked in the component row.</p>
+<section class="cards">@CARDS</section>
+@QUEUE
+<div class="bar"><h2>Source inventory</h2><a href="@DATA">Snapshot JSON ↗</a></div>
+<p>Counts show commits unique to each side of the primary comparison. Equivalent changes can have different IDs. Expand a row for parent projects, patch checks and sampled evidence.</p>
+<div class="tools"><input id="search" type="search" placeholder="Find a dependency" aria-label="Find a dependency">
+<select id="role" aria-label="Build role"><option value="">All sources</option><option>Mac build</option><option>Inherited</option></select>
+<select id="status" aria-label="Recommendation"><option value="">All decisions</option><option>Backport</option><option>Hold</option><option>Review</option><option>Monitor</option><option>Current</option><option>Unknown</option></select>
+<select id="change" aria-label="History"><option value="">All history</option><option>Changed</option><option>Unchanged</option><option>New</option><option>Baseline</option></select>
+<span id="results" aria-live="polite"></span></div>
+<div class="table"><div class="labels"><span>Component</span><span>Role</span><span>Pin</span><span>Upstream / pin</span><span>Decision</span></div>@ROWS</div>
+<footer>Earlier reviews · @ARCHIVE</footer></main>
+<script>
+const controls = [...document.querySelectorAll('select')], search=document.querySelector('#search');
+function filter(){
+ let count=0;
+ for(const item of document.querySelectorAll('.row')){
+ item.hidden=!item.dataset.name.includes(search.value.trim().toLowerCase())||controls.some(c=>c.value&&c.value!==item.dataset[c.id]);
+ if(!item.hidden)count++;
+ }
+ document.querySelector('#results').textContent=count?count+' of @TOTAL':'No matching pins';
+}
+document.querySelector('.tools').addEventListener('input',filter);filter();
+</script></html>

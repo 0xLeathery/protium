@@ -280,6 +280,11 @@ without launching the game or sending data.
 See [Contributing](CONTRIBUTING.md) for tests and pull requests, and
 [macos/tests](../macos/tests) for the checks used to verify the port.
 
+## Upstream review
+
+[Run the local upstream review](../tools/upstream/README.md) to compare pinned sources,
+inspect patch conflicts and preview proposed backports before testing them.
+
 <details>
 <summary><strong>Star history</strong></summary>
 
