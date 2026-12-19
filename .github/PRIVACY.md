@@ -32,6 +32,16 @@ partial template from the benchmark. It does not inspect your Mac, upload or
 save rows. Your terminal and any files you save may retain these details until
 cleared. Use anonymous labels and keep the working files private.
 
+The experimental macOS 27 Mesa patch uses a local Metal pipeline archive
+only when the tester sets `KK_METAL_ARCHIVE_DIR`. Its files contain compiled
+GPU code keyed by driver, GPU and OS build. The driver logs local paths,
+file and pipeline counts, sizes and write times. Use a dedicated disposable
+folder. The driver can prune old or incompatible entries on later starts.
+Remove the folder after the game exits to clear the archive. Launch logs and
+run summaries can retain paths separately. Review them before sharing.
+The local `check-metal27.sh` probe removes its temporary files on exit.
+Neither the patch nor the probe uploads data or captures frames.
+
 ## Before you report a game
 
 Use the [manual game report](https://github.com/0xLeathery/protium/issues/new?template=game-report.md)

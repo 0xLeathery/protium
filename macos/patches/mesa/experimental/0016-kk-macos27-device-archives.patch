@@ -1,0 +1,101 @@
+From: Protium
+Subject: [PATCH] kk: Connect macOS 27 per-device compilers to the optional archive
+
+Local experiment for the archive series through 0015 at cc27122e.
+Keep the existing archive root and key. Give simultaneous devices
+distinct filenames without changing the shared compiler path.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index 29d4a2b..8009dfc 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -57,7 +57,21 @@ kk_acquire_compiler(struct kk_device *dev)
+    /* KK_WORKAROUND_11 */
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+    if (pdev->settings.disabled_workarounds & BITFIELD64_BIT(11)) {
+-      return mtl_new_compiler(dev->mtl_handle, NULL);
++      /* macOS 27 uses one compiler per device, outside the shared table. */
++      if (!ns_is_os_version_at_least(27, 0, 0))
++         return mtl_new_compiler(dev->mtl_handle, NULL);
++
++      struct kk_metal_archive *archive = kk_metal_archive_create(pdev);
++      mtl_compiler *handle = mtl_new_compiler(
++         dev->mtl_handle, kk_metal_archive_serializer(archive));
++      if (!handle && archive) {
++         /* An optional serializer must not prevent device creation. */
++         kk_metal_archive_destroy(archive);
++         return mtl_new_compiler(dev->mtl_handle, NULL);
++      }
++      kk_metal_archive_set_lookups(archive, handle);
++      dev->mtl_archive = archive;
++      return handle;
+    }
+
+    call_once(&compilers_ht_once, kk_init_compiler_table);
+@@ -105,6 +119,7 @@ kk_release_compiler(struct kk_device *dev)
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+    if (pdev->settings.disabled_workarounds & BITFIELD64_BIT(11)) {
+       mtl_release(dev->mtl_compiler_handle);
++      kk_metal_archive_destroy(dev->mtl_archive);
+       return;
+    }
+
+@@ -342,8 +357,10 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
+
+    /* Create a new Metal pipeline compiler for the device */
+    dev->mtl_compiler_handle = kk_acquire_compiler(dev);
+-   if (dev->mtl_compiler_handle == NULL)
++   if (dev->mtl_compiler_handle == NULL) {
++      result = VK_ERROR_INITIALIZATION_FAILED;
+       goto fail_init;
++   }
+
+    /* We need to initialize the device residency set before any bo is created. */
+    simple_mtx_init(&dev->residency_set.mutex, mtx_plain);
+diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.c b/src/kosmickrisp/vulkan/kk_metal_archive.c
+index 6686b9a..726357c 100644
+--- a/src/kosmickrisp/vulkan/kk_metal_archive.c
++++ b/src/kosmickrisp/vulkan/kk_metal_archive.c
+@@ -11,6 +11,8 @@
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+ #include "kosmickrisp/bridge/mtl_device.h"
+
++#include "kosmickrisp/bridge/ns_process_info.h"
++#include "util/u_atomic.h"
+ #include "util/mesa-blake3.h"
+ #include "util/os_misc.h"
+ #include "util/os_time.h"
+@@ -208,6 +210,12 @@ kk_metal_archive_create(struct kk_physical_device *pdev)
+    const char *root_option = os_get_option("KK_METAL_ARCHIVE_DIR");
+    if (root_option == NULL || root_option[0] == '\0')
+       return NULL;
++   bool per_device = ns_is_os_version_at_least(27, 0, 0) &&
++                     (pdev->settings.disabled_workarounds & BITFIELD64_BIT(11));
++   /* Leave room for the key, process, device and write suffixes. */
++   if (per_device && strlen(root_option) > PATH_MAX - 128)
++      return NULL;
++
+    char root[PATH_MAX];
+    snprintf(root, sizeof(root), "%s", root_option);
+
+@@ -251,8 +259,16 @@ kk_metal_archive_create(struct kk_physical_device *pdev)
+    if (archive->serializer == NULL)
+       goto fail;
+
+-   snprintf(archive->path, sizeof(archive->path), "%s/%lld-%d", archive->dir,
+-            (long long)time(NULL), (int)getpid());
++   if (per_device) {
++      /* Devices created by the same process can flush in the same second. */
++      static uint32_t serial;
++      snprintf(archive->path, sizeof(archive->path), "%s/%lld-%d-%u",
++               archive->dir, (long long)time(NULL), (int)getpid(),
++               p_atomic_inc_return(&serial));
++   } else {
++      snprintf(archive->path, sizeof(archive->path), "%s/%lld-%d", archive->dir,
++               (long long)time(NULL), (int)getpid());
++   }
+    return archive;
+
+ fail:
