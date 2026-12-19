@@ -217,3 +217,14 @@ the last seven days and can include names, dates and sizes. These limits
 apply to excerpts and listings, not how long files are kept. The saved file
 stays on the Desktop or in the selected `STEAMPLAY_DIAGNOSE_DIR` until
 removed. Masking does not catch every secret.
+
+### Experimental Metal archive checks
+
+In a separate developer build, setting `KK_ARCHIVE_PROBE=1` checks each
+compute or render pipeline descriptor against the loaded Metal archives.
+The extra standard error lines give the pipeline type, counts of hits,
+misses and errors, and whether the compiler and fallback succeeded.
+They contain no shader source, descriptor contents, file paths or frames.
+These checks are off by default. They add no upload or separate log file.
+If you redirect output or the launcher records it, these lines stay in that
+log until it is rotated or deleted. Review logs before sharing them.
