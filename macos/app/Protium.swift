@@ -223,6 +223,42 @@ struct Entry {
     var checked: Bool? = nil
     var children: [Entry] = []
     var separator = false
+    var shaderReport = false
+}
+
+// Interval reports include cache hits. Never infer total work, a percentage or
+// whether the game is responsive. Read only complete lines in a bounded tail.
+func firstLightReport(_ path: String) -> String {
+    let unavailable = "No recent shader activity report"
+    guard path.hasSuffix("/5283790/steamplay-run.log") else { return unavailable }
+    let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard fd >= 0 else { return unavailable }
+    let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    defer { try? file.close() }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          let header = try? file.read(upToCount: 512),
+          let first = String(decoding: header, as: UTF8.self).split(separator: "\n").first,
+          first.hasPrefix(":: "), first.contains(", app 5283790, on ") else { return unavailable }
+    let size = 1024 * 1024
+    let offset = max(0, info.st_size - off_t(size))
+    guard (try? file.seek(toOffset: UInt64(offset))) != nil,
+          let tail = try? file.read(upToCount: size) else { return unavailable }
+    // Verbose traces can span hundreds of KiB between reports. Search bytes
+    // backwards so only the matching line is decoded.
+    let prefix = Data("\nMESA: info: KosmicKrisp: pipelines made: ".utf8)
+    var end = tail.endIndex
+    while let match = tail.range(of: prefix, options: .backwards, in: tail.startIndex..<end) {
+        end = match.lowerBound
+        let start = match.upperBound
+        guard let stop = tail[start...].prefix(1024).firstIndex(of: 10) else { continue }
+        let parts = String(decoding: tail[start..<stop], as: UTF8.self).split(separator: " ")
+        guard parts.count >= 8, parts[1] == "render", parts[2] == "and",
+              parts[4] == "compute", parts[5] == "pipelines", parts[6] == "in",
+              let render = UInt32(parts[0]), let compute = UInt32(parts[3]) else { continue }
+        return "Last shader report · \(render) render and \(compute) compute pipelines"
+    }
+    return unavailable
 }
 
 func menuEntries(_ s: Shown) -> [Entry] {
@@ -238,6 +274,9 @@ func menuEntries(_ s: Shown) -> [Entry] {
     }
     for game in s.running {
         out.append(Entry(title: "Playing \(game.name)"))
+        if game.app == 5283790 {
+            out.append(Entry(title: firstLightReport(game.log), shaderReport: true))
+        }
         out.append(Entry(title: "Show its log", act: game.log.isEmpty ? .none : .log(game.log)))
     }
     if s.setUp && s.running.isEmpty {
@@ -311,6 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var statusMenuText = ""
     var shown = Shown()
     var refreshing = false
+    var activityTimer: Timer?
     var cacheRetry: Timer?
     var setupHeading: NSTextField?
     let setupTitle = "Play Windows games from your Steam library on this Mac."
@@ -1555,6 +1595,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 continue
             }
             let item = NSMenuItem(title: e.title, action: nil, keyEquivalent: "")
+            if e.shaderReport { item.identifier = NSUserInterfaceItemIdentifier("firstLightReport") }
             if !e.children.isEmpty {
                 let sub = NSMenu()
                 sub.autoenablesItems = false
@@ -1574,7 +1615,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// The menu shows what was known when it opens, and is brought up to date while it is open.
     func menuWillOpen(_ menu: NSMenu) {
-        if menu === statusMenu { refreshState() }
+        guard menu === statusMenu else { return }
+        activityTimer?.invalidate()
+        if shown.running.contains(where: { $0.app == 5283790 }) {
+            updateShaderReport()
+            let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+                self?.updateShaderReport()
+            }
+            activityTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        refreshState()
+    }
+
+    // Update just this line while tracking, without moving actions under the pointer.
+    func updateShaderReport() {
+        guard let game = shown.running.first(where: { $0.app == 5283790 }),
+              let item = statusMenu.items.first(where: { $0.identifier?.rawValue == "firstLightReport" }) else { return }
+        item.title = firstLightReport(game.log)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard menu === statusMenu else { return }
+        activityTimer?.invalidate()
+        activityTimer = nil
     }
 
     @objc func menuPicked(_ sender: NSMenuItem) {

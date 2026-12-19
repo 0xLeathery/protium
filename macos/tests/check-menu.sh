@@ -167,6 +167,31 @@ Open Protium
 Quit Protium
 "
 
+# A real interval, a summary, malformed data and a report still being written.
+mkdir -p "$E/5283790"
+activity="$E/5283790/steamplay-run.log"
+report='MESA: info: KosmicKrisp: pipelines made:'
+header=':: test: Protium test, app 5283790, on test Mac'
+check_report() {
+    printf '{"set_up":true,"running":[{"app":%s,"log":"%s"}]}' "$1" "$activity" >"$E/activity.json"
+    "$PROTIUM" --menu-dump "$E/activity.json" >"$E/activity.got" || exit 2
+    if grep -Fxq "$2" "$E/activity.got"; then pass "$3" "$2"; else fail "$3" "unexpected shader activity"; fi
+}
+missing='(No recent shader activity report)'
+check_report 5283790 "$missing" report-missing
+printf '%s\n%s 1 render and 2 compute pipelines in 1 s\n' "$header" "$report" >"$activity"
+printf '%s 3 render and 4 compute pipelines in 2 s\n' "$report" >>"$activity"
+printf '%s -1 render and 5 compute pipelines in 2 s\n' "$report" >>"$activity"
+printf '%s 6 render and 7 compute pipelines in 3 s' "$report" >>"$activity"
+check_report 5283790 '(Last shader report · 3 render and 4 compute pipelines)' report-partial
+printf '\nMESA: info: KosmicKrisp: pipelines made in all: 99 render and 50 compute pipelines in 3 s\n' >>"$activity"
+dd if=/dev/zero bs=1024 count=650 2>/dev/null >>"$activity"
+check_report 5283790 '(Last shader report · 6 render and 7 compute pipelines)' report-latest
+check_report 10 '(Playing App 10)' report-other
+if grep -qi shader "$E/activity.got"; then fail report-other 'leaked to another game'; fi
+printf ':: test: Protium test, app 10, on test Mac\n%s 1 render and 2 compute pipelines in 1 s\n' "$report" >"$activity"
+check_report 5283790 "$missing" report-rotated
+
 # ---- the window's pages, drawn and not shown
 
 printf '%s' "{\"set_up\": true, \"steam_running\": true, \"hires\": \"auto\", \"hud\": false, \"menu\": true, \"update\": null, \"running\": [{\"app\": 20, \"name\": \"Alpha\", \"log\": \"\"}],
