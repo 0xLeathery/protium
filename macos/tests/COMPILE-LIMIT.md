@@ -109,3 +109,38 @@ pages and compiler memory can make actual savings much smaller.
 For the game trial, hold the compilation limit constant. Compare paired
 fresh-cache launches and repeat separately with warm caches. Verify output,
 peak memory and time to first use before drawing a conclusion.
+
+## Separate allocator relief trial
+
+Copy `macos/patches/mesa/experimental/0021-kk-malloc-relief.patch`
+alongside 0019 in the disposable build above. Patch 0020 is optional.
+Rebuild the driver and enable only for the selected diagnostic process
+with `KK_MALLOC_RELIEF=1`. Remove the setting and restart to disable it.
+
+The driver first asks for relief after 16 successful compute or render
+pipeline builds. Subsequent requests require at least 16 more completions
+and five seconds since the last request returned. The counters are shared
+by devices in one loaded driver image. Another completion during a request
+counts towards the next interval without waiting for that request.
+
+Each call targets the default malloc zone with a 16 MiB goal. Apple's
+[allocator implementation](https://github.com/apple-oss-distributions/libmalloc/blob/main/src/malloc.c)
+walks registered zones under a global lock when passed a null zone.
+This trial avoids that walk and never requests maximal relief.
+It runs synchronously after temporary Metal objects and the compiler
+permit are released. It creates no asynchronous teardown work. The allocator
+can still take locks, delay the caller or increase later allocation costs.
+
+`G8 relief` prints the successful completion count, goal in bytes, the
+actual allocator return value in bytes and elapsed microseconds for
+the call. A zero return is a valid result. Requests can exceed their goal.
+The default zone extends beyond shader data. These figures cannot measure
+a sustained drop in resident memory or memory used by another process
+such as the Metal compiler service. Keep other settings fixed and compare
+matched launches, pressure, frame gaps and total startup time. The
+pipeline timer excludes the call, so check relief duration separately.
+
+Run `macos/tests/check-malloc-relief.sh` on macOS. It checks disabled
+settings, both interval boundaries, overlapping callers and reported
+values with a simulated clock. A final isolated process checks the logged
+byte count against the native allocator return. It needs no game.

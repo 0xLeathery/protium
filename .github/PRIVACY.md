@@ -182,6 +182,21 @@ The optional `KK_TRIM_MSL=1` setting changes memory allocation only.
 Its separate local test prints synthetic test modes and buffer capacities.
 It removes its temporary files on exit and reads no game data.
 
+In the isolated G8 trial, `KK_MALLOC_RELIEF=1` adds the number of successful
+pipeline builds, requested bytes, bytes reported by the Mac allocator
+and elapsed microseconds to standard error. Remove the setting and restart
+to stop it. The standalone check prints a test process's allocator totals
+and deletes its temporary files on exit.
+
+Separate local diagnostics for this trial can record Vulkan allocation and
+free counts and byte totals, Metal memory totals, heap size, memory
+categories and thread wait samples. These help distinguish allocation
+growth from time spent waiting. The tester can read them in local Steam
+launch logs and private trial files. Nothing uploads automatically.
+Logs remain until rotated or deleted and saved copies remain until you
+remove them. End the diagnostic session and return to the regular runtime
+to stop collection. Review any excerpts before sharing.
+
 ## Compatibility tools and exports
 
 - To estimate compatibility, local scans inspect directories and executable
