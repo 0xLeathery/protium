@@ -309,6 +309,7 @@ if true; then
     cc x86_64 steam_api_test.exe steam_api_test.c
     cc x86_64 session_end_test.exe session_end_test.c -lntdll
     cc x86_64 audio_underrun_test.exe audio_underrun_test.c -lole32 -luuid -lksuser
+    cc i686 exit_queue.exe exit_queue.c -lntdll
     cc x86_64 server_end_test.exe server_end_test.c
     cc x86_64 frame_cause_test.exe frame_cause_test.c -ld3d11 -ld3dcompiler -ldxguid -luuid -luser32
     cc x86_64 server_latency_test.exe server_latency_test.c
@@ -324,8 +325,8 @@ if true; then
         -c:v wmv2 -c:a wmav2 -shortest "$T/wmv2_wma2.wmv" >>"$T/build.log" 2>&1
     # vk_pacing_test.exe and vk_helper_test.exe are items 26's and 32's own, built there
     n=$(ls "$T"/*.exe 2>/dev/null | grep -E -v -c '/vk_(pacing|helper)_test\.exe$')
-    [ "$n" -eq 44 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
-        && pass programs "44 test programs and 3 video files ($T)" || fail programs "$n of 44 test programs ($T/build.log)"
+    [ "$n" -eq 45 ] && [ -s "$T/h264_aac.mp4" ] && [ -s "$T/vp9_opus.webm" ] && [ -s "$T/wmv2_wma2.wmv" ] \
+        && pass programs "45 test programs and 3 video files ($T)" || fail programs "$n of 45 test programs ($T/build.log)"
 fi
 
 if [ ! -x "$WINE" ]; then
@@ -362,6 +363,14 @@ if want 15; then
             WINEFSYNC=1 WINEPREFIX=$PREFIX run_timeout 30 "$SERVER" -p10 >"$EVIDENCE_DIR/item15-server.err" 2>&1
             grep -q 'fsync: up and running' "$EVIDENCE_DIR/item15-server.err" || { ok=no; lines="$lines (the server did not turn fsync on)"; }
         fi
+        log=$EVIDENCE_DIR/item15-$mode-exit-queue
+        if [ $mode = on ]; then
+            WINEFSYNC=1 WINEPREFIX=$PREFIX run_timeout "$RUN_TIMEOUT" "$WINE" "$T/exit_queue.exe" >"$log.out" 2>"$log.err" </dev/null || ok=no
+        else
+            winrun "$log" "$T/exit_queue.exe" || ok=no
+        fi
+        grep -q '^exit queue: wait 0, exit 9, callback 0' "$log.out" || ok=no
+        lines="$lines $mode i686: '$(tr -d '\r' < "$log.out")'"
         for a in x86_64 i686; do
             log=$EVIDENCE_DIR/item15-$mode-$a
             if [ $mode = on ]; then

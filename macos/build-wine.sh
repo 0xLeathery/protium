@@ -122,7 +122,10 @@ check_disk
 ########################################################################
 GENERATED_LIST=$BUILD_ROOT/.wine-src-generated
 touch "$GENERATED_LIST"
-RSYNC_ARGS=(-a --delete --exclude .git --exclude-from="$GENERATED_LIST")
+PATCH_LIST=$SRC_DIR/.build-wine-patched
+python3 "$SCRIPT_DIR/wine-patches.py" "$WINE_ORIGIN" "$SRC_DIR" "$SCRIPT_DIR/patches/wine" "$PATCH_LIST"
+RSYNC_ARGS=(-a --delete --exclude .git --exclude /.build-wine-patched
+            --exclude-from="$GENERATED_LIST" --exclude-from="$PATCH_LIST")
 
 log "syncing $WINE_ORIGIN -> $SRC_DIR"
 rsync "${RSYNC_ARGS[@]}" "$WINE_ORIGIN/" "$SRC_DIR/"
