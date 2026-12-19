@@ -179,8 +179,19 @@ Status: Testing
 Discussions: None - Only the internal test fixtures changed
 ```
 
-For a related thread, put its full Protium discussion URL after `Discussions:`.
-For a future update, use a line such as `Discussions: Planned - Reply to the original Idea after release`.
+Choose one Discussions decision. Check the public PR title before merging.
+
+- `Discussions: Roundup` includes the title and PR link in the weekly General post.
+- A full Protium Discussion URL also requires a new maintainer reply in that thread.
+- `Discussions: Planned - General guide to the new command` also requires a
+  maintainer post or top-level comment. Check the promised category and content by hand.
+- `Discussions: None - Internal fixture maintenance only` excludes the PR from both.
+
+For a linked or planned follow-up, include the PR number such as `#65` or its full
+URL in a visible post or top-level comment after merge. One post can cover
+several changes by referencing each PR. A pre-existing thread alone is insufficient.
+See [communication checks and weekly publication](upkeep/COMMUNICATIONS.md).
+
 Review [Discussions](https://github.com/0xLeathery/protium/discussions) for existing
 threads first. Use Announcements for releases, General for useful tips, Games That Work
 for verified gameplay, Q&A for questions and Ideas for suggestions. Follow up in the
