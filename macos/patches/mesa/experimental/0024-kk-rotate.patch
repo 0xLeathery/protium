@@ -1,0 +1,275 @@
+LOCAL TO THIS PORT, NOT FOR MESA.
+From: Protium
+Subject: [PATCH] kk: Rotate two Metal capture pairs and drain one writer
+
+Apply after 0023. KK_ARCHIVE_ROTATE=1 selects the macOS 27 per-device
+experiment. Never change the compiler in the middle of a render retry.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_device_lib.c b/src/kosmickrisp/vulkan/kk_device_lib.c
+--- a/src/kosmickrisp/vulkan/kk_device_lib.c
++++ b/src/kosmickrisp/vulkan/kk_device_lib.c
+@@ -44,8 +44,10 @@
+                                     info->workgroup_size[1] *
+                                     info->workgroup_size[2];
+       kk_metal_archive_begin(dev->mtl_archive);
++      mtl_compiler *capture_compiler =
++         kk_metal_archive_compiler(dev->mtl_archive, dev->mtl_compiler_handle);
+       shader->pipeline = mtl_new_compute_pipeline_state(
+-         dev->mtl_compiler_handle, function, local_size_threads);
++         capture_compiler, function, local_size_threads);
+       kk_metal_archive_end(dev->mtl_archive);
+       mtl_release(function);
+       mtl_release(library);
+diff --git a/src/kosmickrisp/vulkan/kk_icb.c b/src/kosmickrisp/vulkan/kk_icb.c
+--- a/src/kosmickrisp/vulkan/kk_icb.c
++++ b/src/kosmickrisp/vulkan/kk_icb.c
+@@ -154,8 +154,10 @@
+    mtl_function_descriptor *function =
+       mtl_new_library_function_descriptor(library, "kk_icb_fill");
+    kk_metal_archive_begin(dev->mtl_archive);
++   mtl_compiler *capture_compiler =
++      kk_metal_archive_compiler(dev->mtl_archive, dev->mtl_compiler_handle);
+    mtl_compute_pipeline_state *pipeline = mtl_new_compute_pipeline_state(
+-      dev->mtl_compiler_handle, function, KK_ICB_FILL_LANES);
++      capture_compiler, function, KK_ICB_FILL_LANES);
+    kk_metal_archive_end(dev->mtl_archive);
+    mtl_release(function);
+    mtl_release(library);
+diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.c b/src/kosmickrisp/vulkan/kk_metal_archive.c
+--- a/src/kosmickrisp/vulkan/kk_metal_archive.c
++++ b/src/kosmickrisp/vulkan/kk_metal_archive.c
+@@ -60,6 +60,14 @@
+    uint32_t unwritten, unwritten_compiled; /* since the last write */
+    int64_t due_ns;     /* 0: nothing to write */
+    int64_t interval_ns;
++   /* One additional pair at most. The device owns the original compiler. */
++   mtl_pipeline_serializer *alternate;
++   mtl_compiler *alternate_compiler;
++   bool use_alternate;
++   pthread_t worker;
++   bool joinable;
++   mtl_pipeline_serializer *draining;
++   uint32_t batch, batch_pipelines, batch_compiled;
+    bool writing;
+    uint32_t writes;
+ };
+@@ -266,6 +274,20 @@
+       goto fail;
+
+    if (per_device) {
++      const char *rotate = os_get_option("KK_ARCHIVE_ROTATE");
++      if (rotate && !strcmp(rotate, "1")) {
++         archive->alternate = mtl_new_pipeline_serializer(pdev->mtl_dev_handle);
++         if (archive->alternate) {
++            archive->alternate_compiler =
++               mtl_new_compiler(pdev->mtl_dev_handle, archive->alternate);
++            if (archive->alternate_compiler) {
++               kk_metal_archive_set_lookups(archive, archive->alternate_compiler);
++            } else {
++               mtl_release(archive->alternate);
++               archive->alternate = NULL;
++            }
++         }
++      }
+       /* Devices created by the same process can flush in the same second. */
+       static uint32_t serial;
+       snprintf(archive->path, sizeof(archive->path), "%s/%lld-%d-%u",
+@@ -310,11 +332,68 @@
+       pthread_rwlock_rdlock(&archive->capture);
+ }
+
++/* Called with capture held for reading, including both render attempts. */
++mtl_compiler *
++kk_metal_archive_compiler(struct kk_metal_archive *archive, mtl_compiler *primary)
++{
++   return archive && archive->use_alternate ? archive->alternate_compiler : primary;
++}
++
+ void
+ kk_metal_archive_end(struct kk_metal_archive *archive)
+ {
+    if (archive)
+       pthread_rwlock_unlock(&archive->capture);
++}
++
++static void
++kk_archive_publish(struct kk_metal_archive *archive, bool last)
++{
++   uint32_t pipelines = archive->batch_pipelines;
++   uint32_t compiled = archive->batch_compiled;
++   uint32_t n = archive->batch;
++   char path[PATH_MAX + 32], tmp[PATH_MAX + 40];
++   snprintf(path, sizeof(path), "%s-%u" KK_ARCHIVE_SUFFIX, archive->path, n);
++   snprintf(tmp, sizeof(tmp), "%s.tmp", path);
++   int64_t start = os_time_get_nano();
++   bool ok = mtl_pipeline_serializer_write(archive->draining, tmp) &&
++             rename(tmp, path) == 0;
++   if (!archive->alternate || last)
++      kk_metal_archive_end(archive);
++   double seconds = (os_time_get_nano() - start) / 1e9;
++   if (!ok)
++      unlink(tmp);
++
++   struct stat st;
++   uint64_t size = ok && stat(path, &st) == 0 ? st.st_size : 0;
++   fprintf(stderr,
++           "MESA: info: KosmicKrisp: Metal archive %s%s: %u pipeline(s), %u "
++           "compiled, %.1f MB in %.2f s%s\n",
++           path, ok ? " written" : " NOT written", pipelines, compiled,
++           size / 1e6, seconds, last ? " (last)" : "");
++
++   simple_mtx_lock(&archive->lock);
++   archive->writing = false;
++   archive->interval_ns = MIN2(archive->interval_ns * 2, KK_ARCHIVE_MAX_WRITE_NS);
++   if (archive->unwritten && archive->due_ns == 0)
++      archive->due_ns = os_time_get_nano() + archive->interval_ns;
++   simple_mtx_unlock(&archive->lock);
++}
++
++static void *
++kk_archive_worker(void *data)
++{
++   kk_archive_publish(data, false);
++   return NULL;
++}
++
++static void
++kk_archive_join(struct kk_metal_archive *archive)
++{
++   if (archive->joinable) {
++      pthread_join(archive->worker, NULL);
++      archive->joinable = false;
++   }
+ }
+
+ /* Writes the record to a new file: a temporary one renamed into place, so
+@@ -332,40 +411,35 @@
+       kk_metal_archive_end(archive);
+       return;
+    }
++   /* writing becomes false only after the worker's last lock release.
++    * No pipeline can enter while we switch both the compiler and batch. */
++   kk_archive_join(archive);
+    archive->writing = true;
+-   uint32_t pipelines = archive->unwritten;
+-   uint32_t compiled = archive->unwritten_compiled;
+-   uint32_t n = archive->writes++;
++   archive->batch_pipelines = archive->unwritten;
++   archive->batch_compiled = archive->unwritten_compiled;
++   archive->batch = archive->writes++;
+    archive->unwritten = 0;
+    archive->unwritten_compiled = 0;
+    archive->due_ns = 0;
+    simple_mtx_unlock(&archive->lock);
+
+-   char path[PATH_MAX + 32], tmp[PATH_MAX + 40];
+-   snprintf(path, sizeof(path), "%s-%u" KK_ARCHIVE_SUFFIX, archive->path, n);
+-   snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+-   int64_t start = os_time_get_nano();
+-   bool ok = mtl_pipeline_serializer_write(archive->serializer, tmp) &&
+-             rename(tmp, path) == 0;
+-   kk_metal_archive_end(archive);
+-   double seconds = (os_time_get_nano() - start) / 1e9;
+-   if (!ok)
+-      unlink(tmp);
+-
+-   struct stat st;
+-   uint64_t size = ok && stat(path, &st) == 0 ? st.st_size : 0;
+-   fprintf(stderr,
+-           "MESA: info: KosmicKrisp: Metal archive %s%s: %u pipeline(s), %u "
+-           "compiled, %.1f MB in %.2f s%s\n",
+-           path, ok ? " written" : " NOT written", pipelines, compiled,
+-           size / 1e6, seconds, last ? " (last)" : "");
+-
+-   simple_mtx_lock(&archive->lock);
+-   archive->writing = false;
+-   archive->interval_ns = MIN2(archive->interval_ns * 2, KK_ARCHIVE_MAX_WRITE_NS);
+-   if (archive->unwritten && archive->due_ns == 0)
+-      archive->due_ns = os_time_get_nano() + archive->interval_ns;
+-   simple_mtx_unlock(&archive->lock);
++   archive->draining = archive->use_alternate ? archive->alternate
++                                              : archive->serializer;
++   if (archive->alternate && !last) {
++      archive->use_alternate = !archive->use_alternate;
++      /* Keep capture until joinable is published. The writer only needs
++       * the bookkeeping lock and the retired serializer. */
++      archive->joinable =
++         pthread_create(&archive->worker, NULL, kk_archive_worker, archive) == 0;
++      bool started = archive->joinable;
++      kk_metal_archive_end(archive);
++      if (started) {
++         fprintf(stderr, "KosmicKrisp: Metal serializer rotated.\n");
++         return;
++      }
++   }
++   /* On thread creation failure, publish inline on the retired pair. */
++   kk_archive_publish(archive, last);
+ }
+
+ void
+@@ -399,7 +473,12 @@
+ {
+    if (archive == NULL)
+       return;
++   kk_archive_join(archive);
+    kk_metal_archive_write(archive, true);
++   if (archive->alternate_compiler)
++      mtl_release(archive->alternate_compiler);
++   if (archive->alternate)
++      mtl_release(archive->alternate);
+    for (uint32_t i = 0; i < archive->lookup_count; i++)
+       mtl_release(archive->lookups[i]);
+    mtl_release(archive->serializer);
+diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.h b/src/kosmickrisp/vulkan/kk_metal_archive.h
+--- a/src/kosmickrisp/vulkan/kk_metal_archive.h
++++ b/src/kosmickrisp/vulkan/kk_metal_archive.h
+@@ -38,6 +38,8 @@
+
+ /* Pair begin with note_pipeline on a counted success, otherwise end. */
+ void kk_metal_archive_begin(struct kk_metal_archive *archive);
++mtl_compiler *
++kk_metal_archive_compiler(struct kk_metal_archive *archive, mtl_compiler *primary);
+ void kk_metal_archive_end(struct kk_metal_archive *archive);
+
+ /* A pipeline was made in elapsed_ns (to count those Metal compiled); the
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -2373,8 +2373,10 @@
+    mtl_function_descriptor *function =
+       mtl_new_library_function_descriptor(library, data->entrypoint_name);
+    kk_metal_archive_begin(device->mtl_archive);
++   mtl_compiler *capture_compiler =
++      kk_metal_archive_compiler(device->mtl_archive, device->mtl_compiler_handle);
+    mtl_compute_pipeline_state *pipeline = mtl_new_compute_pipeline_state(
+-      device->mtl_compiler_handle, function, local_size_threads);
++      capture_compiler, function, local_size_threads);
+    mtl_release(function);
+    mtl_release(library);
+    kk_gate_leave(pipeline != NULL);
+@@ -2774,11 +2776,13 @@
+       *icb = false;
+
+    kk_metal_archive_begin(device->mtl_archive);
++   mtl_compiler *capture_compiler =
++      kk_metal_archive_compiler(device->mtl_archive, device->mtl_compiler_handle);
+    if (icb && *icb) {
+       mtl_render_pipeline_descriptor_set_support_indirect_command_buffers(
+          pipeline_descriptor, true);
+       const int64_t icb_start = stats ? os_time_get_nano() : 0;
+-      render = mtl_new_render_pipeline(device->mtl_compiler_handle,
++      render = mtl_new_render_pipeline(capture_compiler,
+                                        pipeline_descriptor, false);
+       if (render == NULL && stats)
+          refused_seconds = (os_time_get_nano() - icb_start) / 1e9;
+@@ -2796,7 +2800,7 @@
+    }
+
+    if (render == NULL)
+-      render = mtl_new_render_pipeline(device->mtl_compiler_handle,
++      render = mtl_new_render_pipeline(capture_compiler,
+                                        pipeline_descriptor, true);
+
+    kk_gate_leave(render != NULL);

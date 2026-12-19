@@ -54,3 +54,43 @@ rose from 9.4 ms to 1,984 ms. Investigate moving the flush to an idle point
 or rotating serializers before considering adoption. Recheck a matched split,
 memory pressure, actual cache hits, rendering and gameplay. Roll back by
 using the prior runtime and its own caches.
+
+## Optional rotation trial (0024)
+
+Apply 0024 after 0023. Run the combined scheduler test with
+`bash macos/tests/check-archive-rotate.sh "$MESA_SRC"`. This also runs
+the exclusive writer suite. To exercise rotation in the GPU probe above,
+add `KK_ARCHIVE_ROTATE=1` inside the disposable script's clean environment
+on the same line as `MESA_SHADER_CACHE_DIR`. Test the original script too.
+
+Set `KK_ARCHIVE_ROTATE=1` only for an isolated macOS 27 per-device trial
+with a private archive directory. Both compilers get the same initial
+lookup list. Library translation stays on the device's original compiler.
+After active pipeline calls drain, the writer takes the completed batch
+and new pipeline calls switch to the other compiler. Its serializer stays
+active until the previous writer finishes. There are at most two pairs and
+one writer per archive. The next flush joins the previous worker. Teardown
+joins before the last synchronous write. Failure to allocate the spare
+keeps the exclusive path. Thread creation failure writes inline. Unset the
+option to revert to 0023 and keep the reference caches separate.
+
+### 20 December Steam verification
+
+On the same Mac and game build with the normal pressure guard, the fresh
+run wrote 998 and 273 pipelines. The repeat found both files and wrote
+1,269 and 219. Metal reopened all four files separately. The repeat also
+reported an incomplete vkd3d stream. The reported 1,308 cached shaders
+do not establish how many Metal pipelines hit an archive.
+
+At 1,280 completed jobs the maximum observed compiler admission wait
+changed from 1,984 to 7.64 ms cold and 28.73 to 25.42 ms on repeat.
+By 1,536 jobs the rotating repeat had recorded a 6.90 s wait. There is
+no matching exclusive sample that far into the run. Exit memory changed
+from 15,009 to 15,625 MB cold and 16,719 to 15,584 MB on repeat. These
+are different exit points. The pressure guard intervened at 38.7 and
+62.9 seconds. No conclusion about menu time, gameplay or memory savings.
+Keep disabled while investigating the late queue wait and memory growth.
+
+The separate 3-second initial interval trial rotated four times, writing
+58, 228, 560 and 312 pipelines. All four files reopened independently.
+The guard intervened at 35.7 seconds. This interval is test-only.

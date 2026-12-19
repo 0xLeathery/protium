@@ -11,6 +11,7 @@
 
 typedef void mtl_pipeline_serializer;
 typedef void mtl_archive;
+typedef void mtl_compiler;
 typedef pthread_mutex_t simple_mtx_t;
 #define simple_mtx_lock pthread_mutex_lock
 #define simple_mtx_unlock pthread_mutex_unlock

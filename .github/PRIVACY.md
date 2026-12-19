@@ -4,6 +4,21 @@ Protium has no analytics service, automatic crash uploader or Protium account.
 **Diagnostics** creates a local file. How **Report a problem** shares information
 depends on your version.
 
+## Experimental Metal archive rotation
+
+The optional test driver reads `KK_ARCHIVE_ROTATE` at device creation.
+When set to 1 on the macOS 27 per-device path with archives enabled, it
+can switch between two local compilers. A fixed message in the local
+launch log indicates when a background archive write starts. It contains
+no shader source or image. It follows the launch log's retention and can
+appear in a diagnostic copy. Delete those logs and any exported copies
+to remove the message. Nothing is uploaded automatically.
+
+The driver writes compiled pipelines to the test directory selected by
+`KK_METAL_ARCHIVE_DIR`. Earlier compatible files can be read on the next
+launch. Test archives persist until evicted or deleted. Remove only the
+isolated test directory after the game closes. Keep it out of reports.
+
 ## Local performance history
 
 The game recorder keeps run summaries and player ratings in
