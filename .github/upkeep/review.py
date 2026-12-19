@@ -89,8 +89,8 @@ def check(body):
         number = decision.split("#")[0].split("/")[-1]
         if not any(str(t["number"]) == number for t in pages(THREADS, ("repository", "discussions"))):
             raise ValueError("Discussion was not found")
-    elif not re.fullmatch(r"(?:None|Planned) - \S.{8,}\S", decision):
-        raise ValueError("Link a Protium discussion or give a reason after 'None - ' or 'Planned - '")
+    elif decision != "Roundup" and not re.fullmatch(r"(?:None|Planned) - \S.{8,}\S", decision):
+        raise ValueError("Use Roundup, link a Protium discussion or give a reason after 'None - ' or 'Planned - '")
     row = projects(key[0]).get(key)
     if not row or row[0] != state:
         raise ValueError("Project key or status does not match the live board")

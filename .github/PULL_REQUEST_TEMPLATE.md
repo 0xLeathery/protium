@@ -24,8 +24,10 @@
 ### Project and community review
 
 <!-- Fill all three lines. Use the live item key and current board status.
-For Discussions, link an existing thread, write "Planned - " with the category
-and follow-up, or "None - " with a specific reason. See CONTRIBUTING.md. -->
+Use "Roundup" for the weekly General post alone. A thread link or "Planned - "
+with a category and action also requires a maintainer update mentioning the PR
+number after merge. Use "None - " with a reason to opt out of both.
+Check that the public PR title reads well in General. See CONTRIBUTING.md. -->
 
 Project:
 
