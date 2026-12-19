@@ -4728,6 +4728,154 @@ def said(command, *args):
     return out.getvalue(), status
 
 
+class PassiveBenchmark(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "results.jsonl"
+        patch = mock.patch.object(sp, "RESULTS", str(self.path))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def record(self, **changes):
+        entry = dict(app=5283790, by="run", end="ended", seconds=520, protium="0.7.4",
+                     settings=dict(env=[], hud=False, winedebug="+loaddll,+msgbox", retina="auto"),
+                     frames=dict(api="vulkan", program="game.exe", count=4890, seconds=267,
+                                 median=12, p95=16, p99=22.5, worst=116408, slow=7),
+                     process=dict(program="game.exe", memory_mb_most=15000))
+        sp.add_result(dict(entry, **changes))
+
+    def report(self):
+        before = self.path.read_bytes()
+        text, _ = said(sp.main, ["benchmark", "5283790", "--json"])
+        self.assertEqual(before, self.path.read_bytes())
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        return json.loads(text)
+
+    def test_long_stall_and_incomplete_run_are_visible(self):
+        self.record()
+        self.record(protium="0.7.3")
+        self.record(app=123)
+        self.record(by="player", note="private")
+        self.record(end="crash", frames=None)
+        data = self.report()
+        self.assertEqual(data["comparison"], "incomplete")
+        a, b = data["runs"]
+        self.assertEqual(a["protium"], "0.7.3")
+        self.assertEqual(a["frames"]["median_ms"], 12)
+        self.assertEqual(a["frames"]["worst_ms"], 116408)
+        self.assertEqual(a["frames"]["slow_per_minute"], 1.57)
+        self.assertEqual(a["peak_sampled_memory_mb"], 15000)
+        self.assertEqual(b["recorded_end"], "crash")
+        self.assertIsNone(b["frames"])
+        self.assertIsNone(b["peak_sampled_memory_mb"])
+        self.assertNotIn("private", json.dumps(data))
+
+    def test_matching_legacy_records_do_not_establish_gameplay_or_gain(self):
+        self.record()
+        self.record()
+        data = self.report()
+        self.assertEqual(data["comparison"], "descriptive_only")
+        self.assertIn("scene", data["unverified"])
+        self.assertIn("gameplay", data["unverified"])
+        self.assertIn("cache_state", data["unverified"])
+        text, _ = said(sp.main, ["benchmark", "5283790"])
+        self.assertIn("116408", text)
+        self.assertIn("descriptive_only", text)
+
+    def test_debug_and_overrides_are_flagged_without_leaking_raw_fields(self):
+        self.record(settings=dict(env=["SECRET=private"], winedebug=sp.DETAILED_LOG))
+        self.record(settings=dict(env=[], winedebug="private"), protium="private",
+                    end="private", process=dict(program="other.exe", memory_mb_most=123))
+        data = self.report()
+        self.assertNotIn("private", json.dumps(data))
+        self.assertEqual(data["comparison"], "incomplete")
+        a, b = data["runs"]
+        self.assertTrue(a["custom_env"])
+        self.assertEqual(a["logging"], "detailed")
+        self.assertIsNone(b["peak_sampled_memory_mb"])
+        self.assertIsNone(b["protium"])
+
+    def test_no_data_partial_and_malformed_history(self):
+        with self.assertRaisesRegex(SystemExit, "No recorded"):
+            sp.main(["benchmark", "5283790"])
+        self.record()
+        self.assertEqual(self.report()["comparison"], "incomplete")
+        with self.path.open("ab") as f:
+            f.write(b'{"app":')
+        with self.assertRaisesRegex(SystemExit, "incomplete or invalid"):
+            sp.main(["benchmark", "5283790"])
+
+    def test_invalid_numbers_and_zero_duration_never_invent_a_rate(self):
+        self.record(frames=dict(api="dxgi", seconds=0, count=10, slow=0, median=1,
+                                p95=2, p99=3, worst=4))
+        self.record(frames=dict(api="dxgi", seconds=30, count=3, slow=4, median=1,
+                                p95=2, p99=3, worst=float("inf")))
+        a, b = self.report()["runs"]
+        self.assertIsNone(a["frames"]["slow_per_minute"])
+        self.assertIsNone(b["frames"])
+
+    def test_short_or_unknown_sessions_are_incomplete_even_with_frames(self):
+        for seconds, reason in [(89, "short_session"), (None, "unknown_duration"),
+                                (False, "unknown_duration")]:
+            self.record()
+            self.record(seconds=seconds)
+            data = self.report()
+            self.assertEqual(data["comparison"], "incomplete")
+            self.assertIn(reason, data["flags"])
+        self.record(seconds=90)
+        self.record(seconds=90)
+        self.assertEqual(self.report()["comparison"], "descriptive_only")
+        self.record(compat_preflight=True)
+        self.assertEqual(self.report()["comparison"], "incomplete")
+
+    def test_recorder_to_benchmark_preserves_measured_shader_wait(self):
+        self.record()
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            log.write_text(FrameCauses.SLOW + FrameCauses.END)
+            with mock.patch.object(sp, "HOME_DIR", folder), mock.patch.dict(
+                    os.environ, {"STEAMPLAY_NO_SYSTEM_LOG": "1", "STEAMPLAY_LOG_INODE": ""}):
+                sp.cmd_record(5283790, int(time.time()) - 13, str(log))
+        data = self.report()
+        first, last = data["runs"]
+        self.assertIsNone(first["shader_wait_ms"])
+        self.assertEqual((last["shaders_compiled"], last["shader_wait_ms"]), (4, 150.7))
+        self.assertIn("different_apis", data["flags"])
+        self.assertEqual(data["comparison"], "incomplete")
+        text, _ = said(sp.main, ["benchmark", "5283790"])
+        self.assertIn("150.7 ms", text)
+        self.assertIn("short_session", text)
+
+    def test_shader_measurements_must_match_and_zero_is_not_missing(self):
+        perf = dict(frames=123, shaders_compiled=0, shader_wait_ms=0)
+        self.record(perf=perf)
+        self.record(perf=dict(perf, frames=4890))
+        a, b = self.report()["runs"]
+        self.assertIsNone(a["shaders_compiled"])
+        self.assertEqual(b["shader_wait_ms"], 0)
+
+    def test_hud_and_display_overrides_are_flagged_even_when_unchanged(self):
+        for _ in range(2):
+            self.record(settings=dict(env=[], hud=True, retina="1", winedebug="+loaddll,+msgbox"))
+        data = self.report()
+        self.assertIn("display_override_or_unknown", data["flags"])
+        self.assertNotIn("different_settings", data["flags"])
+
+    def test_unexpected_error_cannot_write_a_diagnostic_or_leak_arguments(self):
+        with mock.patch.object(sp, "main", side_effect=RuntimeError("private")), \
+                mock.patch.object(sp, "ERROR_LOG", str(self.path)):
+            with self.assertRaises(SystemExit) as caught:
+                sp.run(["benchmark", "5283790"])
+        self.assertNotIn("private", str(caught.exception))
+        self.assertFalse(self.path.exists())
+
+    def test_invalid_app_and_extra_arguments(self):
+        for args in ([], ["0"], ["../42"], ["1", "--launch"]):
+            with self.assertRaisesRegex(SystemExit, "Usage: steamplay benchmark"):
+                sp.main(["benchmark"] + args)
+
+
 class GameSettings(unittest.TestCase):
     """"game <app id>": one game's own settings, as the app's Games page sets them and as
     steamplay-run.sh reads them."""
