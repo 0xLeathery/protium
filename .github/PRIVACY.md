@@ -217,3 +217,15 @@ the last seven days and can include names, dates and sizes. These limits
 apply to excerpts and listings, not how long files are kept. The saved file
 stays on the Desktop or in the selected `STEAMPLAY_DIAGNOSE_DIR` until
 removed. Masking does not catch every secret.
+
+## Optional shader reuse tests
+
+The [007 log reader](../macos/tests/SHADER_REUSE.md) temporarily processes a
+Steam log supplied on standard input, including any private text in it.
+It prints the app ID, per-interval and total pipeline counts, longest
+durations, shader cache counts and verification status. The headless test
+reads a supplied driver and build headers, runs a synthetic compute shader
+and prints the driver digest and cache results. Its temporary executable
+and private Mesa caches are removed on normal exit. macOS may retain its
+own Metal cache. Neither test uploads data or saves a report. Original
+logs, terminal output and redirected files remain under your control.
