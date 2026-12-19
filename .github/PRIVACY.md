@@ -164,6 +164,20 @@ timestamps and message text temporarily and saves nonzero totals, cause
 counts and half-minute buckets in history. **These can include unrelated
 apps playing sound.** They do not identify which app caused a dropout.
 
+### Experimental compiler limits
+
+The optional [G8 driver trial](../macos/tests/COMPILE-LIMIT.md) writes
+local diagnostic lines to standard error when `KK_COMPILE_LIMIT` is
+`observe` or 1 through 8. To compare contention, it records the limit,
+started, completed, failed, active and queued job counts, peaks, wait
+count, total and longest wait. With `KK_GAP_TRACE=1` it also reports the
+pipeline type, Mac uptime and duration for waits of at least 1 ms.
+The standalone check prints synthetic results and removes its temporary
+files on exit. The driver sends nothing. Terminal output, redirected
+logs and Steam launch logs can retain these lines until cleared, rotated
+or deleted. Review copies and diagnostics before sharing. Remove both
+variables and restart to stop these measurements.
+
 ## Compatibility tools and exports
 
 - To estimate compatibility, local scans inspect directories and executable
