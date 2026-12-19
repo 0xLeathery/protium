@@ -122,6 +122,15 @@ It holds the game's Windows folder (`pfx`), the current log and up to five previ
 **Start fresh** keeps the old Windows folder. Check it for local saves before using
 [Clean up](TROUBLESHOOTING.md#protect-local-saves).
 
+## 007 First Light shader activity
+
+While Steam reports 007 First Light running, Protium checks the launch log
+header and up to the last 1 MiB when refreshing its menu. While the menu
+is open it checks again every three seconds. The menu shows only the latest
+complete interval's render and compute pipeline counts when available.
+This does not enable extra logging or frame capture, create a history,
+change log retention or send data anywhere.
+
 ## What happens during a launch
 
 The launcher reads Steam's library locations, app metadata, manifests,

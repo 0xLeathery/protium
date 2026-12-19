@@ -12,6 +12,10 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Added
 
+- Open the Protium menu while 007 First Light starts to see the last reported
+  render and compute pipeline counts on builds that log shader activity.
+  The counts cover one reporting interval and include cache hits.
+
 - From a source checkout, compare the last two recorded Steam sessions with
   `macos/steamplay benchmark <app id>`. See long stalls alongside typical frame
   times and check for missing measurements without starting the game again.
