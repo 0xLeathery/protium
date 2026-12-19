@@ -217,3 +217,12 @@ the last seven days and can include names, dates and sizes. These limits
 apply to excerpts and listings, not how long files are kept. The saved file
 stays on the Desktop or in the selected `STEAMPLAY_DIAGNOSE_DIR` until
 removed. Masking does not catch every secret.
+
+## Standalone Metal preparation test
+
+The optional [Metal preparation test](../macos/tests/METAL-PREPARE.md)
+runs synthetic compute work locally. It prints fixed test seeds, execution
+modes, timings and pass or failure messages to the terminal. It reads no
+game data, captures no frames and uploads nothing. The script removes its
+temporary executable on exit. Your terminal history, redirected output and
+system compiler caches may persist.
