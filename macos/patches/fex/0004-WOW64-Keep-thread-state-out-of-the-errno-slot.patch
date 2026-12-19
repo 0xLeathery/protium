@@ -1,0 +1,22 @@
+WOW64: Keep the thread state out of Wine’s errno slot.
+
+Wine uses slot 16 for errno. Keep the thread pointer in slot 14 so a
+failed CRT call cannot overwrite it.
+
+Backported from https://github.com/athei/FEX/commit/4f5a5c6dfaaa39b4350b882b9e85f885b7e0052d
+
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -68,8 +68,10 @@
+
+ struct TLS {
++  // Slots of the 64-bit TEB below WOW64_TLS_MAX_NUMBER, which ntdll reserves in a WOW64 process, that no Wine code
++  // writes. Slot 16 is not one of them: 64-bit ntdll keeps errno there (NTDLL_TLS_ERRNO).
+   enum class Slot : size_t {
+     ENTRY_CONTEXT = WOW64_TLS_MAX_NUMBER - 1,
+     CONTROL_WORD = WOW64_TLS_MAX_NUMBER - 2,
+-    THREAD_STATE = WOW64_TLS_MAX_NUMBER - 3,
++    THREAD_STATE = WOW64_TLS_MAX_NUMBER - 5,
+     CACHED_CALLRET_SP = WOW64_TLS_MAX_NUMBER - 4,
+   };
