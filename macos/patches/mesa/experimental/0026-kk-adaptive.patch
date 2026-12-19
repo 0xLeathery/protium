@@ -1,0 +1,348 @@
+LOCAL TO THIS PORT, NOT FOR MESA.
+From: Protium
+Subject: [PATCH] kk: Pause and retire optional capture while preserving lookups
+
+Apply after 0025. KK_ARCHIVE_MODE=adaptive on the macOS 27 per-device
+path keeps the original compiler free of capture. One optional pair
+can be released without replacing the device's compiler.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.c b/src/kosmickrisp/vulkan/kk_metal_archive.c
+--- a/src/kosmickrisp/vulkan/kk_metal_archive.c
++++ b/src/kosmickrisp/vulkan/kk_metal_archive.c
+@@ -68,10 +68,23 @@
+    bool joinable;
+    mtl_pipeline_serializer *draining;
+    uint32_t batch, batch_pipelines, batch_compiled;
++   struct kk_adaptive *policy;
++   void (*refresh)(struct kk_metal_archive *, bool);
++   int64_t poll_ns;
+    bool lookup_only;
+    bool writing;
+    uint32_t writes;
+ };
++
++#include "kk_capture_policy.h"
++
++struct kk_adaptive {
++   struct kk_capture_policy state;
++   mtl_device *device;
++};
++
++static void
++kk_capture_refresh(struct kk_metal_archive *archive, bool create);
+
+ struct kk_archive_file {
+    char name[NAME_MAX + 1];
+@@ -278,13 +291,23 @@
+
+    open_earlier_files(archive, pdev->mtl_dev_handle);
+
+-   archive->serializer = mtl_new_pipeline_serializer(pdev->mtl_dev_handle);
+-   if (archive->serializer == NULL)
+-      goto fail;
++   if (per_device && mode && !strcmp(mode, "adaptive")) {
++      archive->policy = calloc(1, sizeof(*archive->policy));
++      if (!archive->policy) {
++         archive->lookup_only = true;
++         return archive;
++      }
++      archive->policy->device = mtl_retain(pdev->mtl_dev_handle);
++      archive->refresh = kk_capture_refresh;
++   } else {
++      archive->serializer = mtl_new_pipeline_serializer(pdev->mtl_dev_handle);
++      if (archive->serializer == NULL)
++         goto fail;
++   }
+
+    if (per_device) {
+       const char *rotate = os_get_option("KK_ARCHIVE_ROTATE");
+-      if (rotate && !strcmp(rotate, "1")) {
++      if (!archive->refresh && rotate && !strcmp(rotate, "1")) {
+          archive->alternate = mtl_new_pipeline_serializer(pdev->mtl_dev_handle);
+          if (archive->alternate) {
+             archive->alternate_compiler =
+@@ -332,13 +355,82 @@
+                                        archive->lookup_count);
+ }
+
++/* Exclusive capture lock. No pipeline can still hold the optional compiler.
++ * The background writer owns its pair until it finishes. */
++static void
++kk_capture_refresh(struct kk_metal_archive *a, bool create)
++{
++   struct kk_capture_policy *p = &a->policy->state;
++   bool allowed = kk_capture_allowed(p);
++   /* A flush can immediately follow an admission. Check the current
++    * signals again before handing ownership to the writer. */
++   if (!create && allowed) {
++      struct kk_capture_sample now;
++      if (!kk_capture_read(&now) || now.pressure != 1 || now.thermal >= 2 ||
++          now.level <= KK_CAPTURE_LEVEL_LOW || now.headroom_pct <= KK_CAPTURE_HEADROOM_LOW) {
++         kk_capture_pause(p);
++         allowed = false;
++      }
++   }
++   a->poll_ns = os_time_get_nano() + KK_CAPTURE_POLL_MS * 1000000ll;
++   const char *flag = getenv("KK_CAPTURE_TRACE");
++   bool trace = flag && !strcmp(flag, "1");
++   simple_mtx_lock(&a->lock);
++   bool writing = a->writing;
++   simple_mtx_unlock(&a->lock);
++   if (trace) {
++      struct kk_capture_sample sample;
++      kk_capture_read(&sample);
++      fprintf(stderr, "G7capture us=%llu allowed=%d writing=%d level=%d headroom=%d thermal=%d\n",
++              (unsigned long long)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000),
++              allowed, writing, sample.level, sample.headroom_pct, sample.thermal);
++   }
++   if (writing)
++      return;
++   if (allowed && create && !a->alternate) {
++      a->alternate = mtl_new_pipeline_serializer(a->policy->device);
++      if (a->alternate)
++         a->alternate_compiler = mtl_new_compiler(a->policy->device, a->alternate);
++      if (a->alternate_compiler)
++         kk_metal_archive_set_lookups(a, a->alternate_compiler);
++      else
++         kk_capture_pause(p);
++      allowed = kk_capture_allowed(p);
++   }
++   if (!allowed) {
++      if (trace && a->alternate)
++         fprintf(stderr, "G7capture discard=%u\n", a->unwritten);
++      if (a->alternate_compiler)
++         mtl_release(a->alternate_compiler);
++      if (a->alternate)
++         mtl_release(a->alternate);
++      a->alternate_compiler = NULL;
++      a->alternate = NULL;
++      a->draining = NULL;
++      a->unwritten = a->unwritten_compiled = 0;
++      a->due_ns = 0;
++   }
++   if (trace && allowed && a->alternate && !a->use_alternate)
++      fprintf(stderr, "G7capture active\n");
++   a->use_alternate = allowed && a->alternate;
++}
++
+ /* A flush empties the serializer. Never split a pipeline across files.
+  * Take capture before lock. Readers must leave before requesting a flush. */
+ void
+ kk_metal_archive_begin(struct kk_metal_archive *archive)
+ {
+-   if (archive)
++   if (!archive)
++      return;
++   pthread_rwlock_rdlock(&archive->capture);
++   if (archive->refresh && os_time_get_nano() >= archive->poll_ns) {
++      pthread_rwlock_unlock(&archive->capture);
++      pthread_rwlock_wrlock(&archive->capture);
++      if (os_time_get_nano() >= archive->poll_ns)
++         archive->refresh(archive, true);
++      pthread_rwlock_unlock(&archive->capture);
+       pthread_rwlock_rdlock(&archive->capture);
++   }
+ }
+
+ /* Called with capture held for reading, including both render attempts. */
+@@ -417,6 +509,8 @@
+ kk_metal_archive_write(struct kk_metal_archive *archive, bool last)
+ {
+    pthread_rwlock_wrlock(&archive->capture);
++   if (archive->refresh)
++      archive->refresh(archive, false);
+    simple_mtx_lock(&archive->lock);
+    if (archive->writing || archive->unwritten == 0 ||
+        (!last && os_time_get_nano() < archive->due_ns)) {
+@@ -462,7 +556,7 @@
+    if (archive == NULL)
+       return;
+
+-   if (archive->lookup_only) {
++   if (archive->lookup_only || (archive->refresh && !archive->use_alternate)) {
+       kk_metal_archive_end(archive);
+       return;
+    }
+@@ -493,6 +587,10 @@
+       return;
+    kk_archive_join(archive);
+    kk_metal_archive_write(archive, true);
++   if (archive->policy) {
++      mtl_release(archive->policy->device);
++      free(archive->policy);
++   }
+    if (archive->alternate_compiler)
+       mtl_release(archive->alternate_compiler);
+    if (archive->alternate)
+diff --git a/src/kosmickrisp/vulkan/kk_capture_policy.h b/src/kosmickrisp/vulkan/kk_capture_policy.h
+new file mode 100644
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_capture_policy.h
+@@ -0,0 +1,147 @@
++/* SPDX-License-Identifier: MIT
++ * All access by the caller under the capture lock. No retained telemetry.
++ */
++#pragma once
++#include <stdbool.h>
++#include <stdint.h>
++#include <time.h>
++#include <sys/sysctl.h>
++#include <mach/mach.h>
++
++#ifndef KK_CAPTURE_LEVEL_LOW
++#define KK_CAPTURE_LEVEL_LOW 30
++#endif
++#ifndef KK_CAPTURE_LEVEL_HIGH
++#define KK_CAPTURE_LEVEL_HIGH 40
++#endif
++#ifndef KK_CAPTURE_HEADROOM_LOW
++#define KK_CAPTURE_HEADROOM_LOW 18
++#endif
++#ifndef KK_CAPTURE_HEADROOM_HIGH
++#define KK_CAPTURE_HEADROOM_HIGH 24
++#endif
++#ifndef KK_CAPTURE_POLL_MS
++#define KK_CAPTURE_POLL_MS 250
++#endif
++#ifndef KK_CAPTURE_RECOVERY_MS
++#define KK_CAPTURE_RECOVERY_MS 10000
++#endif
++#ifndef KK_CAPTURE_MAX_GAP_MS
++#define KK_CAPTURE_MAX_GAP_MS 3000
++#endif
++#if KK_CAPTURE_LEVEL_LOW < 0 || KK_CAPTURE_LEVEL_HIGH > 100 || \
++    KK_CAPTURE_LEVEL_LOW >= KK_CAPTURE_LEVEL_HIGH || \
++    KK_CAPTURE_HEADROOM_LOW < 0 || KK_CAPTURE_HEADROOM_HIGH > 100 || \
++    KK_CAPTURE_HEADROOM_LOW >= KK_CAPTURE_HEADROOM_HIGH || \
++    KK_CAPTURE_POLL_MS <= 0 || KK_CAPTURE_MAX_GAP_MS < KK_CAPTURE_POLL_MS || \
++    KK_CAPTURE_RECOVERY_MS < KK_CAPTURE_POLL_MS
++#error "Invalid capture thresholds"
++#endif
++
++struct kk_capture_sample {
++   int pressure, level, headroom_pct, thermal;
++};
++
++struct kk_capture_policy {
++   bool paused;
++   uint64_t last_ms, recovery_ms, continuous_ms;
++};
++
++extern int kk_capture_thermal(void);
++
++static inline bool
++kk_capture_sysctl(const char *key, void *dst, size_t bytes)
++{
++   size_t size = bytes;
++   return sysctlbyname(key, dst, &size, NULL, 0) == 0 && size == bytes;
++}
++
++static inline bool
++kk_capture_read(struct kk_capture_sample *s)
++{
++   *s = (struct kk_capture_sample){-1, -1, -1, -1};
++   uint64_t ram = 0;
++   int pressure, level;
++   if (!kk_capture_sysctl("kern.memorystatus_vm_pressure_level", &pressure, sizeof(pressure)) ||
++       !kk_capture_sysctl("kern.memorystatus_level", &level, sizeof(level)) ||
++       !kk_capture_sysctl("hw.memsize", &ram, sizeof(ram)) ||
++       !ram || pressure <= 0 || level < 0 || level > 100)
++      return false;
++
++   vm_statistics64_data_t vm = {0};
++   mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
++   mach_port_t host = mach_host_self();
++   if (!MACH_PORT_VALID(host))
++      return false;
++   kern_return_t result = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &n);
++   mach_port_deallocate(mach_task_self(), host);
++   if (result != KERN_SUCCESS || n < HOST_VM_INFO64_COUNT || !vm_kernel_page_size)
++      return false;
++   /* Upper estimate of reclaimable inactive file pages, not free RAM.
++    * Neither speculative nor purgeable pages are added separately. */
++   uint64_t pages = vm.free_count;
++   pages += vm.inactive_count < vm.external_page_count ? vm.inactive_count : vm.external_page_count;
++   uint64_t total = ram / vm_kernel_page_size;
++   int thermal = kk_capture_thermal();
++   if (!total || pages > total || thermal < 0 || thermal > 3)
++      return false;
++   *s = (struct kk_capture_sample){pressure, level, (int)(100 * pages / total), thermal};
++   return true;
++}
++
++static inline void
++kk_capture_pause(struct kk_capture_policy *p)
++{
++   p->paused = true;
++   p->recovery_ms = 0;
++}
++
++typedef bool (*kk_capture_reader)(struct kk_capture_sample *);
++
++static inline bool
++kk_capture_step(struct kk_capture_policy *p, uint64_t now, uint64_t continuous,
++                kk_capture_reader read_sample)
++{
++   bool reset = !now || !continuous;
++   if (p->last_ms) {
++      uint64_t awake = now - p->last_ms;
++      uint64_t elapsed = continuous - p->continuous_ms;
++      /* Ignore clock read skew below 100 ms. */
++      reset |= now < p->last_ms || continuous < p->continuous_ms ||
++               (elapsed > awake && elapsed - awake >= 100);
++      if (!reset && awake < KK_CAPTURE_POLL_MS)
++         return !p->paused;
++      if (awake > KK_CAPTURE_MAX_GAP_MS)
++         p->recovery_ms = 0;
++   }
++   p->last_ms = now;
++   p->continuous_ms = continuous;
++   struct kk_capture_sample s;
++   if (reset || !read_sample(&s) || s.pressure != 1 || s.thermal >= 2 ||
++       s.level <= KK_CAPTURE_LEVEL_LOW || s.headroom_pct <= KK_CAPTURE_HEADROOM_LOW) {
++      kk_capture_pause(p);
++      return false;
++   }
++   if (!p->paused)
++      return true;
++   if (s.thermal != 0 || s.level < KK_CAPTURE_LEVEL_HIGH ||
++       s.headroom_pct < KK_CAPTURE_HEADROOM_HIGH) {
++      p->recovery_ms = 0;
++      return false;
++   }
++   if (!p->recovery_ms)
++      p->recovery_ms = now;
++   if (now - p->recovery_ms < KK_CAPTURE_RECOVERY_MS)
++      return false;
++   p->paused = false;
++   p->recovery_ms = 0;
++   return true;
++}
++
++static inline bool
++kk_capture_allowed(struct kk_capture_policy *p)
++{
++   uint64_t awake = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000;
++   uint64_t continuous = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1000000;
++   return kk_capture_step(p, awake, continuous, kk_capture_read);
++}
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -515,3 +515,14 @@
+       return pipeline;
+    }
+ }
++
++// SPDX-License-Identifier: MIT
++#import <Foundation/Foundation.h>
++int kk_capture_thermal(void);
++int kk_capture_thermal(void)
++{
++   @autoreleasepool {
++      NSProcessInfo *info = [NSProcessInfo processInfo];
++      return info ? (int)info.thermalState : -1;
++   }
++}

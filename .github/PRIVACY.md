@@ -4,6 +4,36 @@ Protium has no analytics service, automatic crash uploader or Protium account.
 **Diagnostics** creates a local file. How **Report a problem** shares information
 depends on your version.
 
+## Experimental adaptive shader caching
+
+On the experimental macOS 27 driver, `KK_ARCHIVE_MODE=lookup` reads
+compatible Metal files without creating, pruning or updating them.
+`KK_ARCHIVE_MODE=adaptive` also reads system pressure, the macOS memory
+level, physical memory size, free, inactive and file-backed page counts,
+page size, thermal state and elapsed and awake time. It estimates memory
+headroom to pause optional captures, discard unsaved work and restart
+after sustained recovery. These signals describe the shared Mac. The
+policy keeps its state and timing in memory for the device lifetime.
+
+For a consented diagnostic run, `KK_CAPTURE_TRACE=1` adds local records
+of library and pipeline calls lasting at least one millisecond and archive
+write intervals. With compiler counters it also reports completed jobs,
+process memory footprint, compressed bytes, default allocator bytes in use
+and reserved, and monotonic time. It samples Vulkan allocation and release
+totals, including a subtotal for requests of 64 MiB or more, and Metal
+device memory totals. It does not log allocation addresses. Adaptive
+mode can log admission, writer state, memory level, estimated headroom
+percentage, thermal state and discarded pipeline counts. The separate
+`KK_GAP_TRACE` option can align compiler queue and pipeline intervals
+with presentation gaps. These settings do not capture shader text or
+rendered images.
+
+The records go to standard error and can be retained in the local Steam
+launch log, rotated logs and diagnostic copies. They remain until rotated
+out or deleted. Delete affected logs and saved diagnostic copies to remove
+them. Review reports before sharing. Keep raw logs and compiled archives
+private. Protium does not upload these measurements automatically.
+
 ## Experimental Metal archive rotation
 
 The optional test driver reads `KK_ARCHIVE_ROTATE` at device creation.

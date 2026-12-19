@@ -1,0 +1,242 @@
+LOCAL TO THIS PORT, NOT FOR MESA.
+From: Protium
+Subject: [PATCH] kk: Compare lookup-only pipelines and align phase timings
+
+Apply after 0024 with 0017, 0018 and 0022 present. Only the per-device
+macOS 27 path accepts KK_ARCHIVE_MODE=lookup. Diagnostics require an
+independent KK_CAPTURE_TRACE=1 and never save shader contents.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_compile_gate.h b/src/kosmickrisp/vulkan/kk_compile_gate.h
+--- a/src/kosmickrisp/vulkan/kk_compile_gate.h
++++ b/src/kosmickrisp/vulkan/kk_compile_gate.h
+@@ -6,6 +6,9 @@
+
+ #include <dispatch/dispatch.h>
+ #include <pthread.h>
++#include <mach/mach.h>
++#include <malloc/malloc.h>
++#include <stdlib.h>
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include <stdio.h>
+@@ -60,6 +63,20 @@
+ static void
+ kk_gate_print(struct kk_gate_counts c)
+ {
++   const char *trace = getenv("KK_CAPTURE_TRACE");
++   if (trace && !strcmp(trace, "1")) {
++      malloc_statistics_t zone = {0};
++      malloc_zone_statistics(malloc_default_zone(), &zone);
++      task_vm_info_data_t info = {0};
++      mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
++      if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &n) == KERN_SUCCESS &&
++          n >= TASK_VM_INFO_REV1_COUNT)
++         fprintf(stderr, "G8memory jobs=%llu us=%llu footprint=%llu compressed=%llu zone_used=%llu zone_allocated=%llu\n",
++                 (unsigned long long)c.done,
++                 (unsigned long long)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000),
++                 (unsigned long long)info.phys_footprint, (unsigned long long)info.compressed,
++                 (unsigned long long)zone.size_in_use, (unsigned long long)zone.size_allocated);
++   }
+    fprintf(stderr, "G8 bound limit=%u started=%llu done=%llu failed=%llu "
+            "active=%u peak=%u queued=%u peak_queued=%u waits=%llu "
+            "wait_us=%llu max_wait_us=%llu\n",
+diff --git a/src/kosmickrisp/vulkan/kk_device_memory.c b/src/kosmickrisp/vulkan/kk_device_memory.c
+--- a/src/kosmickrisp/vulkan/kk_device_memory.c
++++ b/src/kosmickrisp/vulkan/kk_device_memory.c
+@@ -21,6 +21,45 @@
+
+ #include <inttypes.h>
+ #include <sys/mman.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++
++/* Count successful API requests across this driver image. The Metal
++ * device total overlaps these bytes. Neither counter measures residency. */
++static void
++kk_trace_heap(struct kk_device *dev, uint64_t size, bool add)
++{
++   const char *trace = getenv("KK_CAPTURE_TRACE");
++   if (!trace || strcmp(trace, "1"))
++      return;
++   static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
++   static uint64_t allocated, freed, large_in, large_out, last;
++   pthread_mutex_lock(&mutex);
++   uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
++   if (add)
++      allocated += size;
++   else
++      freed += size;
++   if (size >= 64ull * 1024 * 1024) {
++      if (add)
++         large_in += size;
++      else
++         large_out += size;
++   }
++   if (now - last >= 500000 || size >= 64ull * 1024 * 1024 || allocated == freed) {
++      last = now;
++      fprintf(stderr, "G8heap us=%llu in=%llu out=%llu big_in=%llu big_out=%llu metal=%llu\n",
++              (unsigned long long)now, (unsigned long long)allocated,
++              (unsigned long long)freed, (unsigned long long)large_in,
++              (unsigned long long)large_out,
++              (unsigned long long)mtl_device_current_allocated_size(dev->mtl_handle));
++   }
++   pthread_mutex_unlock(&mutex);
++}
++
+
+ /* Supports mtlheap only */
+ const VkExternalMemoryProperties kk_mtlheap_mem_props = {
+@@ -148,6 +187,7 @@
+          goto fail_alloc;
+    }
+
++   kk_trace_heap(dev, mem->vk.size, true);
+    *pMem = kk_device_memory_to_handle(mem);
+
+    return VK_SUCCESS;
+@@ -172,6 +212,7 @@
+       kk_bo_unmap(dev, mem->bo, mem->map, false);
+
+    kk_destroy_bo(dev, mem->bo);
++   kk_trace_heap(dev, mem->vk.size, false);
+
+    vk_device_memory_destroy(&dev->vk, pAllocator, &mem->vk);
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.c b/src/kosmickrisp/vulkan/kk_metal_archive.c
+--- a/src/kosmickrisp/vulkan/kk_metal_archive.c
++++ b/src/kosmickrisp/vulkan/kk_metal_archive.c
+@@ -68,6 +68,7 @@
+    bool joinable;
+    mtl_pipeline_serializer *draining;
+    uint32_t batch, batch_pipelines, batch_compiled;
++   bool lookup_only;
+    bool writing;
+    uint32_t writes;
+ };
+@@ -167,7 +168,7 @@
+          continue;
+       if (!has_suffix(e->d_name, KK_ARCHIVE_SUFFIX)) {
+          /* "<file>.mtl4a.tmp": a write that never finished */
+-         if (now - st.st_mtime > KK_ARCHIVE_STALE_TMP_S)
++         if (!archive->lookup_only && now - st.st_mtime > KK_ARCHIVE_STALE_TMP_S)
+             unlink(path);
+          continue;
+       }
+@@ -195,12 +196,14 @@
+       snprintf(path, sizeof(path), "%s/%s", archive->dir, files[i].name);
+       if (archive->lookup_count == KK_ARCHIVE_MAX_FILES ||
+           bytes + files[i].size > KK_ARCHIVE_MAX_BYTES) {
+-         unlink(path);
++         if (!archive->lookup_only)
++            unlink(path);
+          continue;
+       }
+       mtl_archive *a = mtl_new_archive(device, path);
+       if (a == NULL) {
+-         unlink(path);
++         if (!archive->lookup_only)
++            unlink(path);
+          continue;
+       }
+       archive->lookups[archive->lookup_count++] = a;
+@@ -242,6 +245,12 @@
+    char key[64];
+    compute_key(pdev, key, sizeof(key));
+    snprintf(archive->dir, sizeof(archive->dir), "%s/%s", root, key);
++   const char *mode = os_get_option("KK_ARCHIVE_MODE");
++   if (per_device && mode && !strcmp(mode, "lookup")) {
++      archive->lookup_only = true;
++      open_earlier_files(archive, pdev->mtl_dev_handle);
++      return archive;
++   }
+    if ((mkdir(root, 0755) != 0 && errno != EEXIST) ||
+        (mkdir(archive->dir, 0755) != 0 && errno != EEXIST)) {
+       fprintf(stderr,
+@@ -356,10 +365,14 @@
+    snprintf(path, sizeof(path), "%s-%u" KK_ARCHIVE_SUFFIX, archive->path, n);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    int64_t start = os_time_get_nano();
++   const char *trace = getenv("KK_CAPTURE_TRACE");
++   uint64_t t = trace && !strcmp(trace, "1") ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+    bool ok = mtl_pipeline_serializer_write(archive->draining, tmp) &&
+              rename(tmp, path) == 0;
+    if (!archive->alternate || last)
+       kk_metal_archive_end(archive);
++   if (t)
++      fprintf(stderr, "G7phase write %llu %llu\n", (unsigned long long)(t / 1000), (unsigned long long)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000));
+    double seconds = (os_time_get_nano() - start) / 1e9;
+    if (!ok)
+       unlink(tmp);
+@@ -449,6 +462,11 @@
+    if (archive == NULL)
+       return;
+
++   if (archive->lookup_only) {
++      kk_metal_archive_end(archive);
++      return;
++   }
++
+    /* Metal records every pipeline the compiler makes, those it found in an
+     * archive too, so every one is counted: the files of this start then hold
+     * what the game uses, and older files can go. */
+@@ -481,7 +499,8 @@
+       mtl_release(archive->alternate);
+    for (uint32_t i = 0; i < archive->lookup_count; i++)
+       mtl_release(archive->lookups[i]);
+-   mtl_release(archive->serializer);
++   if (archive->serializer)
++      mtl_release(archive->serializer);
+    pthread_rwlock_destroy(&archive->capture);
+    simple_mtx_destroy(&archive->lock);
+    free(archive);
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -209,7 +209,12 @@
+       const bool profile = kk_profile_enabled();
+       int seen = profile ? kk_profile_repeat(src, msl_version, math_mode, math_fp_fns) : -1;
+       uint64_t start = profile ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
++      const char *trace = getenv("KK_CAPTURE_TRACE");
++      uint64_t t = trace && !strcmp(trace, "1") ?
++         clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+       id<MTLLibrary> lib = [comp newLibraryWithDescriptor:desc error:&error];
++      if (t && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t >= 1000000)
++         fprintf(stderr, "G7phase library %llu %llu\n", (unsigned long long)(t / 1000), (unsigned long long)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000));
+       if (profile)
+          kk_profile_library(src, seen, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start,
+                             lib != nil);
+@@ -317,9 +322,14 @@
+       struct archive_probe probe = probe_archives(options, desc, nil);
+       const bool profile = kk_profile_enabled();
+       uint64_t start = profile ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
++      const char *trace = getenv("KK_CAPTURE_TRACE");
++      uint64_t t = trace && !strcmp(trace, "1") ?
++         clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+       id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc
+                                                                      compilerTaskOptions:options
+                                                                                    error:&error];
++      if (t && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t >= 1000000)
++         fprintf(stderr, "G7phase compute %llu %llu\n", (unsigned long long)(t / 1000), (unsigned long long)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000));
+       if (profile)
+          fprintf(stderr, "G3pipe compute us=%llu ok=%d\n",
+                  (unsigned long long)((clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1000),
+@@ -484,9 +494,14 @@
+       struct archive_probe probe = probe_archives(options, nil, desc);
+       const bool profile = kk_profile_enabled();
+       uint64_t start = profile ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
++      const char *trace = getenv("KK_CAPTURE_TRACE");
++      uint64_t t = trace && !strcmp(trace, "1") ?
++         clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+       id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc
+                                                                    compilerTaskOptions:options
+                                                                                  error:&error];
++      if (t && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t >= 1000000)
++         fprintf(stderr, "G7phase render %llu %llu\n", (unsigned long long)(t / 1000), (unsigned long long)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000));
+       if (profile)
+          fprintf(stderr, "G3pipe render us=%llu ok=%d\n",
+                  (unsigned long long)((clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1000),
