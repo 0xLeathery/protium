@@ -104,6 +104,7 @@ struct Game {
     let windowsBuild: Bool
     let envFile: Bool
     let settings: [String: Any]
+    let shaders: [String: Any]
     let log: String
     let outcome: String
     let launchDiagnostic: String
@@ -191,7 +192,8 @@ struct Shown {
             games.append(Game(app: app, name: name, runsAs: g["runs_as"] as? String ?? "windows",
                               choice: g["choice"] as? String ?? "auto", macBuild: g["mac_build"] as? Bool ?? false,
                               windowsBuild: g["windows_build"] as? Bool ?? true, envFile: g["env_file"] as? Bool ?? false,
-                              settings: g["settings"] as? [String: Any] ?? [:], log: g["log"] as? String ?? "",
+                              settings: g["settings"] as? [String: Any] ?? [:], shaders: g["shaders"] as? [String: Any] ?? [:],
+                              log: g["log"] as? String ?? "",
                               outcome: g["outcome"] as? String ?? "",
                               launchDiagnostic: (g["launch_diagnostic"] as? [String: Any])?["message"] as? String ?? "",
                               last: g["last"] as? String ?? "",
@@ -213,7 +215,7 @@ struct Shown {
 enum Act {
     case none, log(String), hires, hud, diagnose, update, open, quit
     /// one game's: the overlay and the frame rate display turned on or off, and its page in the window
-    case overlay(Int, Bool), gameHud(Int, Bool), settings(Int)
+    case overlay(Int, Bool), gameHud(Int, Bool), settings(Int), shaders(Int)
 }
 
 struct Entry {
@@ -260,6 +262,10 @@ func menuEntries(_ s: Shown) -> [Entry] {
                          Entry(title: "Show frame rate", act: .gameHud(game.app, !frames), checked: frames),
                          Entry(title: "Show its log", act: game.log.isEmpty ? .none : .log(game.log)),
                          Entry(separator: true)]
+                if let status = game.shaders["reason"] as? String {
+                    items.append(Entry(title: "Shaders…", act: .shaders(game.app)))
+                    items.append(Entry(title: status))
+                }
             }
             return Entry(title: game.name, children: items + [Entry(title: "Settings…", act: .settings(game.app))])
         }))
@@ -312,6 +318,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var shown = Shown()
     var refreshing = false
     var cacheRetry: Timer?
+    var shaderTimer: Timer?
+    var shaderBusy = false
+    var lastShaderApp: Int?
     var setupHeading: NSTextField?
     let setupTitle = "Play Windows games from your Steam library on this Mac."
     /// not nil: steamplay is to be asked once more after this answer, and these wait for that
@@ -602,7 +611,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         verdictPopup.toolTip = "What you say here is what Protium goes by for this game from then on, before anything it works out itself."
         compatibilityButton = NSButton(title: "Compatibility…", target: self, action: #selector(showCompatibility))
         compatibilityButton.toolTip = "Review this game's last imported test and suggested checks. No settings change."
-        let results = NSStackView(views: [verdictPopup, compatibilityButton])
+        let shaders = NSButton(title: "Shaders…", target: self, action: #selector(showShaders))
+        shaders.toolTip = "Set global and per-game preferences or prepare shaders just for this game."
+        let results = NSStackView(views: [verdictPopup, compatibilityButton, shaders])
         results.orientation = .horizontal
         gameGrid = NSGridView(views: [[label("Steam runs"), versionPopup],
                                       [label("Steam overlay"), overlayCheckbox],
@@ -1128,6 +1139,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         do { try process.run() } catch { done(-1, error.localizedDescription) }
     }
 
+    @objc func showShaders() {
+        if let game = selectedGame { shaderPanel(game) }
+    }
+
+    func shaderPanel(_ game: Game) {
+        let job = game.shaders
+        guard let values = job["values"] as? [String], values.count == 4 else {
+            _ = alert("Shader settings unavailable", "Check your shader preferences. You can still play.")
+            return
+        }
+        let panel = NSAlert()
+        panel.messageText = "Shaders for \(game.name)"
+        let status = job["reason"] as? String ?? "No status available."
+        let completed = job["completed"] as? Int ?? 0
+        let counts = completed > 0 ? " \(completed) known entries prepared." : ""
+        panel.informativeText = status + counts + "\n\nAutomatic preparation requires an idle Mac on external power. A manual request can use battery power and leaves settings unchanged. Both pause during games or under memory or thermal pressure."
+        let auto = [("off", "Off"), ("on", "On")]
+        let launch = [("ask", "Ask every time"), ("play", "Play Now"), ("wait", "Wait for Preparation")]
+        let inherit = [("inherit", "Use global setting")]
+        let options = [auto, launch, inherit + auto, inherit + launch]
+        let titles = ["Automatic for all games", "When work remains", "Automatic for this game", "When work remains here"]
+        var controls = [NSPopUpButton]()
+        var rows = [[NSView]]()
+        for i in options.indices {
+            let control = NSPopUpButton(frame: .zero, pullsDown: false)
+            control.addItems(withTitles: options[i].map { $0.1 })
+            control.selectItem(at: options[i].firstIndex { $0.0 == values[i] } ?? 0)
+            controls.append(control)
+            rows.append([label(titles[i]), control])
+        }
+        let grid = NSGridView(views: rows)
+        grid.rowSpacing = 8
+        grid.columnSpacing = 12
+        grid.frame.size = grid.fittingSize
+        panel.accessoryView = grid
+        panel.addButton(withTitle: "Save Settings")
+        let resume = job["resume_required"] as? Bool == true
+        let prepare = panel.addButton(withTitle: resume ? "Resume" : "Prepare Shaders")
+        prepare.isEnabled = !shaderBusy && (job["pending"] as? Int ?? 0) > 0
+        panel.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        switch panel.runModal() {
+        case .alertFirstButtonReturn:
+            let selection = controls.indices.map { options[$0][controls[$0].indexOfSelectedItem].0 }
+            runQuiet(["shaders", String(game.app), "save"] + selection) { status, text in
+                if status != 0 { _ = self.alert("Settings weren’t saved", text) }
+                self.refreshState()
+            }
+        case .alertSecondButtonReturn:
+            prepareShaders(game.app, resume ? "resume" : "manual")
+        default: break
+        }
+    }
+
+    func prepareShaders(_ app: Int, _ action: String) {
+        guard !shaderBusy else { return }
+        shaderBusy = true
+        runQuiet(["shaders", String(app), action]) { _, text in
+            self.shaderBusy = false
+            if action != "auto" { _ = self.alert("Shader preparation", text) }
+            self.refreshState()
+        }
+    }
+
+    // Only schedule a tick for known work. The worker rechecks safety before every unit.
+    func scheduleShaders() {
+        let pending = shown.games.filter { game in
+            let job = game.shaders
+            return (job["pending"] as? Int ?? 0) > 0 &&
+                (job["automatic"] as? Bool == true || job["manual"] as? Bool == true)
+        }
+        guard shown.running.isEmpty, !pending.isEmpty else {
+            shaderTimer?.invalidate()
+            shaderTimer = nil
+            return
+        }
+        guard shaderTimer == nil, !shaderBusy else { return }
+        shaderTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.shaderTimer = nil
+            let index = pending.firstIndex { $0.app == self.lastShaderApp } ?? -1
+            let next = pending[(index + 1) % pending.count]
+            self.lastShaderApp = next.app
+            self.prepareShaders(next.app, "auto")
+        }
+    }
+
     /// "steamplay game <the chosen game> ...": a refusal is shown, and the page shows what is kept.
     func setGame(_ args: [String]) {
         guard let game = selectedGame else { return }
@@ -1463,6 +1560,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
             }
             self.applyState()
+            if new.loaded { self.scheduleShaders() }
             done?()
             if let waiting = self.queued {
                 self.queued = nil
@@ -1603,6 +1701,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             runQuiet(["game", String(app), "set", "overlay", on ? "default" : "off"]) { _, _ in self.refreshState() }
         case .gameHud(let app, let on):
             runQuiet(["game", String(app), "set", "hud", on ? "on" : "off"]) { _, _ in self.refreshState() }
+        case .shaders(let app):
+            if let game = shown.games.first(where: { $0.app == app }) {
+                NSApp.activate(ignoringOtherApps: true)
+                shaderPanel(game)
+            }
         case .settings(let app):
             selectedApp = app
             showWindow()
