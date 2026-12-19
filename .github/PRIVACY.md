@@ -32,6 +32,32 @@ partial template from the benchmark. It does not inspect your Mac, upload or
 save rows. Your terminal and any files you save may retain these details until
 cleared. Use anonymous labels and keep the working files private.
 
+The optional [recorder baseline tool](../macos/tests/MATRIX.md#measure-recorder-overhead-before-testing-a-candidate)
+reads supplied comparison rows and independent measurements in memory. It
+uses frame counts, missing intervals, median, 95th and 99th percentile and
+worst frame times, CPU seconds and peak resident memory to estimate variation
+and recorder cost. It prints counts, duration, timing and resource summaries,
+differences and thresholds or validation errors. It does not sample your
+system, save inputs or upload results. Local input files, saved reports and
+terminal history may remain until you remove them.
+
+The separate [test sampler](../macos/tests/MATRIX.md#sample-cpu-and-memory-outside-the-recorder)
+reads only the process IDs you specify. It temporarily checks macOS resource
+records including process start and exit counters, CPU time and resident
+memory to compare recorder overhead. It prints the monotonic start time,
+duration, sample count, maximum sampling delay and aggregate CPU and memory
+measurements. The sampler saves and uploads nothing. Shell history and the
+process list may show the IDs you supplied. Terminal output and redirected
+files remain under your control.
+
+With [`--audit-control`](../macos/tests/MATRIX.md#check-a-proposed-recorder-off-session)
+the baseline tool also reads a game log or recording you supply on standard
+input to look for evidence of active monitoring. It processes each line on
+your Mac, including any private paths, arguments, process names, identifiers
+and custom settings in the input. It prints only a status and recognised
+signal categories. It does not modify or upload the input or retain a copy.
+The original file and any terminal output remain under your control.
+
 ## Before you report a game
 
 Use the [manual game report](https://github.com/0xLeathery/protium/issues/new?template=game-report.md)
