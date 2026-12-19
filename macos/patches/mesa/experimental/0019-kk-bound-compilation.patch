@@ -1,0 +1,279 @@
+LOCAL TO THIS PORT, NOT FOR MESA.
+From: Protium
+Subject: [PATCH] kk: Bound concurrent Metal compilation in the archive experiment
+
+Apply after the archive series through 0015. Leave normal sessions alone.
+Admit one compute or render job per permit, including the render retry.
+Keep disk and archive operations outside the permit. The gate is shared
+by logical devices in this driver image.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_compile_gate.h b/src/kosmickrisp/vulkan/kk_compile_gate.h
+new file mode 100644
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_compile_gate.h
+@@ -0,0 +1,136 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * Local experiment. Include only in kk_shader.c, once per driver image.
++ */
++#pragma once
++
++#include <dispatch/dispatch.h>
++#include <pthread.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <time.h>
++#include "util/os_misc.h"
++
++struct kk_gate_counts {
++   unsigned active, peak, pending, max_pending;
++   uint64_t started, done, failures, waits, wait_ns, longest_ns;
++};
++
++static struct {
++   pthread_mutex_t mutex;
++   dispatch_semaphore_t permits;
++   pthread_once_t once;
++   bool enabled, trace;
++   unsigned limit;
++   struct kk_gate_counts counts;
++} kk_gate = {
++   .mutex = PTHREAD_MUTEX_INITIALIZER,
++   .once = PTHREAD_ONCE_INIT,
++};
++
++static void
++kk_gate_init(void)
++{
++   const char *option = os_get_option("KK_COMPILE_LIMIT");
++   if (!option)
++      return;
++   if (option[0] >= '1' && option[0] <= '8' && !option[1])
++      kk_gate.limit = option[0] - '0';
++   else if (strcmp(option, "observe") != 0)
++      return;
++   if (kk_gate.limit) {
++      kk_gate.permits = dispatch_semaphore_create(kk_gate.limit);
++      if (!kk_gate.permits)
++         return;
++   }
++   const char *trace = os_get_option("KK_GAP_TRACE");
++   kk_gate.trace = trace && strcmp(trace, "1") == 0;
++   kk_gate.enabled = true;
++}
++
++static bool
++kk_gate_enabled(void)
++{
++   pthread_once(&kk_gate.once, kk_gate_init);
++   return kk_gate.enabled;
++}
++
++static void
++kk_gate_print(struct kk_gate_counts c)
++{
++   fprintf(stderr, "G8 bound limit=%u started=%llu done=%llu failed=%llu "
++           "active=%u peak=%u queued=%u peak_queued=%u waits=%llu "
++           "wait_us=%llu max_wait_us=%llu\n",
++           kk_gate.limit, (unsigned long long)c.started, (unsigned long long)c.done,
++           (unsigned long long)c.failures, c.active, c.peak, c.pending,
++           c.max_pending, (unsigned long long)c.waits,
++           (unsigned long long)(c.wait_ns / 1000),
++           (unsigned long long)(c.longest_ns / 1000));
++}
++
++static void
++kk_gate_report(void)
++{
++   if (!kk_gate_enabled())
++      return;
++   pthread_mutex_lock(&kk_gate.mutex);
++   struct kk_gate_counts c = kk_gate.counts;
++   pthread_mutex_unlock(&kk_gate.mutex);
++   kk_gate_print(c);
++}
++
++/* Only leaf jobs acquire a slot. No locks are held during the wait. */
++static void
++kk_gate_enter(bool render)
++{
++   if (!kk_gate_enabled())
++      return;
++   struct kk_gate_counts *c = &kk_gate.counts;
++   uint64_t end = 0, wait = 0;
++   const bool queued = kk_gate.permits &&
++      dispatch_semaphore_wait(kk_gate.permits, DISPATCH_TIME_NOW) != 0;
++   if (queued) {
++      const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++      pthread_mutex_lock(&kk_gate.mutex);
++      if (++c->pending > c->max_pending)
++         c->max_pending = c->pending;
++      pthread_mutex_unlock(&kk_gate.mutex);
++      dispatch_semaphore_wait(kk_gate.permits, DISPATCH_TIME_FOREVER);
++      end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++      wait = end - start;
++   }
++   pthread_mutex_lock(&kk_gate.mutex);
++   if (queued) {
++      c->pending--;
++      c->waits++;
++      c->wait_ns += wait;
++      if (wait > c->longest_ns)
++         c->longest_ns = wait;
++   }
++   c->started++;
++   if (++c->active > c->peak)
++      c->peak = c->active;
++   pthread_mutex_unlock(&kk_gate.mutex);
++   if (kk_gate.trace && wait >= 1000000)
++      fprintf(stderr, "G8 wait %c %llu %llu\n", render ? 'R' : 'C',
++              (unsigned long long)(end / 1000), (unsigned long long)(wait / 1000));
++}
++
++static void
++kk_gate_leave(bool success)
++{
++   if (!kk_gate.enabled)
++      return;
++   pthread_mutex_lock(&kk_gate.mutex);
++   kk_gate.counts.active--;
++   kk_gate.counts.done++;
++   kk_gate.counts.failures += !success;
++   struct kk_gate_counts c = kk_gate.counts;
++   pthread_mutex_unlock(&kk_gate.mutex);
++   if (kk_gate.permits)
++      dispatch_semaphore_signal(kk_gate.permits);
++   if (c.done == 1 || c.done % 128 == 0)
++      kk_gate_print(c);
++}
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -13,6 +13,7 @@
+ #include "kk_device.h"
+ #include "kk_format.h"
+ #include "kk_metal_archive.h"
++#include "kk_compile_gate.h"
+ #include "kk_nir_lower_vbo.h"
+ #include "kk_physical_device.h"
+ #include "kk_sampler.h"
+@@ -2340,6 +2341,7 @@
+ void
+ kk_compile_stats_print_totals(void)
+ {
++   kk_gate_report();
+    if (!kk_compile_stats_enabled())
+       return;
+    simple_mtx_lock(&kk_compile_stats.mutex);
+@@ -2356,13 +2358,16 @@
+ {
+    struct kk_physical_device *pdev = kk_device_physical(device);
+    const bool stats = kk_compile_stats_enabled();
++   kk_gate_enter(false);
+    const int64_t start = os_time_get_nano();
+
+    mtl_library *library = mtl_new_library(
+       device->mtl_compiler_handle, data->code, pdev->info.msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+-   if (library == NULL)
++   if (library == NULL) {
++      kk_gate_leave(false);
+       return VK_ERROR_INVALID_SHADER_NV;
++   }
+
+    mtl_function_descriptor *function =
+       mtl_new_library_function_descriptor(library, data->entrypoint_name);
+@@ -2370,6 +2375,7 @@
+       device->mtl_compiler_handle, function, local_size_threads);
+    mtl_release(function);
+    mtl_release(library);
++   kk_gate_leave(pipeline != NULL);
+
+    if (pipeline == NULL)
+       return VK_ERROR_INVALID_SHADER_NV;
+@@ -2670,7 +2676,9 @@
+    struct kk_physical_device *pdev = kk_device_physical(device);
+    mtl_render_pipeline_state *render = NULL;
+    const bool stats = kk_compile_stats_enabled();
+-   const int64_t start = os_time_get_nano();
++   const bool gated = kk_gate_enabled();
++   bool refused = false;
++   int64_t start = gated ? 0 : os_time_get_nano();
+    double refused_seconds = 0.0;
+
+    uint32_t raster_stages = vs->info.vs.additional_stages_bits &
+@@ -2678,11 +2686,19 @@
+    mesa_shader_stage vs_stage =
+       raster_stages ? util_last_bit(raster_stages) - 1u : MESA_SHADER_VERTEX;
+    const struct msl_compile_data *vs_data = &vs->msl_data[vs_stage];
++   if (gated) {
++      if (icb && *icb && kk_icb_refused_before(device, vs_data, fs_data))
++         *icb = false;
++      kk_gate_enter(true);
++      start = os_time_get_nano();
++   }
+    mtl_library *vertex_library = mtl_new_library(
+       device->mtl_compiler_handle, vs_data->code, pdev->info.msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+-   if (vertex_library == NULL)
++   if (vertex_library == NULL) {
++      kk_gate_leave(false);
+       return NULL;
++   }
+
+    mtl_function_descriptor *vertex_function =
+       mtl_new_library_function_descriptor(vertex_library,
+@@ -2691,8 +2707,10 @@
+    mtl_library *fragment_library = mtl_new_library(
+       device->mtl_compiler_handle, fs_data->code, pdev->info.msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+-   if (fragment_library == NULL)
++   if (fragment_library == NULL) {
++      kk_gate_leave(false);
+       goto destroy_vertex;
++   }
+    mtl_function_descriptor *fragment_function =
+       mtl_new_library_function_descriptor(fragment_library,
+                                           fs_data->entrypoint_name);
+@@ -2747,7 +2765,7 @@
+          pipeline_descriptor, 0, &vs->info.vs.rt0_blend);
+    }
+
+-   if (icb && *icb && kk_icb_refused_before(device, vs_data, fs_data))
++   if (!gated && icb && *icb && kk_icb_refused_before(device, vs_data, fs_data))
+       *icb = false;
+
+    if (icb && *icb) {
+@@ -2762,7 +2780,10 @@
+          /* Metal refuses indirect command buffers for some shaders ("AGX:
+           * second-level indirections not handled in EI uniform ABI") */
+          *icb = false;
+-         kk_icb_note_refusal(device, vs_data, fs_data);
++         if (gated)
++            refused = true;
++         else
++            kk_icb_note_refusal(device, vs_data, fs_data);
+          mtl_render_pipeline_descriptor_set_support_indirect_command_buffers(
+             pipeline_descriptor, false);
+       }
+@@ -2772,6 +2793,7 @@
+       render = mtl_new_render_pipeline(device->mtl_compiler_handle,
+                                        pipeline_descriptor, true);
+
++   kk_gate_leave(render != NULL);
+    if (stats && render != NULL)
+       kk_compile_stats_note(true, start, refused_seconds);
+    if (render != NULL)
+@@ -2779,6 +2801,8 @@
+          device->mtl_archive,
+          os_time_get_nano() - start - (int64_t)(refused_seconds * 1e9));
+
++   if (refused)
++      kk_icb_note_refusal(device, vs_data, fs_data);
+    mtl_release(pipeline_descriptor);
+    mtl_release(fragment_function);
+    mtl_release(fragment_library);

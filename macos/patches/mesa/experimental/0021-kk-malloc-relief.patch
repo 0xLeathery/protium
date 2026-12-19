@@ -1,0 +1,102 @@
+LOCAL TO THIS PORT, NOT FOR MESA.
+From: Protium
+Subject: [PATCH] kk: Trial bounded default-zone relief after pipeline creation
+
+Apply after 0019. KK_MALLOC_RELIEF=1 requests best-effort relief after
+successful Metal jobs, outside the compiler budget and stats interval.
+No background callback or all-zone walk.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_malloc_relief.h b/src/kosmickrisp/vulkan/kk_malloc_relief.h
+new file mode 100644
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_malloc_relief.h
+@@ -0,0 +1,59 @@
++/* SPDX-License-Identifier: MIT */
++#pragma once
++
++#include <malloc/malloc.h>
++#include <pthread.h>
++#include <stdatomic.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <time.h>
++#include "util/os_misc.h"
++
++static bool kk_relief_enabled;
++
++static void
++kk_relief_init(void)
++{
++   const char *option = os_get_option("KK_MALLOC_RELIEF");
++   kk_relief_enabled = option && !strcmp(option, "1");
++}
++
++/* Called after releasing the compiler permit, archive lock and temporary
++ * Metal objects. No worker survives the call. Other threads never wait
++ * for a scan to finish, and scans never overlap in this driver image.
++ */
++static void
++kk_relief_after_pipeline(void)
++{
++   static pthread_once_t once = PTHREAD_ONCE_INIT;
++   static atomic_flag busy = ATOMIC_FLAG_INIT;
++   static atomic_uint_fast64_t completed;
++   static uint64_t last, next_ns;
++   pthread_once(&once, kk_relief_init);
++   if (!kk_relief_enabled)
++      return;
++
++   atomic_fetch_add_explicit(&completed, 1, memory_order_relaxed);
++   if (atomic_flag_test_and_set_explicit(&busy, memory_order_acquire))
++      return;
++   const uint64_t count = atomic_load_explicit(&completed, memory_order_relaxed);
++   if (count - last >= 16 && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= next_ns) {
++      /* NULL would scan every zone. Zero would request maximal relief. */
++      malloc_zone_t *zone = malloc_default_zone();
++      if (zone) {
++         const size_t goal = 16u * 1024u * 1024u;
++         const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++         const size_t reported = malloc_zone_pressure_relief(zone, goal);
++         const uint64_t end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++         last = count;
++         next_ns = end + 5000000000ull;
++         fprintf(stderr, "G8 relief completed=%llu goal_bytes=%zu "
++                 "reported_bytes=%zu elapsed_us=%llu\n",
++                 (unsigned long long)count, goal, reported,
++                 (unsigned long long)((end - start) / 1000));
++      }
++   }
++   atomic_flag_clear_explicit(&busy, memory_order_release);
++}
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -14,6 +14,7 @@
+ #include "kk_format.h"
+ #include "kk_metal_archive.h"
+ #include "kk_compile_gate.h"
++#include "kk_malloc_relief.h"
+ #include "kk_nir_lower_vbo.h"
+ #include "kk_physical_device.h"
+ #include "kk_sampler.h"
+@@ -2374,6 +2375,7 @@
+                                   os_time_get_nano() - start);
+
+    *pipe = pipeline;
++   kk_relief_after_pipeline();
+
+    return VK_SUCCESS;
+ }
+@@ -2797,6 +2799,8 @@
+ destroy_vertex:
+    mtl_release(vertex_function);
+    mtl_release(vertex_library);
++   if (render)
++      kk_relief_after_pipeline();
+
+    return render;
+ }
