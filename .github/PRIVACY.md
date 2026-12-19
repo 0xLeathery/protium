@@ -32,6 +32,15 @@ partial template from the benchmark. It does not inspect your Mac, upload or
 save rows. Your terminal and any files you save may retain these details until
 cleared. Use anonymous labels and keep the working files private.
 
+The optional [recorder baseline tool](../macos/tests/MATRIX.md#measure-recorder-overhead-before-testing-a-candidate)
+reads supplied comparison rows and independent measurements in memory. It
+uses frame counts, missing intervals, median, 95th and 99th percentile and
+worst frame times, CPU seconds and peak resident memory to estimate variation
+and recorder cost. It prints counts, duration, timing and resource summaries,
+differences and thresholds or validation errors. It does not sample your
+system, save inputs or upload results. Local input files, saved reports and
+terminal history may remain until you remove them.
+
 ## Before you report a game
 
 Use the [manual game report](https://github.com/0xLeathery/protium/issues/new?template=game-report.md)

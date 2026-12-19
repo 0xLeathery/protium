@@ -56,3 +56,51 @@ or a missing peer are unmatched. Missing evidence is incomplete. Failures,
 short sessions, simulations, Debug, overrides and failed visual or control
 checks are excluded. Inspect both row checks even when one exclusion dominates.
 No result establishes a speed improvement or changes a compatibility rating.
+
+## Measure recorder overhead before testing a candidate
+
+From the checkout run `python3 -IB macos/tests/recorder_baseline.py < pairs.json`.
+This offline tool does not start games, change settings or disable monitoring.
+
+1. Choose one game build and a repeatable route. Keep the C1 conditions above
+   fixed, including effective quality, hardware, runtime and cache state.
+   Use the same duration of at least 90 seconds throughout. Record the route,
+   power state and timing procedure privately before starting.
+2. Use at least three pairs as an initial screening minimum. Alternate the
+   starting mode between pairs to reduce ordering bias. Each pair needs one
+   ordinary monitored session and one independently verified recorder-off
+   session. Confirm frame, process and audio instrumentation are disabled in
+   the control. Hiding the HUD or omitting the history file is insufficient.
+   If the runtime has no verified off switch, leave the baseline pending.
+3. Measure both modes independently using the same clock, workload, process
+   scope, memory definition and sampling cadence. Capture presentation
+   intervals and CPU time for the same process group including recorder work
+   inside the window. Measure peak resident memory in MB with the same
+   sampling method. This excludes post-session processing. Validate the
+   source covers the full window. Count missing intervals separately from
+   real long frames. Keep every attempted pair, including interrupted runs.
+4. Supply a JSON array of pairs. Each pair is an array of two objects.
+   Each object has a `conditions` row as documented above and a
+   `measurements` object shaped like this invented example.
+
+```json
+{"frames":6000,"missing_intervals":0,"median_ms":16,"p95_ms":20,
+ "p99_ms":30,"worst_ms":110,"cpu_seconds":38,"peak_memory_mb":950}
+```
+
+Incomplete, simulated, unmatched or reused sessions and missing measurements
+block the entire set. The analyser trusts supplied measurements and identities.
+It cannot verify external timing, prove monitoring was off or reconstruct
+a missing period. Preserve the underlying private evidence for review.
+
+The output gives per-mode minimum, median, maximum and range. Overhead is
+the signed monitored value minus the disabled value within each pair. Inspect
+the maximum worst gap even if the median is unchanged.
+
+Before looking at any candidate, freeze the per-metric screening threshold
+from this unchanged build. Use the monitored range plus the largest absolute
+paired difference as a conservative noise allowance in the metric's own units.
+A candidate median change must exceed that allowance to warrant investigation.
+Repeat if the threshold is unstable or zero. This is a screening heuristic,
+not a confidence interval or a release decision. Never pool different scenes,
+Macs or graphics paths.
