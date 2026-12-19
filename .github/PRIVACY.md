@@ -23,6 +23,14 @@ overrides, logging and custom settings without printing raw settings,
 program names, player notes or paths. The command does not start the game, capture images, write a report
 or send data anywhere. Review terminal output before sharing it.
 
+The optional [007 First Light comparison](../macos/tests/FIRST_LIGHT.md)
+reads the test order, build assignment, power profile, elapsed menu time,
+relative gameplay frame timestamps and tester confirmations of responsiveness,
+quality and timing coverage from JSON you supply. It processes these in memory
+and prints aggregate changes and pass or failure details. It captures no input
+events or images, writes no files and sends nothing. Keep the source data
+private and delete saved files and terminal output when no longer needed.
+
 The optional [comparison matrix](../macos/tests/MATRIX.md) reads supplied JSON
 in memory. It checks session labels, app and build, runtime, graphics path,
 Mac and display configuration, settings reference, timing method, monitoring,
@@ -31,14 +39,6 @@ differences and missing or excluded fields. With `--passive` it also prints a
 partial template from the benchmark. It does not inspect your Mac, upload or
 save rows. Your terminal and any files you save may retain these details until
 cleared. Use anonymous labels and keep the working files private.
-
-The optional [007 First Light comparison](../macos/tests/FIRST_LIGHT.md)
-also reads the test order, build assignment, power profile, elapsed menu time,
-relative gameplay frame timestamps and tester confirmations of responsiveness,
-quality and timing coverage from JSON you supply. It processes these in memory
-and prints aggregate changes and pass or failure details. It captures no input
-events or images, writes no files and sends nothing. Keep the source data
-private and delete saved files and terminal output when no longer needed.
 
 ## Before you report a game
 
