@@ -140,3 +140,48 @@ the files you change. Protium's own files in
 `macos/` and `.github/` use the [GPL v3 or later](../LICENSE.protium). Patches follow
 the license of the project they modify. Wine uses the LGPL v2.1 or later.
 See the [license overview](../LICENSE) for the rest of the tree.
+
+## Keep projects and Discussions current
+
+Choose one primary item from [Graphics & Performance](https://github.com/users/0xLeathery/projects/6),
+[Compatibility & Testing](https://github.com/users/0xLeathery/projects/7),
+[Application & Privacy](https://github.com/users/0xLeathery/projects/8) or
+[Releases](https://github.com/users/0xLeathery/projects/9). Ask a maintainer to add
+a missing item. Keep the unique key at the start of its title, such as `[G1]`.
+Use that key in commit subjects. Run `.github/upkeep/install-hook` once for
+offline reminders. A custom hooks directory must delegate to the repository's
+commit-msg hook. Check with `git hook run commit-msg -- /path/to/sample-message`.
+
+Move work to In Progress when starting. Record the next step, blockers and dated
+evidence when handing over. Use Testing during checks and Awaiting verification
+when public or real-game evidence is outstanding. Mark Done only after verifying
+the acceptance checks. A merge alone cannot establish gameplay.
+
+Fill in these lines in your PR using the current board status.
+
+```text
+Project: G1
+Status: Testing
+Discussions: None - Only the internal test fixtures changed
+```
+
+For a related thread, put its full Protium discussion URL after `Discussions:`.
+For a future update, use a line such as `Discussions: Planned - Reply to the original Idea after release`.
+Review [Discussions](https://github.com/0xLeathery/protium/discussions) for existing
+threads first. Use Announcements for releases, General for useful tips, Games That Work
+for verified gameplay, Q&A for questions and Ideas for suggestions. Follow up in the
+original thread where possible. Keep private diagnostics out of public updates.
+
+The project-review check reads the live board and PR on opening, reopening, editing,
+pushing or marking ready. After correcting a board entry, rerun the workflow.
+It checks the decision and linked thread. Maintainers review the substance.
+Run `python3 .github/upkeep/review.py --pr NUMBER` with an authenticated GitHub CLI
+to check locally, or omit the arguments for the weekly report.
+
+Every Monday at 09:17 Brisbane time, [Protium upkeep](https://github.com/0xLeathery/protium/actions/workflows/upkeep.yml)
+reviews open work and Discussions. Review the run summary for recent releases and
+promised replies. A failed run flags outstanding verification, unmet dependencies,
+unanswered questions, community posts without replies, stale work or an API error.
+Review active work after seven days and Ready or Awaiting verification after fourteen.
+The report never posts replies or moves cards. Renew the read:project token in
+PROTIUM_PROJECTS_READ before expiry and update TOKEN_EXPIRY in the workflow.

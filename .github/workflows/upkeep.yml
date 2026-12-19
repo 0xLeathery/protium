@@ -1,0 +1,62 @@
+name: Protium upkeep
+on:
+  pull_request_target:
+    branches: [macos-port]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  schedule:
+    - cron: '17 23 * * 0'
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Optional PR number for a read-only rehearsal
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: upkeep-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: write
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ github.event.pull_request.number || inputs.pr }}
+    steps:
+      # pull_request_target runs on the base branch. Publish against the PR head.
+      - name: Mark the review pending
+        if: github.event_name == 'pull_request_target'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f context=project-review \
+            -f state=pending -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/upkeep
+      - name: Test review rules
+        run: python3 -B -m unittest discover -s .github/upkeep
+      - name: Check live project status and Discussions
+        env:
+          GH_TOKEN: ${{ secrets.PROTIUM_PROJECTS_READ }}
+          EXPECTED_HEAD: ${{ env.HEAD_SHA }}
+          TOKEN_EXPIRY: '2027-03-19'
+        run: |
+          set -eo pipefail
+          args=()
+          if [[ -n "$PR" ]]; then args=(--pr "$PR"); fi
+          python3 -IB .github/upkeep/review.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Publish review outcome
+        if: always() && github.event_name == 'pull_request_target'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ job.status == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f context=project-review \
+            -f state="$RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent

@@ -19,3 +19,15 @@
 - [ ] My own work: no code copied from other projects (see CONTRIBUTING.md)
 - [ ] A change to DXMT, vkd3d-proton, FEX or Mesa is a patch in `macos/patches/<project>/`
 - [ ] A line in CHANGELOG.md under Unreleased, if players will notice it
+
+### Project and community review
+
+<!-- Fill all three lines. Use the live item key and current board status.
+For Discussions, link an existing thread, write "Planned - " with the category
+and follow-up, or "None - " with a specific reason. See CONTRIBUTING.md. -->
+
+Project:
+
+Status:
+
+Discussions:
