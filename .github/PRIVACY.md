@@ -41,6 +41,15 @@ differences and thresholds or validation errors. It does not sample your
 system, save inputs or upload results. Local input files, saved reports and
 terminal history may remain until you remove them.
 
+The separate [test sampler](../macos/tests/MATRIX.md#sample-cpu-and-memory-outside-the-recorder)
+reads only the process IDs you specify. It temporarily checks macOS resource
+records including process start and exit counters, CPU time and resident
+memory to compare recorder overhead. It prints the monotonic start time,
+duration, sample count, maximum sampling delay and aggregate CPU and memory
+measurements. The sampler saves and uploads nothing. Shell history and the
+process list may show the IDs you supplied. Terminal output and redirected
+files remain under your control.
+
 With [`--audit-control`](../macos/tests/MATRIX.md#check-a-proposed-recorder-off-session)
 the baseline tool also reads a game log or recording you supply on standard
 input to look for evidence of active monitoring. It processes each line on

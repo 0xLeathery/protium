@@ -81,6 +81,39 @@ runtime disables the counters themselves before labelling a run off. In
 particular, the audio callback can increment counters without printing a
 summary. Do not include raw logs or detailed rows in a public report.
 
+## Sample CPU and memory outside the recorder
+
+On macOS, compile this optional test helper in a temporary directory.
+Use Activity Monitor to identify the already running processes for the
+window. Replace the example process IDs with those you verified.
+
+```sh
+work=$(mktemp -d)
+cc -std=c11 -O2 -Wall -Wextra -Werror -o "$work/recorder-resources" macos/tests/recorder_resources.c
+"$work/recorder-resources" 90 1234 5678
+```
+
+The first argument is whole seconds (1–3600). Use at least 90 for a
+baseline. The remaining arguments are a fixed set of unique process IDs.
+Keep equivalent roles in scope in both modes. Include required helpers
+and discard the comparison if the workload moves to an untracked process.
+The tool does not discover children or launch or stop anything.
+
+It takes a starting sample and polls macOS every 250 ms through the end
+of the window. Match the independent presentation trace to
+`start_monotonic_ns` (macOS CLOCK_MONOTONIC, not wall time) and `seconds`.
+Check `samples` is four times the duration plus one. Inspect `max_delay_ms`,
+the largest delay from a scheduled sample to completing the process reads.
+Discard comparisons if timing uncertainty could explain the result. A missed
+period, failed read, changed process identity or counter regression aborts
+without a summary.
+
+Copy only `cpu_seconds` and `peak_memory_mb` into the measurements below.
+CPU is aggregate user plus system time over the window. Peak memory is
+the largest sampled sum of resident bytes divided by 1,000,000. It can count
+shared pages twice and miss short peaks. This does not measure frame times
+or prove recording is off. Use the same sampler in both modes.
+
 ## Measure recorder overhead before testing a candidate
 
 From the checkout run `python3 -IB macos/tests/recorder_baseline.py < pairs.json`.
