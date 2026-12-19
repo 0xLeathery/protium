@@ -190,8 +190,13 @@ and deletes its temporary files on exit.
 
 Separate local diagnostics for this trial can record Vulkan allocation and
 free counts and byte totals, Metal memory totals, heap size, memory
-categories and thread wait samples. These help distinguish allocation
-growth from time spent waiting. The tester can read them in local Steam
+categories, thread wait samples and vkd3d memory budget categories.
+A local timing probe compares Metal source and compile options using
+in-memory fingerprints discarded on exit. It logs whether a request
+repeats within that process, its duration and whether it succeeded.
+The timing probe writes no source or fingerprints to the log. These
+measurements help distinguish allocation growth from time spent waiting.
+The tester can read them in local Steam
 launch logs and private trial files. Nothing uploads automatically.
 Logs remain until rotated or deleted and saved copies remain until you
 remove them. End the diagnostic session and return to the regular runtime
