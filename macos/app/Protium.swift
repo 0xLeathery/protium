@@ -165,6 +165,7 @@ struct Shown {
     var setUp = false
     var steamRunning = false
     var guardWarning = ""
+    var cacheWait = ""
     var hud = false
     var hires = "auto"
     /// the icon in the menu bar: nil while the player never chose
@@ -179,6 +180,7 @@ struct Shown {
         loaded = true
         setUp = o["set_up"] as? Bool ?? false
         steamRunning = o["steam_running"] as? Bool ?? false
+        cacheWait = o["cache_wait"] as? String ?? ""
         guardWarning = o["guard_warning"] as? String ?? ""
         hud = o["hud"] as? Bool ?? false
         hires = o["hires"] as? String ?? "auto"
@@ -228,7 +230,9 @@ func menuEntries(_ s: Shown) -> [Entry] {
     if !s.guardWarning.isEmpty {
         out.append(Entry(title: "Check Steam before reopening it", act: .open))
     }
-    if !s.setUp {
+    if !s.cacheWait.isEmpty {
+        out.append(Entry(title: "Waiting for Steam to update its game library", act: .open))
+    } else if !s.setUp {
         out.append(Entry(title: s.steamRunning ? "Steam is running without Protium" : "Steam isn't set up for Windows games yet"))
         out.append(Entry(title: s.steamRunning ? "Open Protium to repair it" : "Open Protium to set it up", act: .open))
     }
@@ -307,6 +311,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var statusMenuText = ""
     var shown = Shown()
     var refreshing = false
+    var cacheRetry: Timer?
+    var setupHeading: NSTextField?
+    let setupTitle = "Play Windows games from your Steam library on this Mac."
     /// not nil: steamplay is to be asked once more after this answer, and these wait for that
     var queued: [() -> Void]? = nil
     var runningWatch: DispatchSourceFileSystemObject?
@@ -438,7 +445,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.delegate = self
         window.center()
 
-        let title = NSTextField(labelWithString: "Play Windows games from your Steam library on this Mac.")
+        let title = NSTextField(labelWithString: setupTitle)
+        setupHeading = title
         title.font = NSFont.systemFont(ofSize: 13, weight: .medium)
 
         output.isEditable = false
@@ -725,6 +733,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let game = selectedGame else {
             gameDetail.isHidden = true
             gameEmpty.isHidden = false
+            if !shown.cacheWait.isEmpty {
+                gameEmpty.stringValue = shown.cacheWait
+                return
+            }
             gameEmpty.stringValue = !shown.loaded ? "" : shown.setUp
                 ? "No Windows games are installed yet. Install one in Steam and it shows up here."
                 : "Steam isn't set up for Windows games yet. Press Set up Steam on the Protium page."
@@ -1443,6 +1455,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             self.refreshing = false
             if new.loaded { self.shown = new }
+            // Only refresh the display. A setup or build change needs a fresh user action.
+            self.cacheRetry?.invalidate()
+            if !self.shown.cacheWait.isEmpty {
+                self.cacheRetry = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak app = self] _ in
+                    app?.refreshState()
+                }
+            }
             self.applyState()
             done?()
             if let waiting = self.queued {
@@ -1522,6 +1541,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The settings in the window, when there is one, as steamplay has them.
     func showSettings() {
         guard shown.loaded else { return }
+        setupHeading?.stringValue = shown.cacheWait.isEmpty ? setupTitle : shown.cacheWait
         hiresCheckbox?.state = shown.hires == "off" ? .off : .on
         hudCheckbox?.state = shown.hud ? .on : .off
         menuCheckbox?.state = shown.menu == true ? .on : .off

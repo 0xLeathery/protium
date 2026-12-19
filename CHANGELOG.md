@@ -40,6 +40,9 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Fixed
 
+- Setup and game detection now read Steam’s new split library cache as well as the
+  older single file. While Steam updates the cache, Protium waits and rechecks.
+  Retry any interrupted setup or build change once the library is ready.
 - The updated helper checks for missing game settings after Steam quits, even
   if Steam writes nothing on exit. Repair preserves custom tools and options.
   Interrupted build changes can leave a warning until you check your choice.
