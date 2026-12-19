@@ -32,6 +32,26 @@ partial template from the benchmark. It does not inspect your Mac, upload or
 save rows. Your terminal and any files you save may retain these details until
 cleared. Use anonymous labels and keep the working files private.
 
+## Local shader preparation experiment
+
+For 007 First Light, the availability check uses the Steam app ID,
+install location and the presence and size of two named local cache
+files. It does not read their contents or retain the paths. There is no
+enabled game provider. Play remains available.
+
+The [source checkout worker tests](../macos/tests/SHADER_WORKER.md)
+use simulated power, idle, gameplay, memory, temperature and cancellation
+signals in memory. A private test directory holds generated Metal archives,
+checksums, temporary files, the app ID, a writer lock and manual request
+or pause markers. Entry keys combine fingerprints of synthetic inputs,
+pipeline state, settings, build, graphics path, OS build, GPU registry ID,
+runtime, provider and compiler options. This lets the worker reject
+incompatible entries and resume compatible work. The tests remove their
+temporary directories on exit. If interrupted, remove only their private
+test directories when no test is running. System-managed Metal caches
+have their own retention. No uploads, diagnostic exports, game data
+distribution or automatic deletion of Steam caches are involved.
+
 ## Before you report a game
 
 Use the [manual game report](https://github.com/0xLeathery/protium/issues/new?template=game-report.md)
