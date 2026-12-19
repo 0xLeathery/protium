@@ -9,6 +9,20 @@ on:
 permissions:
   contents: read
 jobs:
+  upkeep-tests:
+    # Test proposed rules without project credentials. The privileged review
+    # continues to use the trusted base branch in upkeep.yml.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/upkeep
+            .github/workflows
+      - run: python3 -B -m unittest discover -s .github/upkeep
+
   steamplay:
     runs-on: xcode-27
     steps:

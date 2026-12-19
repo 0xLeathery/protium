@@ -57,6 +57,7 @@ class DeliveryTests(unittest.TestCase):
         import io
         for pulls in ([], [PR]):
             with patch("sys.argv", ["review.py", "--prepare", "-"]), \
+                    patch.dict("os.environ", {"GH_TOKEN": "fixture"}), \
                     patch("sys.stdin", io.StringIO(BODY)), \
                     patch.object(review, "pages", return_value=[
                         dict(isArchived=False, updatedAt="", status=dict(name="Testing"), content=ISSUE)]), \
@@ -75,3 +76,11 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(len(list(review.audit_delivery(rows, issues, [PR, dict(PR, number=95)]))), 2)
         rows["G7"] = ("In Progress", "", "")
         self.assertIn("no longer", next(review.audit_delivery(rows, issues, [PR])))
+
+    def test_hosted_review_requires_credentials_before_api_calls(self):
+        with patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}, clear=True), \
+                patch("sys.argv", ["review.py", "--pr", "94"]), \
+                patch("subprocess.check_output") as api:
+            with self.assertRaisesRegex(ValueError, "Missing PROTIUM_PROJECTS_READ"):
+                review.main()
+            api.assert_not_called()
