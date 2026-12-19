@@ -85,6 +85,26 @@ and tokens. Games and launchers can print arbitrary text. Remove anything privat
 copies you share. The [reporting guide](CONTRIBUTING.md#reporting-a-game) explains where
 to find the files.
 
+## Optional Metal library profiling
+
+The [G3 experiment](../macos/tests/COMPACT-SAMPLER.md) is for a consented
+local diagnostic launch. With `KK_LIBRARY_PROFILE=1`, the experimental
+driver compares generated shader text and compiler options in memory
+to distinguish first and repeated requests. It keeps up to 65,536 digests
+and option combinations until process exit. It prints library and pipeline
+durations, success flags, pipeline kind and repeat status to standard error.
+For library calls over one second it adds source size and counts of sample,
+mip level, flag and min/max expressions. These lines omit shader text and
+digests. Leave source dumps disabled. Remove the setting and restart to stop.
+
+The tester can review these lines in local Steam or redirected logs.
+The offline analyser reads one supplied log in memory and prints numerical
+summaries and ranked timings. The separate GPU test generates synthetic
+shaders in a temporary directory, removes it on exit and prints timings
+and test results. Metal can retain its own compiler caches. None of these
+tools uploads data. Logs, terminal output and saved copies can remain until
+rotated or deleted. Review private logs before sharing extracts.
+
 ## Other network requests
 
 | When | What Protium requests |
