@@ -6,7 +6,12 @@
 
 ## Reporting a game
 
-Reports about games that work are useful too. Update to the
+If a game works, share your experience in [Games That Work](https://github.com/0xLeathery/protium/discussions/categories/games-that-work).
+Include the game, your Mac chip, software versions, how far you played and settings that helped.
+For questions or feature suggestions, [choose a discussion category](README.md#community).
+Check the [public projects](README.md#follow-development) to see what others are working on.
+
+For a bug, check [existing issues](https://github.com/0xLeathery/protium/issues) first. Update to the
 [latest release](https://github.com/0xLeathery/protium/releases/latest), run the game
 and note the furthest point you reached. For a failure, quit the game after it happens
 and collect the log before launching again.
