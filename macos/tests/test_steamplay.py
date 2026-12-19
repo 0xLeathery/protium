@@ -798,6 +798,22 @@ class GuardUpgrade(unittest.TestCase):
         self.assertEqual(sp.cmd_guard_refresh(), 1)  # same pid, lease released
         self.assertEqual(next(Path(sp.BACKUPS).glob("previous-steamplay.*")).read_bytes(), self.prior)
 
+    def test_refreshed_standalone_helper_reads_both_cache_layouts(self):
+        import runpy
+        fixtures = runpy.run_path(os.path.join(HERE, "test_appinfo.py"))
+        self.registered()
+        self.assertEqual(sp.cmd_guard_refresh(), 1)
+        self.assertEqual(self.script.read_bytes(), self.bundle.read_bytes())
+        root = Path(sp.STEAM_ROOT)
+        part = fixtures["layout"](root)
+        with mock.patch.dict(os.environ, STEAM_ROOT=str(root)):
+            helper = fixtures["load"](self.script)
+            games = helper.app_cache()
+            self.assertEqual(games[42]["name"], "Test Game")
+            part.parent.rename(self.root / "split")
+            (root / "appcache/appinfo.vdf").write_bytes(fixtures["legacy"]())
+            self.assertEqual(helper.app_cache(), games)
+
     def test_pid_reuse_and_competing_watcher_cannot_certify_a_stale_receipt(self):
         self.registered(old=False)
         with self.login():

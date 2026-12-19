@@ -50,14 +50,16 @@ for root in never-opened first-start; do
         || fail "$root/diagnose" "$(echo "$out" | tail -1)"
 done
 
-if [ ! -f "$REAL_STEAM/appcache/appinfo.vdf" ]; then
+if [ ! -f "$REAL_STEAM/appcache/appinfo.vdf" ] && [ ! -d "$REAL_STEAM/appcache/appinfo" ]; then
     echo "SKIP  the rest: no Steam on this Mac to copy the settings of"
     exit $FAILED
 fi
 C=$E/copy
 mkdir -p "$C/appcache" "$C/steamapps" "$C/logs" "$C/Steam.AppBundle/Steam/Contents/MacOS"
 cp -R "$REAL_STEAM/config" "$C/config"
-cp "$REAL_STEAM/appcache/appinfo.vdf" "$C/appcache/"
+for cache in "$REAL_STEAM/appcache/appinfo.vdf" "$REAL_STEAM/appcache/appinfo"; do
+    if [ -e "$cache" ]; then cp -R "$cache" "$C/appcache/" || exit 2; fi
+done
 cp "$REAL_STEAM"/steamapps/*.vdf "$REAL_STEAM"/steamapps/*.acf "$C/steamapps/" 2>/dev/null
 for u in "$REAL_STEAM"/userdata/*/; do
     [ -d "$u/config" ] && mkdir -p "$C/userdata/$(basename "$u")" && cp -R "$u/config" "$C/userdata/$(basename "$u")/config"
@@ -68,7 +70,16 @@ export STEAM_ROOT=$C
 out=$(steamplay setup 2>&1); status=$?
 [ $status = 0 ] && echo "$out" | grep -q "^Steam is set up" && grep -q "^@sSteamCmdForcePlatformType linux" "$C/steam_dev.cfg" \
     && pass copy/setup "$(echo "$out" | head -1 | cut -c1-80)" || fail copy/setup "status $status: $(echo "$out" | tail -1)"
-mkdir -p "$E/broken" && cp -R "$C/." "$E/broken/" && head -c 5000 "$C/appcache/appinfo.vdf" >"$E/broken/appcache/appinfo.vdf"
+mkdir -p "$E/broken" && cp -R "$C/." "$E/broken/" || exit 2
+if [ -d "$C/appcache/appinfo" ]; then
+    head -c 20 "$C/appcache/appinfo/appinfo_00.vdf" >"$E/broken/appcache/appinfo/appinfo_00.vdf"
+    out=$(STEAM_ROOT=$E/broken steamplay setup --dry-run 2>&1); status=$?
+    [ $status = 1 ] && echo "$out" | grep -q "^Waiting for Steam" && pass broken-shard "waiting for a complete cache" || fail broken-shard "$out"
+    mv "$E/broken/appcache/appinfo" "$E/broken/shards"
+    head -c 20 "$C/appcache/appinfo/appinfo_00.vdf" >"$E/broken/appcache/appinfo.vdf"
+else
+    head -c 5000 "$C/appcache/appinfo.vdf" >"$E/broken/appcache/appinfo.vdf"
+fi
 out=$(STEAM_ROOT=$E/broken steamplay setup --dry-run 2>&1); status=$?
 [ $status = 1 ] && [ "$(echo "$out" | wc -l)" -eq 2 ] && echo "$out" | grep -q "^Something went wrong" && grep -q Traceback "$E/logs/steamplay-error.log" \
     && pass broken-cache "one line, and the traceback in steamplay-error.log" || fail broken-cache "status $status: $(echo "$out" | tail -2 | tr '\n' ' ' | cut -c1-200)"
@@ -89,6 +100,9 @@ steamplay setup >/dev/null 2>&1 && [ ! -e "$E/home/guard-warning" ] \
 
 # 4. the app deleted without Uninstall: launchd's script takes Protium out of Steam
 cp "$MACOS_DIR/steamplay" "$E/home/steamplay"
+cp -R "$MACOS_DIR/steamplay-tools" "$E/home/" || exit 2
+/usr/bin/python3 -IB "$E/home/steamplay" guard >"$E/standalone.log" 2>&1 \
+    && pass standalone "the copied helper reads Steam independently" || fail standalone "see standalone.log"
 wrapper() {     # $1 the app, $2 its python
     /usr/bin/python3 -B - "$MACOS_DIR/steamplay" "$1" "$2" <<'PY'
 import importlib.machinery, importlib.util, os, shlex, sys

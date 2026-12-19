@@ -218,6 +218,13 @@ kill $app 2>/dev/null; wait $app 2>/dev/null
 # from here on a Steam that is not set up, which the app leaves alone
 rm -rf "$E/tools"/* "$E/steam/steam_dev.cfg" "$E/menu.log"
 
+# Start with a missing shard. Only the app's own recheck should clear the wait.
+python3 -IB - "$SCRIPT_DIR/test_appinfo.py" "$STEAM_ROOT" <<'PYTHON' || exit 2
+import runpy, sys
+from pathlib import Path
+root = Path(sys.argv[2])
+runpy.run_path(sys.argv[1])["layout"](root).rename(root / "missing")
+PYTHON
 steamplay menu on >/dev/null
 "$PROTIUM" --menu >"$E/app.out" 2>&1 &
 app=$!
@@ -227,6 +234,20 @@ if kill -0 $app 2>/dev/null && has_icon && [ "$(others $app)" = 0 ]; then
     pass icon "started with --menu it stays, says it has its icon, and has no window"
 else
     fail icon "alive: $(kill -0 $app 2>/dev/null && echo yes || echo no), its word: $(head -1 "$E/menu.log" 2>/dev/null), windows: $(others $app)"
+fi
+
+if menu_has "Waiting for Steam to update"; then
+    cp "$STEAM_ROOT/config/config.vdf" "$E/before"
+    mv "$STEAM_ROOT/missing" "$STEAM_ROOT/appcache/appinfo/appinfo_2a.vdf"
+    n=0; while menu_has "Waiting for Steam to update" && [ $n -lt 100 ]; do n=$((n + 1)); nap 0.1; done
+    if ! menu_has "Waiting for Steam to update" && menu_has "Open Protium to set it up" \
+        && cmp -s "$E/before" "$STEAM_ROOT/config/config.vdf" && [ ! -e "$E/home/choices.json" ]; then
+        pass cache-retry "the message cleared automatically without running setup or choosing a build"
+    else
+        fail cache-retry "expected an automatic recheck with settings unchanged"
+    fi
+else
+    fail cache-retry "missing shard did not show a waiting message"
 fi
 
 s=$(date +%s)

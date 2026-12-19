@@ -157,6 +157,7 @@ import struct
 import subprocess
 import time
 import traceback
+import zlib
 
 BUILD_ROOT = os.environ.get("BUILD_ROOT", os.path.expanduser("~/projects/proton-macos-build"))
 STEAM_ROOT = os.environ.get("STEAM_ROOT", os.path.expanduser("~/Library/Application Support/Steam"))
@@ -359,9 +360,10 @@ def steam_missing():
     """What of the above a Steam that has started and been signed in to has, and this one lacks:
     paths under Steam's folder, for Diagnostics (issue 1: a Steam that runs games was reported as
     not finished with its first start, and which file was missing could not be told)."""
-    missing = [f for f in (os.path.join("appcache", "appinfo.vdf"), os.path.join("config", "config.vdf"),
-                           os.path.join("steamapps", "libraryfolders.vdf"))
-               if not os.path.isfile(os.path.join(STEAM_ROOT, f))]
+    legacy, folder = cache_paths()
+    missing = [] if os.path.isfile(legacy) or os.path.isdir(folder) else [os.path.join("appcache", "appinfo.vdf")]
+    missing.extend(f for f in (os.path.join("config", "config.vdf"), os.path.join("steamapps", "libraryfolders.vdf"))
+                   if not os.path.isfile(os.path.join(STEAM_ROOT, f)))
     if not signed_in_user_config():
         missing.append(os.path.join("userdata", "<id>", "config", "localconfig.vdf"))
     return missing
@@ -374,7 +376,10 @@ def steam_ready():
     if not os.path.isdir(STEAM_ROOT):
         return ("Steam isn't installed, or hasn't been opened yet. Install Steam, open it and sign in, "
                 "then press Set up Steam again.")
-    if steam_missing():
+    missing = steam_missing()
+    if missing == [os.path.join("appcache", "appinfo.vdf")]:
+        return CACHE_WAIT
+    if missing:
         return ("Steam hasn't finished its first start. Open Steam, sign in, wait for your library to appear, "
                 "quit Steam, then press Set up Steam again.")
     return None
@@ -469,23 +474,45 @@ SWITCH_FILES = [os.path.join(STEAM_ROOT, "steam_dev.cfg"),
 PROTON, NATIVE = "proton-macos", "macos-native"
 
 
-def app_cache():
-    """Steam's cache of app metadata, appcache/appinfo.vdf: {app id: {name, type, oslist, osextended,
-    deck, deck_tests, thirdparty, launch}}."""
-    path = os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf")
-    with open(path, "rb") as f:
-        d = f.read()
-    magic, = struct.unpack_from("<I", d, 0)
-    if magic != 0x07564429:
-        die("%s has format %#x, not the one this reads (0x7564429)" % (path, magic))
-    table, = struct.unpack_from("<q", d, 8)
-    count, = struct.unpack_from("<I", d, table)
-    strings, pos = [], table + 4
-    for _ in range(count):
-        end = d.index(b"\0", pos)
-        strings.append(d[pos:end].decode("utf-8", "replace"))
-        pos = end + 1
+CACHE_WAIT = "Waiting for Steam to finish updating its game library. Retry your change when it is ready."
 
+
+class CachePending(ValueError):
+    """No single complete Steam AppInfo snapshot yet."""
+
+
+def cache_paths():
+    base = os.path.join(STEAM_ROOT, "appcache")
+    return os.path.join(base, "appinfo.vdf"), os.path.join(base, "appinfo")
+
+
+def cache_stamp():
+    """Watch both layout markers and every shard, including in-place edits."""
+    legacy, folder = cache_paths()
+
+    def stamp(path):
+        try:
+            s = os.lstat(path)
+        except FileNotFoundError:
+            return None
+        return s.st_mode, s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+    directory = stamp(folder)
+    shards = ()
+    if directory and stat.S_ISDIR(directory[0]):
+        shards = tuple((name, stamp(os.path.join(folder, name))) for name in sorted(os.listdir(folder))
+                       if name.startswith("appinfo_"))
+    return stamp(legacy), directory, shards
+
+
+def cache_strings(data, count):
+    keys = data.split(b"\0")
+    if keys.pop() or len(keys) != count:
+        raise ValueError("invalid AppInfo key table")
+    return [key.decode("utf-8") for key in keys]
+
+
+def cache_record(apps, appid, strings, d):
     def block(pos):
         out = {}
         while True:
@@ -508,32 +535,94 @@ def app_cache():
                 raise ValueError("value type %d" % kind)
             out[key] = value
 
-    apps, pos = {}, 16
-    while pos < table:
+    root, end = block(0)
+    info = root["appinfo"]
+    if end != len(d) or not appid or appid in apps or int(info["appid"]) != appid:
+        raise ValueError("invalid or duplicate AppInfo record")
+    common = info.get("common", {})
+    deck = common.get("steam_deck_compatibility", {})
+    launch = [str(l.get("executable", "")) for l in info.get("config", {}).get("launch", {}).values()
+              if isinstance(l, dict) and "windows" in str(l.get("config", {}).get("oslist", "windows"))]
+    apps[appid] = {"name": str(common.get("name", "?")), "type": str(common.get("type", "")).lower(),
+                   "oslist": [x for x in str(common.get("oslist", "")).split(",") if x],
+                   "osextended": [x for x in str(common.get("osextended", "")).split(",") if x],
+                   # for "discover": Valve's Steam Deck verdict (3 Verified, 2 Playable,
+                   # 1 Unsupported) and the tests behind it that did not pass
+                   "deck": deck.get("category", 0),
+                   "deck_tests": [(t.get("display"), str(t.get("token", "")).replace("#SteamDeckVerified_TestResult_", ""))
+                                  for t in deck.get("tests", {}).values() if isinstance(t, dict) and t.get("display") in (1, 2, 3)],
+                   "thirdparty": bool(info.get("extended", {}).get("thirdpartycdkey")),
+                   "installdir": str(info.get("config", {}).get("installdir", "")),
+                   "launch": [e for e in launch if e.lower().endswith(".exe")]}
+
+
+def legacy_cache(d, apps):
+    magic, universe, table = struct.unpack_from("<IIQ", d)
+    if magic != 0x07564429 or universe != 1 or table > len(d) - 4:
+        raise ValueError("invalid AppInfo V41 header")
+    count, = struct.unpack_from("<I", d, table)
+    keys = cache_strings(d[table + 4:], count)
+    pos = 16
+    while pos < table - 4:
         appid, size = struct.unpack_from("<II", d, pos)
-        if not appid:
-            break
-        try:    # after id and size: state, time, token, a hash, change number, a hash
-            root = block(pos + 8 + 60)[0]
-            common = root.get("appinfo", root).get("common", {})
-            info = root.get("appinfo", root)
-            deck = common.get("steam_deck_compatibility", {})
-            launch = [str(l.get("executable", "")) for l in info.get("config", {}).get("launch", {}).values()
-                      if isinstance(l, dict) and "windows" in str(l.get("config", {}).get("oslist", "windows"))]
-            apps[appid] = {"name": str(common.get("name", "?")), "type": str(common.get("type", "")).lower(),
-                           "oslist": [x for x in str(common.get("oslist", "")).split(",") if x],
-                           "osextended": [x for x in str(common.get("osextended", "")).split(",") if x],
-                           # for "discover": Valve's Steam Deck verdict (3 Verified, 2 Playable,
-                           # 1 Unsupported) and the tests behind it that did not pass
-                           "deck": deck.get("category", 0),
-                           "deck_tests": [(t.get("display"), str(t.get("token", "")).replace("#SteamDeckVerified_TestResult_", ""))
-                                          for t in deck.get("tests", {}).values() if isinstance(t, dict) and t.get("display") in (1, 2, 3)],
-                           "thirdparty": bool(info.get("extended", {}).get("thirdpartycdkey")),
-                           "installdir": str(info.get("config", {}).get("installdir", "")),
-                           "launch": [e for e in launch if e.lower().endswith(".exe")]}
-        except (ValueError, IndexError, struct.error):
-            pass
-        pos += 8 + size
+        end = pos + 8 + size
+        if size <= 60 or end > table - 4:
+            raise ValueError("invalid AppInfo V41 record size")
+        if hashlib.sha1(d[pos + 68:end]).digest() != d[pos + 48:pos + 68]:
+            raise ValueError("invalid AppInfo V41 record checksum")
+        cache_record(apps, appid, keys, d[pos + 68:end])
+        pos = end
+    if pos != table - 4 or d[pos:table] != bytes(4):
+        raise ValueError("missing AppInfo V41 terminator")
+
+
+def cache_shard(d, number, apps):
+    # V42 stores an 80-byte index entry per app, then a local key table.
+    # Record offsets start at the end of that table, not the file header.
+    magic, universe, index, total, count, size, keys, key_size, payload, crc, header_crc = struct.unpack_from("<11I", d)
+    table = 44 + size
+    start = table + key_size
+    if ((magic, universe, index, total) != (0x0756442a, 1, number, 256)
+            or size != count * 80 or start + payload != len(d)
+            or zlib.crc32(d[:40]) != header_crc or zlib.crc32(d[44:start]) != crc):
+        raise ValueError("invalid AppInfo V42 header or index")
+    strings = cache_strings(d[table:start], keys)
+    pos = 0
+    for entry in range(44, table, 80):
+        appid, offset, length = struct.unpack_from("<III", d, entry)
+        if offset != pos or length <= 20 or offset + length > payload:
+            raise ValueError("invalid AppInfo V42 record range")
+        pos += length
+        raw = d[start + offset:start + pos]
+        if hashlib.sha1(raw[20:]).digest() != raw[:20]:
+            raise ValueError("invalid AppInfo V42 record checksum")
+        cache_record(apps, appid, strings, raw[20:])
+    if pos != payload:
+        raise ValueError("incomplete AppInfo V42 index")
+
+
+def app_cache():
+    """Return metadata only from one complete, unchanged Steam cache."""
+    legacy, folder = cache_paths()
+    apps = {}
+    try:
+        before = cache_stamp()
+        single, directory, shards = before
+        if single and not directory and stat.S_ISREG(single[0]):
+            with open(legacy, "rb") as f:
+                legacy_cache(f.read(), apps)
+        elif directory and not single and len(shards) == 256:
+            for number, (name, stamp) in enumerate(shards):
+                if name != "appinfo_%02x.vdf" % number or not stamp or not stat.S_ISREG(stamp[0]):
+                    raise ValueError("unexpected AppInfo shard")
+                with open(os.path.join(folder, name), "rb") as f:
+                    cache_shard(f.read(), number, apps)
+        else:
+            raise ValueError("missing, incomplete or overlapping AppInfo layouts")
+        if not apps or cache_stamp() != before:
+            raise ValueError("AppInfo is empty or changed while reading")
+    except (OSError, ValueError, IndexError, KeyError, struct.error, AttributeError, TypeError, RecursionError) as e:
+        raise CachePending(CACHE_WAIT) from e
     return apps
 
 
@@ -1170,15 +1259,26 @@ def wanted_mapping(cache=None, choices=None):
     return out
 
 
+def mapping_cache():
+    # Keep the same snapshot in the transaction through publication and rollback.
+    before = cache_stamp()
+    cache = app_cache()
+    if cache_stamp() != before:
+        raise OSError("Steam changed its app cache")
+    return cache, [(None, before, None)]
+
+
 def cmd_setup(dry_run):
-    if steam_ready():
-        stop(steam_ready())
+    ready = steam_ready()
+    if ready:
+        stop(ready)
     if not dry_run and steam_running():
         stop("Quit Steam first, then try again.")
     if not dry_run:
         recover_choices()
         if pending_builds():
             stop(pending_builds())
+    cache, inputs = mapping_cache()
     # Rotate before the work starts. A new rejection can now latch an
     # independent warning even if this Repair never sees that client.
     repairing = warning_path() + "-repair"
@@ -1186,15 +1286,12 @@ def cmd_setup(dry_run):
         os.replace(warning_path(), repairing)
     log = os.path.join(STEAM_ROOT, "logs", "compat_log.txt")
     observed = file_stamp(log)
-    cache_path = os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf")
     config = os.path.join(STEAM_ROOT, "config", "config.vdf")
-    inputs = [(cache_path, file_stamp(cache_path), None)]
     stamp = file_stamp(CHOICES)
     saved = read_config(CHOICES) if stamp else None
     explicit = parse_choices(saved) if saved is not None else {}
     inputs.append((CHOICES, stamp, saved))
     original = read_config(config)
-    cache = app_cache()
     wanted = wanted_mapping(cache, explicit)
     requested = {a: t for a, (t, _) in wanted.items()}
     editable, _ = mapping_edits(original, requested, explicit)
@@ -1211,17 +1308,25 @@ def cmd_setup(dry_run):
     if dry_run:
         print("would write %d mapping(s), the switch to linux, and the tools into %s" % (len(changes), TOOLS_DIR))
         return
+
+    def check_setup_inputs():
+        if steam_running() or mapping_inputs_changed(inputs) or read_config(config) != original:
+            stop("Steam or its settings changed. Quit Steam and retry Repair.")
+
+    check_setup_inputs()
     cmd_tools()
+    check_setup_inputs()
     write_switch("linux")
     print("Steam is set to offer Windows games.")
-    if steam_running() or mapping_inputs_changed(inputs) or read_config(config) != original:
-        stop("Steam or its settings changed. Quit Steam and retry Repair.")
+    check_setup_inputs()
     if changes:
         cmd_map(changes, quiet=True, guard_choices=explicit, inputs=inputs)
     else:
         print("Steam's game settings are already up to date.")
     hooked = hooked_apps()
     if hooked:
+        if steam_running() or mapping_inputs_changed(inputs):
+            stop("Steam or its settings changed. Quit Steam and retry Repair.")
         unhook(hooked)
     if (steam_running() or not tools_installed() or switch_state() != ["linux", "linux"]
             or pending_builds() or mapping_inputs_changed(inputs) or file_stamp(log) != observed
@@ -1284,9 +1389,7 @@ def cmd_uninstall(dry_run):
 def cmd_prefer(appid, choice):
     if steam_running():
         die("quit Steam first: it rewrites its settings when it quits")
-    path = os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf")
-    inputs = [(path, file_stamp(path), None)]
-    cache = app_cache()
+    cache, inputs = mapping_cache()
     if appid not in cache:
         die("Steam's cache has no app %d" % appid)
     if choice != "auto":
@@ -1297,6 +1400,8 @@ def cmd_prefer(appid, choice):
         if choice == "native" and not {"macosapplesilicon", "macos64"} & set(cache[appid]["osextended"]):
             die("%s has only a 32-bit Mac build, which this macOS cannot run" % cache[appid]["name"])
     with mapping_lock(), contextlib.ExitStack() as stack:
+        if mapping_inputs_changed(inputs):
+            stop(CACHE_WAIT)
         if config_held():
             raise OSError(pending_builds())
         if os.path.lexists(choice_marker(appid)):
@@ -1356,8 +1461,9 @@ def hooked_apps():
 
 
 def cmd_status():
-    if steam_ready():
-        stop(steam_ready())
+    ready = steam_ready()
+    if ready:
+        stop(ready)
     problems = []
     root, bundle = switch_state()
     try:
@@ -2812,23 +2918,22 @@ def guard_mappings(running=None):
     pids = running()
     if pids:
         return pids, None
+    # Restore displaced player settings even when the next cache read fails.
     deferred = None
     if config_held() or unconfirmed_choices():
         with mapping_lock(wait=False):
             deferred = recover_choices(allow_deferred=True, running=running)
-    path = os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf")
-    before = file_stamp(path)
-    cache = app_cache()
+    cache, inputs = mapping_cache()
     with mapping_lock(wait=False):
         if config_held():
             raise OSError(pending_builds())
         if set(TOOLS) != {PROTON, NATIVE}:
             raise OSError("Protium's source tools are missing or incomplete.")
-        if file_stamp(path) != before:
+        if mapping_inputs_changed(inputs):
             raise OSError("Steam changed its app cache")
         stamp = file_stamp(CHOICES)
         text = read_config(CHOICES) if stamp is not None else None
-        inputs = [(path, before, None), (CHOICES, stamp, text)]
+        inputs.append((CHOICES, stamp, text))
         explicit = parse_choices(text) if text is not None else {}
         wanted = wanted_mapping(cache, explicit)
         tools = {a: t for a, (t, _) in wanted.items()}
@@ -2925,7 +3030,7 @@ def cmd_guard_watch():
     on every poll. Check an idle system every ten seconds for silent starts.
     Reconcile every five minutes even if no file changed."""
     watched = [os.path.join(STEAM_ROOT, "logs", "compat_log.txt"), os.path.join(STEAM_ROOT, "config", "config.vdf"),
-               os.path.join(STEAM_ROOT, "appcache", "appinfo.vdf"), CHOICES]
+               CHOICES]
     watch = StartupWatch()
     seen = last_log = scan_failed_at = None
     observed_log = incomplete = False
@@ -2988,7 +3093,7 @@ def cmd_guard_watch():
                 watch.clients = None
 
         try:
-            now = [file_stamp(path) for path in watched[1:]]
+            now = [file_stamp(path) for path in watched[1:]] + [cache_stamp()]
             if watch.clients == [] and (periodic or changed or now != seen or (error and clock >= retry)):
                 seen = now
                 _, written = guard_mappings(watch.before_write)
@@ -3683,7 +3788,8 @@ def undo_first_choice(path, stage, written, updated, verify=None):
 def mapping_inputs_changed(inputs):
     # Compare small settings by content as well. An editor can leave both
     # mtime and size intact. Avoid parsing or copying the large cache again.
-    return any(file_stamp(path) != stamp or (text is not None and read_config(path) != text)
+    return any((cache_stamp() if path is None else file_stamp(path)) != stamp
+               or (text is not None and read_config(path) != text)
                for path, stamp, text in inputs)
 
 
@@ -4373,9 +4479,15 @@ def window_state():
              "menu": menu_wanted(), "hires": hires_setting(), "hud": os.path.exists(HUD_FLAG),
              "update": {"version": newer["version"], "page": newer.get("page", ""), "download": bool(newer.get("download"))} if newer else None}
     names = {}
-    if steam_ready() is None:
+    ready = steam_ready()
+    if ready == CACHE_WAIT:
+        state["cache_wait"] = ready
+    if ready is None:
         try:
             cache, mapping = app_cache(), current_mapping()
+        except CachePending:
+            cache, mapping = {}, {}
+            state["cache_wait"] = CACHE_WAIT
         except (OSError, ValueError, SystemExit) as e:
             cache, mapping = {}, {}
             state["error"] = str(e)
@@ -6194,8 +6306,10 @@ def main(argv):
     elif argv == ["diagnose"]:
         sys.exit(cmd_diagnose())
     elif argv == ["setup", "--check"]:
-        if steam_ready():
-            stop(steam_ready())
+        ready = steam_ready()
+        if ready:
+            stop(ready)
+        app_cache()
     elif argv in (["setup"], ["setup", "--dry-run"]):
         with mapping_lock() if "--dry-run" not in argv else contextlib.nullcontext():
             cmd_setup("--dry-run" in argv)
@@ -6557,9 +6671,15 @@ def cmd_diagnose():
         loaded = subprocess.run(["/bin/launchctl", "print", "gui/%d/%s" % (os.getuid(), GUARD_LABEL)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
         missing = steam_missing() if os.path.isdir(STEAM_ROOT) else []
+        ready = steam_ready()
+        if ready is None:
+            try:
+                app_cache()
+            except CachePending as e:
+                ready = "%s (%s)" % (e, e.__cause__)
         return ("ready for setup: %s%s\nSteam is %s\nswitch: %s (next to Steam's executables), %s (Steam's folder)\n"
                 "tools in %s: %s\nguard: %s%s\n"
-                % (steam_ready() or "yes", " (not there: %s)" % ", ".join(missing) if missing else "", "running" if steam_running() else "not running", bundle or "none", root or "none",
+                % (ready or "yes", " (not there: %s)" % ", ".join(missing) if missing else "", "running" if steam_running() else "not running", bundle or "none", root or "none",
                    TOOLS_DIR, ", ".join(present) or "none", "loaded" if loaded else "not loaded",
                    ", " + GUARD_WARNING if guard_warning() else ""))
 
@@ -6570,7 +6690,7 @@ def cmd_diagnose():
         with contextlib.redirect_stdout(out):
             try:
                 cmd_status()
-            except SystemExit as e:
+            except (SystemExit, CachePending) as e:
                 print(e)
         return out.getvalue()
 
@@ -6656,6 +6776,8 @@ def run(argv):
     except (KeyboardInterrupt, BrokenPipeError):
         raise
     except Exception as e:
+        if isinstance(e, CachePending) and os.path.lexists(cache_paths()[1]):
+            sys.exit(str(e))
         if argv[:1] == ["fingerprint"]:
             # Keep the selected path out of diagnostics even on unexpected failures.
             raise SystemExit("Could not inspect this executable.") from None
