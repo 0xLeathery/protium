@@ -1,0 +1,133 @@
+LOCAL TO THIS PORT, NOT FOR MESA.
+From: Protium
+Subject: [PATCH] kk: Profile first-seen Metal source and slow-call structure
+
+Apply after the diagnostic archive probe (0017). Enable only for a
+consented diagnostic launch with KK_LIBRARY_PROFILE=1.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -117,6 +117,74 @@
+    }
+ }
+
++#include <CommonCrypto/CommonDigest.h>
++#include <pthread.h>
++#include <time.h>
++
++/* Diagnostic only. Never print the source or the in-memory comparison key. */
++static bool
++kk_profile_enabled(void)
++{
++   const char *option = getenv("KK_LIBRARY_PROFILE");
++   return option && !strcmp(option, "1");
++}
++
++static int
++kk_profile_repeat(const char *src, int version, int mode, int functions)
++{
++   static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++   static NSMutableSet *keys;
++   struct {
++      unsigned char digest[CC_SHA256_DIGEST_LENGTH];
++      int version, mode, functions;
++   } value = {.version = version, .mode = mode, .functions = functions};
++   size_t length = strlen(src);
++   if (length > UINT32_MAX || !CC_SHA256(src, (CC_LONG)length, value.digest))
++      return -1;
++   NSData *key = [NSData dataWithBytes:&value length:sizeof(value)];
++   pthread_mutex_lock(&lock);
++   if (!keys)
++      keys = [NSMutableSet new];
++   int seen = [keys containsObject:key] ? 1 : 0;
++   if (!seen) {
++      if (!keys || keys.count >= 65536)
++         seen = -1;
++      else
++         [keys addObject:key];
++   }
++   pthread_mutex_unlock(&lock);
++   return seen;
++}
++
++static size_t
++kk_occurrences(const char *src, const char *token)
++{
++   size_t count = 0, length = strlen(token);
++   while ((src = strstr(src, token))) {
++      count++;
++      src += length;
++   }
++   return count;
++}
++
++static void
++kk_profile_library(const char *src, int seen, uint64_t ns, bool ok)
++{
++   if (ns <= 1000000000ull) {
++      fprintf(stderr, "G8time repeat=%d us=%llu ok=%d\n", seen,
++              (unsigned long long)(ns / 1000), ok);
++      return;
++   }
++   /* Structural indicators only. A mask can be shared across many sites. */
++   fprintf(stderr, "G8time repeat=%d us=%llu ok=%d bytes=%zu samples=%zu "
++           "sparse=%zu levels=%zu mode3=%zu mip16=%zu minops=%zu maxops=%zu\n",
++           seen, (unsigned long long)(ns / 1000), ok, strlen(src),
++           kk_occurrences(src, ".sample("), kk_occurrences(src, ".sparse_sample("),
++           kk_occurrences(src, ".get_num_mip_levels("),
++           kk_occurrences(src, " & uint(3u)"), kk_occurrences(src, " & uint(16u)"),
++           kk_occurrences(src, "fmin("), kk_occurrences(src, "fmax("));
++}
++
+ /* Library */
+ mtl_library *
+ mtl_new_library(mtl_compiler *compiler, const char *src,
+@@ -138,7 +206,13 @@
+       desc.options = opts;
+
+       NSError *error;
++      const bool profile = kk_profile_enabled();
++      int seen = profile ? kk_profile_repeat(src, msl_version, math_mode, math_fp_fns) : -1;
++      uint64_t start = profile ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+       id<MTLLibrary> lib = [comp newLibraryWithDescriptor:desc error:&error];
++      if (profile)
++         kk_profile_library(src, seen, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start,
++                            lib != nil);
+
+       if (lib == nil) {
+          fprintf(stderr, "Failed to create MTLLibrary: %s\n", [error.localizedDescription UTF8String]);
+@@ -241,9 +315,15 @@
+       NSError *error;
+       MTL4CompilerTaskOptions *options = mtl_compiler_task_options(comp);
+       struct archive_probe probe = probe_archives(options, desc, nil);
++      const bool profile = kk_profile_enabled();
++      uint64_t start = profile ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+       id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc
+                                                                      compilerTaskOptions:options
+                                                                                    error:&error];
++      if (profile)
++         fprintf(stderr, "G3pipe compute us=%llu ok=%d\n",
++                 (unsigned long long)((clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1000),
++                 pipeline != nil);
+       report_probe(probe, "compute", pipeline != nil);
+
+       if (pipeline == nil) {
+@@ -402,9 +482,15 @@
+       NSError *error = nil;
+       MTL4CompilerTaskOptions *options = mtl_compiler_task_options(comp);
+       struct archive_probe probe = probe_archives(options, nil, desc);
++      const bool profile = kk_profile_enabled();
++      uint64_t start = profile ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+       id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc
+                                                                    compilerTaskOptions:options
+                                                                                  error:&error];
++      if (profile)
++         fprintf(stderr, "G3pipe render us=%llu ok=%d\n",
++                 (unsigned long long)((clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1000),
++                 pipeline != nil);
+       report_probe(probe, "render", pipeline != nil);
+
+       if (pipeline == nil && report_failure) {
