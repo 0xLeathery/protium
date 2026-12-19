@@ -1,0 +1,207 @@
+LOCAL TO THIS PORT, NOT FOR MESA.
+From: Protium
+Subject: [PATCH] kk: Drain pipeline builds before flushing the Metal serializer
+
+Apply after the G7 per-device archive and G8 0021 experiments. Use one
+reader/writer lock per archive. Hold the read side through both attempts
+of a render pipeline and count successful builds before a writer can
+take its snapshot. Keep library translation and other devices independent.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_device_lib.c b/src/kosmickrisp/vulkan/kk_device_lib.c
+--- a/src/kosmickrisp/vulkan/kk_device_lib.c
++++ b/src/kosmickrisp/vulkan/kk_device_lib.c
+@@ -5,6 +5,7 @@
+  */
+
+ #include "kk_device.h"
++#include "kk_metal_archive.h"
+ #include "kk_physical_device.h"
+ #include "kk_shader.h"
+
+@@ -42,8 +43,10 @@
+       uint32_t local_size_threads = info->workgroup_size[0] *
+                                     info->workgroup_size[1] *
+                                     info->workgroup_size[2];
++      kk_metal_archive_begin(dev->mtl_archive);
+       shader->pipeline = mtl_new_compute_pipeline_state(
+          dev->mtl_compiler_handle, function, local_size_threads);
++      kk_metal_archive_end(dev->mtl_archive);
+       mtl_release(function);
+       mtl_release(library);
+
+diff --git a/src/kosmickrisp/vulkan/kk_icb.c b/src/kosmickrisp/vulkan/kk_icb.c
+--- a/src/kosmickrisp/vulkan/kk_icb.c
++++ b/src/kosmickrisp/vulkan/kk_icb.c
+@@ -8,6 +8,7 @@
+
+ #include "kk_cmd_buffer.h"
+ #include "kk_device.h"
++#include "kk_metal_archive.h"
+ #include "kk_physical_device.h"
+
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+@@ -152,8 +153,10 @@
+
+    mtl_function_descriptor *function =
+       mtl_new_library_function_descriptor(library, "kk_icb_fill");
++   kk_metal_archive_begin(dev->mtl_archive);
+    mtl_compute_pipeline_state *pipeline = mtl_new_compute_pipeline_state(
+       dev->mtl_compiler_handle, function, KK_ICB_FILL_LANES);
++   kk_metal_archive_end(dev->mtl_archive);
+    mtl_release(function);
+    mtl_release(library);
+    return pipeline;
+diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.c b/src/kosmickrisp/vulkan/kk_metal_archive.c
+--- a/src/kosmickrisp/vulkan/kk_metal_archive.c
++++ b/src/kosmickrisp/vulkan/kk_metal_archive.c
+@@ -22,6 +22,7 @@
+ #include <dirent.h>
+ #include <errno.h>
+ #include <limits.h>
++#include <pthread.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -49,6 +50,7 @@
+ #define KK_ARCHIVE_STALE_TMP_S (10 * 60)
+
+ struct kk_metal_archive {
++   pthread_rwlock_t capture;
+    simple_mtx_t lock;
+    char dir[PATH_MAX];  /* the key's folder */
+    char path[PATH_MAX]; /* this process's files: <path>-<n>.mtl4a */
+@@ -222,6 +224,10 @@
+    struct kk_metal_archive *archive = calloc(1, sizeof(*archive));
+    if (archive == NULL)
+       return NULL;
++   if (pthread_rwlock_init(&archive->capture, NULL) != 0) {
++      free(archive);
++      return NULL;
++   }
+    simple_mtx_init(&archive->lock, mtx_plain);
+    archive->interval_ns = KK_ARCHIVE_FIRST_WRITE_NS;
+
+@@ -274,6 +280,7 @@
+ fail:
+    for (uint32_t i = 0; i < archive->lookup_count; i++)
+       mtl_release(archive->lookups[i]);
++   pthread_rwlock_destroy(&archive->capture);
+    simple_mtx_destroy(&archive->lock);
+    free(archive);
+    return NULL;
+@@ -292,6 +299,22 @@
+    if (archive && archive->lookup_count)
+       mtl_compiler_set_lookup_archives(compiler, archive->lookups,
+                                        archive->lookup_count);
++}
++
++/* A flush empties the serializer. Never split a pipeline across files.
++ * Take capture before lock. Readers must leave before requesting a flush. */
++void
++kk_metal_archive_begin(struct kk_metal_archive *archive)
++{
++   if (archive)
++      pthread_rwlock_rdlock(&archive->capture);
++}
++
++void
++kk_metal_archive_end(struct kk_metal_archive *archive)
++{
++   if (archive)
++      pthread_rwlock_unlock(&archive->capture);
+ }
+
+ /* Writes the record to a new file: a temporary one renamed into place, so
+@@ -301,9 +324,12 @@
+ static void
+ kk_metal_archive_write(struct kk_metal_archive *archive, bool last)
+ {
++   pthread_rwlock_wrlock(&archive->capture);
+    simple_mtx_lock(&archive->lock);
+-   if (archive->writing || archive->unwritten == 0) {
++   if (archive->writing || archive->unwritten == 0 ||
++       (!last && os_time_get_nano() < archive->due_ns)) {
+       simple_mtx_unlock(&archive->lock);
++      kk_metal_archive_end(archive);
+       return;
+    }
+    archive->writing = true;
+@@ -321,6 +347,7 @@
+    int64_t start = os_time_get_nano();
+    bool ok = mtl_pipeline_serializer_write(archive->serializer, tmp) &&
+              rename(tmp, path) == 0;
++   kk_metal_archive_end(archive);
+    double seconds = (os_time_get_nano() - start) / 1e9;
+    if (!ok)
+       unlink(tmp);
+@@ -362,6 +389,7 @@
+    due = now >= archive->due_ns && !archive->writing;
+    simple_mtx_unlock(&archive->lock);
+
++   kk_metal_archive_end(archive);
+    if (due)
+       kk_metal_archive_write(archive, false);
+ }
+@@ -375,6 +403,7 @@
+    for (uint32_t i = 0; i < archive->lookup_count; i++)
+       mtl_release(archive->lookups[i]);
+    mtl_release(archive->serializer);
++   pthread_rwlock_destroy(&archive->capture);
+    simple_mtx_destroy(&archive->lock);
+    free(archive);
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_metal_archive.h b/src/kosmickrisp/vulkan/kk_metal_archive.h
+--- a/src/kosmickrisp/vulkan/kk_metal_archive.h
++++ b/src/kosmickrisp/vulkan/kk_metal_archive.h
+@@ -36,6 +36,10 @@
+ void kk_metal_archive_set_lookups(struct kk_metal_archive *archive,
+                                   mtl_compiler *compiler);
+
++/* Pair begin with note_pipeline on a counted success, otherwise end. */
++void kk_metal_archive_begin(struct kk_metal_archive *archive);
++void kk_metal_archive_end(struct kk_metal_archive *archive);
++
+ /* A pipeline was made in elapsed_ns (to count those Metal compiled); the
+  * record is written when due. archive may be NULL. */
+ void kk_metal_archive_note_pipeline(struct kk_metal_archive *archive,
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -2372,14 +2372,17 @@
+
+    mtl_function_descriptor *function =
+       mtl_new_library_function_descriptor(library, data->entrypoint_name);
++   kk_metal_archive_begin(device->mtl_archive);
+    mtl_compute_pipeline_state *pipeline = mtl_new_compute_pipeline_state(
+       device->mtl_compiler_handle, function, local_size_threads);
+    mtl_release(function);
+    mtl_release(library);
+    kk_gate_leave(pipeline != NULL);
+
+-   if (pipeline == NULL)
++   if (pipeline == NULL) {
++      kk_metal_archive_end(device->mtl_archive);
+       return VK_ERROR_INVALID_SHADER_NV;
++   }
+
+    if (stats)
+       kk_compile_stats_note(false, start, 0.0);
+@@ -2770,6 +2773,7 @@
+    if (!gated && icb && *icb && kk_icb_refused_before(device, vs_data, fs_data))
+       *icb = false;
+
++   kk_metal_archive_begin(device->mtl_archive);
+    if (icb && *icb) {
+       mtl_render_pipeline_descriptor_set_support_indirect_command_buffers(
+          pipeline_descriptor, true);
+@@ -2802,6 +2806,8 @@
+       kk_metal_archive_note_pipeline(
+          device->mtl_archive,
+          os_time_get_nano() - start - (int64_t)(refused_seconds * 1e9));
++   else
++      kk_metal_archive_end(device->mtl_archive);
+
+    if (refused)
+       kk_icb_note_refusal(device, vs_data, fs_data);
