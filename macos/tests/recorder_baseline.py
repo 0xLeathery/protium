@@ -1,4 +1,5 @@
 """Summarise externally timed Normal sessions. See MATRIX.md for the protocol."""
+import argparse
 import json
 import math
 from pathlib import Path
@@ -9,6 +10,36 @@ import sys
 compare = runpy.run_path(str(Path(__file__).with_name("comparison_matrix.py")))["compare"]
 METRICS = ("median_ms", "p95_ms", "p99_ms", "worst_ms", "cpu_seconds", "peak_memory_mb")
 MIN_PAIRS = 3
+
+
+def audit_control(lines):
+    """Find positive evidence only. Silence cannot establish a disabled recorder."""
+    markers = runpy.run_path(str(Path(__file__).parents[1] / "steamplay"))
+    detected = set()
+    for line in lines:
+        match = markers["RECORDER_LINE"].match(line)
+        if match:
+            detected.add(match[1].lower())
+        for key in ("PROCESS_HEAD", "AUDIO_LINE"):
+            if markers[key].match(line):
+                detected.add(key.split("_")[0].lower())
+        if not line.lstrip().startswith("{"):
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue  # arbitrary game output, never affirmative evidence
+        if not isinstance(row, dict):
+            continue
+        if row.get("source") in ("process", "audio"):
+            detected.add(row["source"])
+        if row.get("api") in ("dxgi", "opengl", "vulkan"):
+            detected.add(row["api"])
+        if row.get("by") == "run":
+            detected.add("history")
+            detected.update(k for k in ("frames", "perf", "process", "audio", "audio_overloads", "rows")
+                            if k in row)
+    return dict(status="recorder_detected" if detected else "unverified", signals=sorted(detected))
 
 
 def valid_measurement(sample):
@@ -81,6 +112,13 @@ def baseline(pairs):
 
 if __name__ == "__main__":
     try:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--audit-control", action="store_true",
+                            help="check a single run log or recorder file for contradictory evidence")
+        if parser.parse_args().audit_control:
+            result = audit_control(line.decode("utf-8", "replace") for line in sys.stdin.buffer)
+            print(json.dumps(result))
+            sys.exit(1 if result["signals"] else 2)
         result = baseline(json.load(sys.stdin))
         print(json.dumps(result, indent=2, allow_nan=False))
         sys.exit(0 if result["status"] == "baseline_only" else 1)

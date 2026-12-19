@@ -57,6 +57,30 @@ short sessions, simulations, Debug, overrides and failed visual or control
 checks are excluded. Inspect both row checks even when one exclusion dominates.
 No result establishes a speed improvement or changes a compatibility rating.
 
+## Check a proposed recorder-off session
+
+Before accepting a control, check each available file for that exact attempt.
+Supply one game log, a detailed recording file or a single matching run record.
+Check launch time and file identity before using a rotated log. Never mix games
+or start times in the input.
+
+```sh
+python3 -IB macos/tests/recorder_baseline.py --audit-control < steamplay-run.log
+```
+
+- Exit 1 and `recorder_detected` reject the attempt. Inspect the signal names.
+  Process and audio reporting, DXGI, Vulkan and OpenGL frame counters, and
+  post-session recording are separate. Setting `WINE_PROCESS_STATS=0` alone
+  cannot provide an off control. A launcher or helper can also contribute.
+- Exit 2 and `unverified` mean no recognised evidence was found. Empty,
+  truncated or quiet logs cannot establish that instrumentation was disabled.
+  Any read or parsing failure also leaves the run unverified.
+
+There is no success exit for this check. Confirm independently that the
+runtime disables the counters themselves before labelling a run off. In
+particular, the audio callback can increment counters without printing a
+summary. Do not include raw logs or detailed rows in a public report.
+
 ## Measure recorder overhead before testing a candidate
 
 From the checkout run `python3 -IB macos/tests/recorder_baseline.py < pairs.json`.

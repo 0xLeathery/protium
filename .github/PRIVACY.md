@@ -41,6 +41,14 @@ differences and thresholds or validation errors. It does not sample your
 system, save inputs or upload results. Local input files, saved reports and
 terminal history may remain until you remove them.
 
+With [`--audit-control`](../macos/tests/MATRIX.md#check-a-proposed-recorder-off-session)
+the baseline tool also reads a game log or recording you supply on standard
+input to look for evidence of active monitoring. It processes each line on
+your Mac, including any private paths, arguments, process names, identifiers
+and custom settings in the input. It prints only a status and recognised
+signal categories. It does not modify or upload the input or retain a copy.
+The original file and any terminal output remain under your control.
+
 ## Before you report a game
 
 Use the [manual game report](https://github.com/0xLeathery/protium/issues/new?template=game-report.md)
