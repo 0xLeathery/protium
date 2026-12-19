@@ -146,6 +146,15 @@ the files you change. Protium's own files in
 the license of the project they modify. Wine uses the LGPL v2.1 or later.
 See the [license overview](../LICENSE) for the rest of the tree.
 
+## Review privacy with every change
+
+Trace inputs through temporary processing, logs, caches, reports and sharing.
+Update [PRIVACY.md](PRIVACY.md) in the same PR for every expansion, even if
+nothing leaves the Mac. Describe the fields, trigger, purpose, readers,
+destination, retention, removal and choices. Test with invented private values
+and verify what persists and what leaves each boundary. Include the results
+in the PR without pasting personal data.
+
 ## Keep projects and Discussions current
 
 Choose one primary item from [Graphics & Performance](https://github.com/users/0xLeathery/projects/6),

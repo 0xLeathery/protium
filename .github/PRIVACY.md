@@ -121,3 +121,99 @@ Each Steam library has a `steamapps/compatdata/<app id>/` folder for each Window
 It holds the game's Windows folder (`pfx`), the current log and up to five previous logs.
 **Start fresh** keeps the old Windows folder. Check it for local saves before using
 [Clean up](TROUBLESHOOTING.md#protect-local-saves).
+
+## What happens during a launch
+
+The launcher reads Steam's library locations, app metadata, manifests,
+launch choices, executable or URL, arguments, environment and per-game
+settings to choose a build, prepare its Windows folder and start Wine.
+These inputs pass through local processes. The game log can retain the app
+ID, time, Protium version, Mac model, chip, memory, macOS version and build,
+installer and runtime paths, executable or URL, arguments, log path, errors
+and output from Wine and the game. Rotation limits file count, not age.
+
+If Wine reports a lock timeout, a watcher reads local process IDs and
+command lines to find processes matching the game directory. It asks macOS
+to sample their stacks for three seconds, once per run. This can leave
+`steamplay-run.hang.<pid>.txt` beside the log with process names, paths,
+loaded images and stack traces. The next launch reaching the watcher
+removes previous samples with the same log base. Check these separately
+before sharing. They can persist if the game is never launched again.
+
+### What the recorder keeps and why
+
+After a session the recorder reads the local log, including text outside
+the measurements. It uses file identity and launch headers to match a run,
+and looks for failures and loaded libraries. These are diagnostic clues.
+They cannot establish that controls worked or identify the active renderer.
+
+| Local record | Fields and use |
+| --- | --- |
+| History and launch matching | App ID, time, source, duration, detected end, libraries, version, log file number and start time, detailed file reference, custom environment lines, Metal HUD, Wine debug channels and Retina setting. Optional compatibility diagnostics add preflight, installer and game signal labels. Player entries add verdict and optional free-text note. The game list, local comparisons and report tools read this history. |
+| Frame timing | Program, API, sample times, log line, frame counts and duration, median, percentiles, worst frame, slow counts and offsets. Where available, draw and GPU waits, query flushes, encoding, commits, presentation, submissions, command buffers, shader and pipeline counts, compile time, cache activity and GPU utilisation help explain stalls. |
+| Resource use | Program, process ID, interval, time, log line, exit marker, CPU use, core type, scheduling waits, instructions per cycle, threads, switches, faults, system and Mach calls, memory including compressed and graphics memory, page-ins, reads, pressure, thermal state, Wine server calls, waits and CPU, synchronisation, FEX translation and cache counters and recorder cost help locate contention. |
+| Sound | Program, process ID, time, interval, log line, callbacks, short or empty buffers, silence duration and busy locks help diagnose dropouts. These counters contain no audio samples. |
+
+Detailed rows go to `runs/` under the per-game limit above. Aggregates in
+`results.jsonl` can survive deletion of those rows. Frame measurements
+describe timings and counters. The recorder does not analyse rendered images.
+
+Unless disabled with `STEAMPLAY_NO_SYSTEM_LOG=1`, the recorder also queries
+macOS audio overload messages for the session after it ends. It processes
+timestamps and message text temporarily and saves nonzero totals, cause
+counts and half-minute buckets in history. **These can include unrelated
+apps playing sound.** They do not identify which app caused a dropout.
+
+## Compatibility tools and exports
+
+- To estimate compatibility, local scans inspect directories and executable
+  headers. Even previewing a report can refresh `data/scan.json`. It keeps
+  app ID, folder, build, executable basename, graphics APIs, engine, bitness,
+  .NET indicators, anti-cheat and browser indicators. New scans replace
+  entries when the folder or build changes. There is no fixed expiry.
+  The separate `fingerprint` command inspects executable imports and nearby
+  files and prints graphics, engine, CPU and dependency evidence and confidence.
+- Explicit `compatibility import` reads a supplied observation, including
+  steps, settings and log references. It keeps a local projection in
+  `compatibility.sqlite3` for history, validation and comparison. This includes
+  schema, game and build, Protium and runtime versions, session ID and time,
+  source and verification, Mac, processor, OS, configuration, scenario and
+  log identity digests, fingerprint, stage results, failure category and
+  confidence, signals, end state and whether the environment was empty.
+  It discards raw log identities, notes and custom exports from the projection.
+  The database has no fixed expiry. Import leaves the original file in place.
+- From a writable checkout, `steamplay result` can also write the game,
+  graphics, test date, rating and **note** to the games list and regenerate
+  the README table. Check the diff before publishing. Git history may retain it.
+- The editable report picker passes a label, draft body, local log path and
+  file number to the app to select the right file. The path and number are
+  separate from the draft text. Local JSON can expose them. Clipboard history
+  and other clipboard tools may retain copied text.
+- `steamplay report --show APP --json` builds a separate local preview from
+  the latest run, current installation and Mac. Its [schema](../macos/compat/report-schema.json)
+  permits the following fields. The random ID is new for each preview.
+  The automatic verdict is a heuristic and cannot verify gameplay.
+
+| Preview group | Permitted fields |
+| --- | --- |
+| Format | `schema`, `id`, `protium` |
+| Game | `game.app`, `game.name`, `game.engine`, `game.graphics`, `game.bits` |
+| Run | `run.seconds`, `run.end`, `run.verdict` |
+| Hardware | `mac.model`, `mac.chip`, `mac.memory_gb`, `mac.macos`, `mac.display` |
+| Performance | `perf.frames`, `perf.avg_ms`, `perf.p99_ms`, `perf.long_frames`, `perf.shaders_compiled`, `perf.shader_wait_ms` |
+
+These commands do not upload the output. Terminal scrollback, redirected
+files and copies you share have their own lifetimes. Combined details can
+make a configuration recognisable even without a name.
+
+### Diagnostics file limits
+
+To assemble the local report, Diagnostics can read more than it includes,
+such as current and previous Steam game process logs, run history, display
+profiler output and the Steam compatibility log. It selects up to 200 guard
+log lines, 50 helper output lines, 100 unexpected error lines, 60 matching
+Steam startup lines and 50 bootstrap lines. Crash and dump listings cover
+the last seven days and can include names, dates and sizes. These limits
+apply to excerpts and listings, not how long files are kept. The saved file
+stays on the Desktop or in the selected `STEAMPLAY_DIAGNOSE_DIR` until
+removed. Masking does not catch every secret.

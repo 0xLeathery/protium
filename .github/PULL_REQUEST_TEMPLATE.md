@@ -19,6 +19,7 @@
 - [ ] My own work: no code copied from other projects (see CONTRIBUTING.md)
 - [ ] A change to DXMT, vkd3d-proton, FEX or Mesa is a patch in `macos/patches/<project>/`
 - [ ] A line in CHANGELOG.md under Unreleased, if players will notice it
+- [ ] Reviewed data handling and updated .github/PRIVACY.md in this PR for any expansion, including temporary processing, local records and exports
 
 ### Project and community review
 

@@ -4752,6 +4752,41 @@ class PassiveBenchmark(unittest.TestCase):
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
         return json.loads(text)
 
+    def test_private_recorder_fields_stay_out_of_preview_and_benchmark(self):
+        private = "fixture-private"
+        log = self.path.parent / "steamplay-run.log"
+        log.write_text(FrameCauses.SLOW + FrameCauses.END)
+        env = {"STEAMPLAY_GAME_ENV": "KEY=" + private, "STEAMPLAY_LOG_INODE": "",
+               "STEAMPLAY_NO_SYSTEM_LOG": "0", "PROTIUM_VERSION": "0.7.3"}
+        events = json.dumps({"timestamp": "2026-11-01 12:00:15",
+                             "eventMessage": "Overload possibly due to fixture-private."})
+        with mock.patch.dict(os.environ, env), mock.patch.object(sp, "HOME_DIR", str(log.parent)), \
+                mock.patch.object(sp, "hal_overloads", return_value=sp.count_overloads(events)):
+            sp.cmd_record(5283790, int(time.time()) - 120, str(log))
+        record = json.loads(self.path.read_text())
+        self.assertEqual(record["settings"]["env"], ["KEY=" + private])
+        self.assertEqual(record["audio_overloads"]["causes"], {private: 1})
+        self.assertTrue((log.parent / record["rows"]).is_file())
+        mac = dict(model="Mac16,1", chip="Apple M4", memory_gb=16, macos="15.0")
+        with mock.patch.object(sp, "app_cache", return_value={5283790: {"name": "Demo"}}), \
+                mock.patch.object(sp, "installed_games", return_value={5283790: ("/fixture-private", "1")}), \
+                mock.patch.object(sp, "DATA_DIR", str(log.parent)), \
+                mock.patch.object(sp, "scan_game", return_value={"bits": 64}), \
+                mock.patch.object(sp, "mac_facts", return_value=mac):
+            preview, status = said(sp.cmd_report_show, 5283790, True)
+            self.assertEqual(status, 0)
+            benchmark, _ = said(sp.main, ["benchmark", "5283790", "--json"])
+        self.assertIn(private, (log.parent / "scan.json").read_text())
+        self.assertEqual(json.loads(preview)["game"]["bits"], 64)
+        self.assertTrue(json.loads(benchmark)["runs"][0]["custom_env"])
+        self.assertNotIn(private, preview + benchmark)
+        self.assertNotIn("audio_overloads", preview + benchmark)
+
+    def test_report_schema_fields_are_disclosed(self):
+        privacy = (Path(HERE).parents[1] / ".github" / "PRIVACY.md").read_text()
+        for field in json.loads(Path(sp.REPORT_SCHEMA).read_text())["fields"]:
+            self.assertIn("`" + field + "`", privacy)
+
     def test_long_stall_and_incomplete_run_are_visible(self):
         self.record()
         self.record(protium="0.7.3")
