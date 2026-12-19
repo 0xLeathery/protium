@@ -85,6 +85,15 @@ and tokens. Games and launchers can print arbitrary text. Remove anything privat
 copies you share. The [reporting guide](CONTRIBUTING.md#reporting-a-game) explains where
 to find the files.
 
+## Standalone Metal preparation test
+
+The optional [Metal preparation test](../macos/tests/METAL-PREPARE.md)
+runs synthetic compute work locally. It prints fixed test seeds, execution
+modes, timings and pass or failure messages to the terminal. It reads no
+game data, captures no frames and uploads nothing. The script removes its
+temporary executable on exit. Your terminal history, redirected output and
+system compiler caches may persist.
+
 ## Other network requests
 
 | When | What Protium requests |
