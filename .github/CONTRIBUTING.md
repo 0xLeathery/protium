@@ -171,11 +171,24 @@ evidence when handing over. Use Testing during checks and Awaiting verification
 when public or real-game evidence is outstanding. Mark Done only after verifying
 the acceptance checks. A merge alone cannot establish gameplay.
 
-Fill in these lines in your PR using the current board status.
+Keep a short current summary in the issue. Add dated comments with the branch,
+commit, experiments, failures, review findings and next steps. Reuse the working
+branch until the acceptance checks pass. Keep research out of the PR queue.
+
+Open one non-draft PR when the change is ready to ship. Update it for review
+feedback. Split independently deliverable changes into separate issues with
+their own keys. Use Testing for the final review checks after local verification.
+Keep incomplete work in In Progress or Awaiting verification as appropriate.
+
+Use the live project key and its open Protium issue number. Include one closing
+line and summarise the verified result. Link related work without closing it.
+Maintainers must check the evidence against the issue before merging.
 
 ```text
 Project: G1
 Status: Testing
+Closes #55
+Verified: Matched session fixtures passed with complete and missing samples.
 Discussions: None - Only the internal test fixtures changed
 ```
 
@@ -210,3 +223,22 @@ unanswered questions, community posts without replies, stale work or an API erro
 Review active work after seven days and Ready or Awaiting verification after fourteen.
 The report never posts replies or moves cards. Renew the read:project token in
 PROTIUM_PROJECTS_READ before expiry and update TOKEN_EXPIRY in the workflow.
+
+### Keeping one task across sessions
+
+| When | Action |
+| --- | --- |
+| Starting or resuming | Search active and closed work by key. Reuse the board card and its issue. Wait for [draft conversion](upkeep/CONVERSION.md) instead of filing a parallel issue. |
+| Experiment or interrupted run | Commit on the working branch and add dated evidence to the issue. Keep the current conclusion above older entries. |
+| Before opening | Run `python3 -IB .github/upkeep/review.py --prepare BODY_FILE` on the exact PR description using the latest macos-port tools. This reads GitHub without publishing anything. |
+| Existing PR or changed board | Update the existing PR. Recheck with `--pr NUMBER` immediately before merge. An earlier green check may predate the change. |
+| Closed without merge | Keep the issue open and link the branch, commit and unresolved reviews. Resume on the issue. |
+| Weekly review | Investigate active cards without open issues and PRs that no longer match delivery requirements. The report makes no changes. |
+
+GitHub checks run after PR creation. The local check catches mistakes earlier.
+The board issue holds the evidence. A reviewer still checks the results.
+
+After linking, read the card again. Project automation can move Testing back to
+In Progress. Confirm the evidence before restoring Testing, then rerun the failed
+review on the existing PR. After merging, verify the integrated result. If an
+issue closed automatically with work outstanding, reopen it and record the gap.

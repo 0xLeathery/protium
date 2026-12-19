@@ -4,7 +4,7 @@ on:
     branches: [macos-port]
   pull_request_target:
     branches: [macos-port]
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
   schedule:
     - cron: '17 23 * * 0'
   workflow_dispatch:
@@ -47,7 +47,7 @@ jobs:
             .github/workflows
       - name: Test review rules
         run: python3 -B -m unittest discover -s .github/upkeep
-      - name: Check live project status and Discussions
+      - name: Check delivery evidence, issue, duplicate PRs and Discussions
         env:
           GH_TOKEN: ${{ secrets.PROTIUM_PROJECTS_READ }}
           EXPECTED_HEAD: ${{ env.HEAD_SHA }}

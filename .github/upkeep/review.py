@@ -18,7 +18,7 @@ user(login:"0xLeathery"){projectV2(number:%d){
  pageInfo{hasNextPage endCursor}
  nodes{isArchived updatedAt
  status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}
- content{... on DraftIssue{title body} ... on Issue{title body} ... on PullRequest{title body}}}
+ content{... on DraftIssue{title body} ... on Issue{title body url state} ... on PullRequest{title body}}}
 }}}"""
 THREADS = """
 repository(owner:"0xLeathery",name:"protium"){discussions(first:50,after:$cursor){
@@ -51,7 +51,7 @@ def pages(query, path):
         cursor = new
 
 
-def projects(only=None):
+def projects(only=None, issues=None):
     rows = {}
     for prefix, board in BOARDS.items():
         if only and prefix != only:
@@ -63,6 +63,8 @@ def projects(only=None):
             match = re.match(r"^\[(" + prefix + r"[1-9][0-9]*)\]", content.get("title", ""))
             if not match or match[1] in rows:
                 raise ValueError(f"Check missing or duplicate project keys on board {board}")
+            if issues is not None and content.get("state") == "OPEN":
+                issues[match[1]] = content["url"]
             rows[match[1]] = ((item["status"] or {}).get("name"), item["updatedAt"],
                               content["body"] or "")
     return rows
@@ -76,8 +78,12 @@ def field(body, name):
     return values[0]
 
 
-def check(body):
-    body = re.sub(r"<!--.*?(?:-->|$)", "", body or "", flags=re.S)
+def visible(body):
+    return re.sub(r"<!--.*?(?:-->|$)", "", body or "", flags=re.S)
+
+
+def check(body, pr=None):
+    body = visible(body)
     key = field(body, "Project")
     if not re.fullmatch(KEY, key):
         raise ValueError("Use a project key such as G1")
@@ -91,10 +97,60 @@ def check(body):
             raise ValueError("Discussion was not found")
     elif decision != "Roundup" and not re.fullmatch(r"(?:None|Planned) - \S.{8,}\S", decision):
         raise ValueError("Use Roundup, link a Protium discussion or give a reason after 'None - ' or 'Planned - '")
-    row = projects(key[0]).get(key)
+    issues = {}
+    row = projects(key[0], issues).get(key)
     if not row or row[0] != state:
         raise ValueError("Project key or status does not match the live board")
+    if pr is not None:
+        delivery(pr, key, issues.get(key))
     print(f"Verified {key} ({state}) and Discussions decision.")
+
+
+def open_pulls():
+    output = subprocess.check_output(
+        ["gh", "api", "--paginate", "--slurp", f"repos/{REPO}/pulls?state=open&per_page=100"],
+        timeout=120)
+    for page in json.loads(output):
+        yield from page
+
+
+def delivery(pr, key, issue_url, pulls=None):
+    body = visible(pr["body"])
+    if pr["state"] != "open" or pr["draft"] or field(body, "Status") != "Testing":
+        raise ValueError("Keep incomplete work on the issue. Submit a non-draft PR in Testing.")
+    closing = re.findall(r"(?im)^Closes #([1-9][0-9]*)[ \t]*\r?$", body)
+    if len(closing) != 1 or issue_url != f"https://github.com/{REPO}/issues/{closing[0]}":
+        raise ValueError("Use one Closes #NUMBER line for the open issue on the project board")
+    if len(re.findall(r"(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))\s+"
+                      r"(?:#|[\w.-]+/[\w.-]+#|https://github.com/)", body)) != 1:
+        raise ValueError("Only close the primary issue")
+    if re.search(r"(?im)^\s*(?:hold (?:merge|for verification)|keep this PR open pending)\b", body):
+        raise ValueError("Resolve outstanding verification before review")
+    evidence = field(body, "Verified")
+    if re.match(r"(?i)(?:pending|todo|tbd|not verified|awaiting|unverified)\b", evidence):
+        raise ValueError("Summarise the verified acceptance results")
+    for other in open_pulls() if pulls is None else pulls:
+        if other["number"] == pr["number"]:
+            continue
+        text = visible(other["body"])
+        if (re.search(rf"(?m)^Project:[ \t]*{key}[ \t]*\r?$", text)
+                or re.search(rf"(?im)^Closes #{closing[0]}\b", text)):
+            raise ValueError(f"Consolidate work with PR #{other['number']} and rerun the check")
+    print(f"Verified delivery metadata for {key} and issue #{closing[0]}.")
+
+
+def audit_delivery(rows, issues, pulls):
+    for key, (status, _, _) in rows.items():
+        if status in ACTIVE and key not in issues:
+            yield f"{key} needs an open project issue. Check the existing card before creating one."
+    for pr in pulls:
+        try:
+            key = field(visible(pr["body"]), "Project")
+            if key not in rows or rows[key][0] != "Testing":
+                raise ValueError("Project missing or no longer in Testing")
+            delivery(pr, key, issues.get(key), pulls)
+        except ValueError as error:
+            yield f"PR #{pr['number']} needs review: {error}"
 
 
 def review(rows, threads, now):
@@ -140,10 +196,18 @@ def recent_work(now):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--pr", type=int)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pr", type=int)
+    mode.add_argument("--prepare", type=argparse.FileType("r", encoding="utf-8"),
+                      help="Check a proposed PR body against live tasks before opening it")
     args = parser.parse_args()
     if os.getenv("GITHUB_ACTIONS") and not os.getenv("GH_TOKEN"):
         raise ValueError("Missing PROTIUM_PROJECTS_READ")
+    if args.prepare is not None:
+        with args.prepare as stream:
+            body = stream.read()
+        check(body, dict(number=None, state="open", draft=False, body=body))
+        return
     if args.pr is not None:
         if args.pr < 1:
             raise ValueError("Expected a positive PR number")
@@ -151,13 +215,15 @@ def main():
             ["gh", "api", f"repos/{REPO}/pulls/{args.pr}"], timeout=60))
         if os.getenv("EXPECTED_HEAD") and pr["head"]["sha"] != os.environ["EXPECTED_HEAD"]:
             raise ValueError("PR head changed")
-        check(pr["body"])
+        check(pr["body"], pr)
         return
-    rows = projects()
+    issues = {}
+    rows = projects(issues=issues)
     threads = list(pages(THREADS, ("repository", "discussions")))
     print(f"Reviewed {len(rows)} items on four boards and {len(threads)} discussions.")
     now = dt.datetime.now(dt.timezone.utc)
     findings = list(review(rows, threads, now))
+    findings.extend(audit_delivery(rows, issues, list(open_pulls())))
     for note in recent_work(now):
         print("- " + note)
     if os.getenv("TOKEN_EXPIRY"):
