@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Steam Play on the Mac: Windows games that Mac Steam installed, played from Steam's library.
 
+    macos/steamplay benchmark APP [--json]  compare the last two recorded runs locally
     macos/steamplay compatibility summary APP [--json]  review the last imported observation
     macos/steamplay compatibility compare --baseline VERSION --candidate VERSION [--app APP] [--synthetic] [--json]
     macos/steamplay compatibility intelligence [--app APP] [--version VERSION] [--synthetic] [--json]
@@ -4877,6 +4878,148 @@ def results():
     return out
 
 
+def benchmark_runs(appid):
+    """Use append order, not timestamps. Never substitute an older successful
+    run for a failed attempt or silently skip an unreadable history line."""
+    from collections import deque
+    runs = deque(maxlen=2)
+    try:
+        with open(RESULTS, encoding="utf-8") as history:
+            for line in history:
+                entry = json.loads(line)
+                if not isinstance(entry, dict) or type(entry.get("app")) is not int:
+                    raise ValueError()
+                if entry["app"] == appid and entry.get("by") == "run":
+                    runs.append(entry)
+    except FileNotFoundError:
+        pass
+    except (ValueError, RecursionError):
+        raise SystemExit("Run history is incomplete or invalid. Retry after recording finishes.") from None
+    except OSError:
+        raise SystemExit("Could not read the local run history.") from None
+    if not runs:
+        raise SystemExit("No recorded runs for this game yet.")
+    return list(runs)
+
+
+def benchmark_sample(entry):
+    """Allowlist the summary. Logs, executable names, paths and env values
+    are private. A process summary can belong to a helper without frames."""
+    import math
+
+    def number(value):
+        return ((type(value) is int and 0 <= value < 2**63)
+                or (type(value) is float and math.isfinite(value) and value >= 0))
+
+    settings = entry.get("settings")
+    settings = settings if isinstance(settings, dict) else {}
+    debug = settings.get("winedebug")
+    logging = ("detailed" if debug == DETAILED_LOG else
+               "standard" if debug == "+loaddll,+msgbox" else "unknown")
+    env = settings.get("env")
+    end = entry.get("end")
+    seconds = entry.get("seconds")
+    sample = {"protium": entry.get("protium") if version_key(entry.get("protium")) else None,
+              "recorded_end": end if end in ("ended", "abort", "crash", "hang") else None,
+              "session_seconds": seconds if type(seconds) is int and number(seconds) else None,
+              "preflight": entry.get("compat_preflight") is True,
+              "display_default": settings.get("hud") is False and settings.get("retina") == "auto",
+              "shaders_compiled": None, "shader_wait_ms": None,
+              "logging": logging, "custom_env": bool(env) if isinstance(env, list) else None,
+              "frames": None, "peak_sampled_memory_mb": None}
+    frames = entry.get("frames")
+    if not isinstance(frames, dict) or frames.get("api") not in ("dxgi", "vulkan", "opengl"):
+        return sample
+    count, slow, duration = (frames.get(k) for k in ("count", "slow", "seconds"))
+    times = [frames.get(k) for k in ("median", "p95", "p99", "worst")]
+    if (not all(type(x) is int and number(x) for x in (count, slow, duration))
+            or not count or slow > count or not all(map(number, times)) or times != sorted(times)):
+        return sample
+    sample["frames"] = {"api": frames["api"], "count": count, "seconds": duration,
+                        "median_ms": times[0], "p95_ms": times[1], "p99_ms": times[2],
+                        "worst_ms": times[3], "over_50_ms": slow,
+                        "slow_per_minute": round(60 * slow / duration, 2) if duration else None}
+    # Shader totals come from the matching recorder summary. Missing counters
+    # (common for Vulkan) are not evidence that no compilation took place.
+    perf = entry.get("perf")
+    if isinstance(perf, dict) and type(perf.get("frames")) is int and perf["frames"] == count:
+        shaders, wait = perf.get("shaders_compiled"), perf.get("shader_wait_ms")
+        if type(shaders) is int and number(shaders) and number(wait):
+            sample.update(shaders_compiled=shaders, shader_wait_ms=wait)
+    process = entry.get("process")
+    if isinstance(process, dict) and frames.get("program") and process.get("program") == frames["program"]:
+        peak = process.get("memory_mb_most")
+        if number(peak) and peak > 0:
+            sample["peak_sampled_memory_mb"] = peak
+    return sample
+
+
+def cmd_benchmark(appid, as_json):
+    entries = benchmark_runs(appid)
+    runs = [benchmark_sample(entry) for entry in entries]
+    # Old records cannot prove matching scenes, builds or cache state. Even
+    # an "ended" wrapper and many presents do not prove a playable game.
+    reasons = []
+    if len(runs) < 2:
+        reasons.append("single_run")
+    if any(r["session_seconds"] is None for r in runs):
+        reasons.append("unknown_duration")
+    # Use the same short-session boundary as the existing game report.
+    if any(r["session_seconds"] is not None and r["session_seconds"] < 90 for r in runs):
+        reasons.append("short_session")
+    if any(r["preflight"] for r in runs):
+        reasons.append("preflight_failure")
+    if any(r["recorded_end"] != "ended" for r in runs):
+        reasons.append("failed_or_unknown_end")
+    if any(not r["frames"] or not r["frames"]["seconds"] for r in runs):
+        reasons.append("missing_or_invalid_timings")
+    state = "incomplete" if reasons else "descriptive_only"
+    if any(not r["display_default"] for r in runs):
+        reasons.append("display_override_or_unknown")
+    if any(r["logging"] != "standard" for r in runs):
+        reasons.append("nonstandard_or_unknown_logging")
+    if any(r["custom_env"] is not False for r in runs):
+        reasons.append("custom_or_unknown_settings")
+    if len(runs) == 2:
+        if runs[0]["protium"] != runs[1]["protium"]:
+            reasons.append("different_versions")
+        if all(r["frames"] for r in runs) and runs[0]["frames"]["api"] != runs[1]["frames"]["api"]:
+            reasons.append("different_apis")
+        if entries[0].get("settings") != entries[1].get("settings"):
+            reasons.append("different_settings")
+    report = {"app": appid, "comparison": state, "runs": runs, "flags": reasons,
+              "unverified": ["game_build", "runtime", "hardware", "resolution", "scene",
+                             "cache_state", "visible_output", "gameplay", "game_exit"]}
+    if as_json:
+        print(json.dumps(report, indent=2, allow_nan=False))
+        return
+    print("App %d, %s. Oldest recorded run first. No performance verdict." % (appid, state))
+    if reasons:
+        print("Flags: " + ", ".join(reasons))
+    print("Unverified: " + ", ".join(report["unverified"]))
+    for i, run in enumerate(runs, 1):
+        print("Run %d: Protium %s, recorded end %s, logging %s" %
+              (i, run["protium"] or "unknown", run["recorded_end"] or "unknown", run["logging"]))
+        duration = run["session_seconds"]
+        print("  Session: %s. Custom environment: %s." %
+              ("%d s" % duration if duration is not None else "unknown",
+               {True: "yes", False: "no", None: "unknown"}[run["custom_env"]]))
+        f = run["frames"]
+        if not f:
+            print("  Frame timings unavailable.")
+            continue
+        print("  {api}: {count} frames in {seconds} s. Median {median_ms} ms, p95 {p95_ms} ms, "
+              "p99 {p99_ms} ms, worst {worst_ms} ms.".format(**f))
+        if run["shaders_compiled"] is None:
+            print("  Shader measurements unavailable.")
+        else:
+            print("  Shaders compiled: {shaders_compiled}. Draw wait: {shader_wait_ms} ms.".format(**run))
+        rate = f["slow_per_minute"]
+        print("  Frames over 50 ms: %d (%s per minute). Peak sampled memory: %s MB." %
+              (f["over_50_ms"], rate if rate is not None else "unknown",
+               run["peak_sampled_memory_mb"] or "unknown"))
+
+
 def add_result(entry):
     os.makedirs(HOME_DIR, exist_ok=True)
     with open(RESULTS, "a") as f:
@@ -6265,6 +6408,10 @@ def cmd_survey(args):
 
 
 def main(argv):
+    if argv[:1] == ["benchmark"]:
+        if len(argv) not in (2, 3) or argv[2:] not in ([], ["--json"]) or not re.fullmatch(r"[1-9][0-9]{0,9}", argv[1]):
+            raise SystemExit("Usage: steamplay benchmark APP [--json]")
+        return cmd_benchmark(int(argv[1]), len(argv) == 3)
     if len(argv) > 1 and argv[0] == "compatibility" and argv[1] in (
             "import", "profile", "history", "evidence", "validate", "intelligence", "compare", "summary"):
         import runpy
@@ -6776,6 +6923,9 @@ def run(argv):
     except (KeyboardInterrupt, BrokenPipeError):
         raise
     except Exception as e:
+        if argv[:1] == ["benchmark"]:
+            # Even unexpected failures must not persist private arguments or history.
+            raise SystemExit("Could not compare local run history.") from None
         if isinstance(e, CachePending) and os.path.lexists(cache_paths()[1]):
             sys.exit(str(e))
         if argv[:1] == ["fingerprint"]:

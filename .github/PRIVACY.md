@@ -4,6 +4,25 @@ Protium has no analytics service, automatic crash uploader or Protium account.
 **Diagnostics** creates a local file. How **Report a problem** shares information
 depends on your version.
 
+## Local performance history
+
+The game recorder keeps run summaries and player ratings in
+`~/Library/Application Support/SteamPlay/results.jsonl`. Summaries can include
+the Steam app ID, time, duration, Protium version, graphics libraries, outcome,
+frame timing, process and audio statistics, display and logging options and
+custom game settings. Custom values can contain personal paths or secrets.
+The recorder appends summaries without a fixed expiry. It keeps up to 100
+detailed timing files per game under `runs/` in the same folder.
+
+From a checkout, `macos/steamplay benchmark APP` reads that history locally
+and prints the last two recorded runs for the supplied Steam app ID.
+`--json` prints a structured summary. It includes the app ID, Protium
+version, session duration and outcome, frame timings, graphics API, sampled
+memory, shader totals and draw wait time where available. It flags display
+overrides, logging and custom settings without printing raw settings,
+program names, player notes or paths. The command does not start the game, capture images, write a report
+or send data anywhere. Review terminal output before sharing it.
+
 ## Before you report a game
 
 Use the [manual game report](https://github.com/0xLeathery/protium/issues/new?template=game-report.md)

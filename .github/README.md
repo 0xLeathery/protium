@@ -273,6 +273,10 @@ With Steam closed, `macos/steamplay prefer <app id> proton` selects the Windows 
 
 </details>
 
+From a checkout, run `macos/steamplay benchmark <app id>` to
+[compare the last two recorded Steam sessions](../macos/tests/COMPATIBILITY.md#compare-two-recorded-sessions-locally)
+without launching the game or sending data.
+
 See [Contributing](CONTRIBUTING.md) for tests and pull requests, and
 [macos/tests](../macos/tests) for the checks used to verify the port.
 

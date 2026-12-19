@@ -9,6 +9,31 @@ These estimated milestones assume a dedicated test Mac, an isolated Steam accoun
 5. **Fix a shared compatibility problem.** Runtime engineering prioritizes a failure reproduced across titles, isolates the responsible component and adds a regression test. **Week 5** delivers a candidate fix with before-and-after results for two affected titles and one unaffected control, or records what evidence is still missing.
 6. **Bring testing and recovery into Protium.** App engineering and design show the failed stage, likely cause and selected settings in the interface. Let users review diagnostics, restore previous settings and retry. **Week 6** delivers an in-app walkthrough from a simulated failure through recovery and a successful rerun.
 
+## Compare two recorded sessions locally
+
+Run `macos/steamplay benchmark 5283790` or add `--json`. Replace the number
+with the Steam app ID. Records are shown in append order, older first.
+This is a read-only view of the existing [local history](../../.github/PRIVACY.md#local-performance-history).
+
+- `incomplete` means there are fewer than two runs, a recorded failure,
+  a missing duration, a session under 90 seconds or missing or invalid
+  frame timings. The 90-second rule matches the game report. It cannot
+  distinguish quitting early from a silent crash. A launch that never reached the recorder
+  may be absent. Empty or unreadable history produces an error.
+- `descriptive_only` means both recordings have frame data. Check the flags
+  for setting, version, logging or graphics API differences. The current records
+  cannot establish matched scenes, identical runtime binaries or cache state.
+- A recorded end of `ended` only means the recorder detected no classified
+  failure. It does not verify a successful game exit, visible output or controls.
+  The slow-frame rate counts frames over 50 ms per minute of measured frames.
+- Inspect the worst frame even when the median looks fast. The report repeats
+  recorded percentiles and cannot tell whether a stall occurred during loading,
+  gameplay or shader compilation. Shader totals and cumulative draw waits come
+  from the matching recorder summary. Missing counters show as unavailable
+  (`null` in JSON). Zero means the recorder actually reported zero.
+- Treat detailed logging, custom settings and display overrides as separate
+  conditions. No result establishes a speed-up or a release decision.
+
 ## Versioned local profiles
 
 Only an explicit import writes the local SQLite store. The launcher, recorder
