@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Steam Play on the Mac: Windows games that Mac Steam installed, played from Steam's library.
 
+    macos/steamplay shaders APP status|manual|resume|pause   check or request local preparation
+    macos/steamplay shaders APP save AUTO LAUNCH GAME_AUTO GAME_LAUNCH
     macos/steamplay benchmark APP [--json]  compare the last two recorded runs locally
     macos/steamplay compatibility summary APP [--json]  review the last imported observation
     macos/steamplay compatibility compare --baseline VERSION --candidate VERSION [--app APP] [--synthetic] [--json]
@@ -4540,8 +4542,19 @@ def window_state():
     return state
 
 
+def shader_controls():
+    import runpy
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compat", "shader_controls.py")
+    return runpy.run_path(path)
+
+
 def cmd_app_state():
-    print(json.dumps(window_state(), indent=1, sort_keys=True))
+    state = window_state()
+    try:
+        shader_controls()["annotate"](globals(), state["games"])
+    except (OSError, ValueError, ImportError, SyntaxError):
+        pass  # An older copy can lack the optional controls.
+    print(json.dumps(state, indent=1, sort_keys=True))
     return 0
 
 
@@ -6408,6 +6421,11 @@ def cmd_survey(args):
 
 
 def main(argv):
+    if argv[:1] == ["shaders"]:
+        try:
+            return shader_controls()["command"](globals(), argv[1:])
+        except (OSError, ValueError, ImportError, SyntaxError, KeyError):
+            stop("Couldn’t check shader preparation or save preferences. You can still play.")
     if argv[:1] == ["benchmark"]:
         if len(argv) not in (2, 3) or argv[2:] not in ([], ["--json"]) or not re.fullmatch(r"[1-9][0-9]{0,9}", argv[1]):
             raise SystemExit("Usage: steamplay benchmark APP [--json]")

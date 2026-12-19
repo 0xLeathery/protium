@@ -12,6 +12,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Added
 
+- In Games, choose **Shaders…** to set a default launch preference or change it
+  for one game. No games support preparation yet. You can still play as usual.
 - From a source checkout, compare the last two recorded Steam sessions with
   `macos/steamplay benchmark <app id>`. See long stalls alongside typical frame
   times and check for missing measurements without starting the game again.

@@ -247,6 +247,19 @@ fi
 compat=${STEAM_COMPAT_DATA_PATH:-"$library/steamapps/compatdata/$appid"}
 prefix="$compat/pfx"
 [ -n "$logfile" ] || start_log "$compat"
+# Only the worker can confirm unfinished work. A missing or broken worker
+# must never prevent Steam from continuing down the normal launch path.
+if [ -s "$SCRIPT_DIR/shader-apps.txt" ] && grep -Fqx -- "$appid" "$SCRIPT_DIR/shader-apps.txt"; then
+    if shader_note=$("$PROTIUM_PYTHON" -IB "$SCRIPT_DIR/steamplay" shaders "$appid" launch 2>/dev/null); then
+        if [ "$shader_note" = "launch-already-pending" ]; then
+            log "Another launch is already waiting for shader preparation."
+            exit 0
+        fi
+        log "$shader_note"
+    else
+        log "Shader preparation unavailable. Continuing normal launch."
+    fi
+fi
 # A missing runtime must leave a fresh launch eligible for an approved retry.
 mkdir -p "$compat"
 if [ "$offer_recovery" = 1 ]; then

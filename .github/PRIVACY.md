@@ -4,6 +4,23 @@ Protium has no analytics service, automatic crash uploader or Protium account.
 **Diagnostics** creates a local file. How **Report a problem** shares information
 depends on your version.
 
+## Shader preparation controls
+
+Games → Shaders stores your automatic preparation and launch choices in
+`~/Library/Application Support/SteamPlay/shader-settings.json`. The file
+holds global defaults and overrides keyed by Steam app ID. Choose **Use
+global setting** for both game options to remove an override. One-time
+Play Now, Wait, Prepare and Resume choices do not change these preferences.
+
+The window and menu use the local app ID and install folder to check for
+available inputs. For supported games the launcher checks pending work,
+reported completion and pause reasons, running-game markers and power
+source. A per-game `shader-launch-APP.lock` file prevents duplicate waits.
+The lock holds no contents. It and your preferences stay until you remove
+them with Protium and games closed. Protium may write a brief preparation
+outcome to the existing game launch log. These controls do not record input
+events, capture images or upload information.
+
 ## Local performance history
 
 The game recorder keeps run summaries and player ratings in
