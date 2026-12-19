@@ -1,0 +1,7 @@
+#!/bin/sh
+# Advisory only. Never run code from the current branch or contact GitHub.
+set -eu
+if ! head -n 1 "$1" | grep -Eq '\[[GCAR][1-9][0-9]*\]'; then
+    echo 'Protium: include the project key in the subject, e.g. [G1].' >&2
+fi
+echo 'Protium: review project status and related Discussions before handover.' >&2

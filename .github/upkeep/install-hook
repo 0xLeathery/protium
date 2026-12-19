@@ -1,0 +1,17 @@
+#!/bin/sh
+# This Mac's shared commit-msg hook delegates to the common Git directory.
+set -eu
+target="$(git rev-parse --git-common-dir)/hooks/commit-msg"
+source="$(dirname "$0")/commit-msg"
+mkdir -p "$(dirname "$target")"
+if [ -e "$target" ] || [ -L "$target" ]; then
+    if [ -x "$target" ] && cmp -s "$source" "$target"; then exit 0; fi
+    echo "Existing hook at $target. Leave it intact and arrange delegation." >&2
+    exit 1
+fi
+# Install atomically, refusing to overwrite another installer.
+tmp=$(mktemp "$target.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cp "$source" "$tmp"
+chmod 755 "$tmp"
+ln "$tmp" "$target"
