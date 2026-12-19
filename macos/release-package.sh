@@ -11,9 +11,11 @@ build_window() {
 copy_steamplay() {
     log "the Steam Play scripts"
     local f
-    for f in steamplay steamplay-launch steamplay-run.sh; do
+    for f in steamplay steamplay-launch steamplay-run.sh shader_worker.py; do
         cp "$SCRIPT_DIR/$f" "$C/Resources/steamplay/$f"
     done
+    # Empty registry keeps the Steam launch path free of preparation work.
+    python3 -IB "$C/Resources/steamplay/shader_worker.py" --package-index
     rsync -a --exclude .DS_Store "$SCRIPT_DIR/steamplay-tools" "$SCRIPT_DIR/compat" "$C/Resources/steamplay/"
     # what "steamplay version" answers with, and the app compares the newest release to
     echo "$VERSION" >"$C/Resources/steamplay/VERSION"
