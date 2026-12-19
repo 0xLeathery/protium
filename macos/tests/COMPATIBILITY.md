@@ -9,6 +9,11 @@ These estimated milestones assume a dedicated test Mac, an isolated Steam accoun
 5. **Fix a shared compatibility problem.** Runtime engineering prioritizes a failure reproduced across titles, isolates the responsible component and adds a regression test. **Week 5** delivers a candidate fix with before-and-after results for two affected titles and one unaffected control, or records what evidence is still missing.
 6. **Bring testing and recovery into Protium.** App engineering and design show the failed stage, likely cause and selected settings in the interface. Let users review diagnostics, restore previous settings and retry. **Week 6** delivers an in-app walkthrough from a simulated failure through recovery and a successful rerun.
 
+## Match session conditions before comparing timings
+
+Use the [comparison matrix](MATRIX.md) to check a repeat or a recorder overhead
+pair. It requires tester evidence and leaves unknown conditions incomplete.
+
 ## Compare two recorded sessions locally
 
 Run `macos/steamplay benchmark 5283790` or add `--json`. Replace the number
