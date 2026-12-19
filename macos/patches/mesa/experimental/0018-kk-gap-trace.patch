@@ -1,0 +1,59 @@
+From: Protium
+Subject: [PATCH] kk: Time displayed frames and slow pipeline calls on macOS
+
+Opt in with KK_GAP_TRACE=1 and nonzero KK_COMPILE_STATS and
+KK_PRESENT_STATS intervals on the experimental driver after 0016.
+Only record pipeline calls of one millisecond or more. Use system uptime
+in microseconds to align completed calls with Metal presentation times.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 8245f95..1daf87e 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -38,6 +38,7 @@
+ #include "util/mesa-blake3.h"
+ #include "util/os_misc.h"
+ #include "util/os_time.h"
++#include <time.h>
+ #include "util/simple_mtx.h"
+ #include "util/u_atomic.h"
+
+@@ -2297,6 +2298,17 @@ kk_compile_stats_note(bool render, int64_t start_ns, double refused_seconds)
+ {
+    int64_t now = os_time_get_nano();
+    double seconds = (now - start_ns) / 1e9;
++#if defined(__APPLE__)
++   if (now - start_ns >= 1000000) {
++      const char *trace = os_get_option("KK_GAP_TRACE");
++      if (trace && strcmp(trace, "1") == 0) {
++         uint64_t end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++         fprintf(stderr, "G7 pipeline %c %llu %llu\n", render ? 'R' : 'C',
++                 (unsigned long long)(end / 1000),
++                 (unsigned long long)((now - start_ns) / 1000));
++      }
++   }
++#endif
+
+    simple_mtx_lock(&kk_compile_stats.mutex);
+    kk_compile_counts_add(&kk_compile_stats.line, render, seconds,
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index 199f5b7..9103fd1 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -446,6 +446,14 @@ wsi_metal_stats_note_presented(void *drawable, double queued_time,
+       return;
+
+    simple_mtx_lock(&wsi_metal_stats.mutex);
++   static int trace_enabled = -1;
++   if (trace_enabled < 0) {
++      const char *trace = os_get_option("KK_GAP_TRACE");
++      trace_enabled = trace && strcmp(trace, "1") == 0;
++   }
++   if (trace_enabled)
++      fprintf(stderr, "G7 shown %llu\n",
++              (unsigned long long)(presented_time * 1000000.0));
+    const double to_screen = presented_time - queued_time;
+    wsi_metal_stats.to_screen += to_screen;
+    wsi_metal_stats.to_screen_max = MAX2(wsi_metal_stats.to_screen_max, to_screen);

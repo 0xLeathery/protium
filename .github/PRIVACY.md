@@ -4,6 +4,17 @@ Protium has no analytics service, automatic crash uploader or Protium account.
 **Diagnostics** creates a local file. How **Report a problem** shares information
 depends on your version.
 
+## Experimental 007 display timing
+
+With the optional 0018 driver patch and timing switches described in
+[007 display gaps](../macos/tests/007_STALLS.md), the local launch log
+includes Metal display timestamps, pipeline types, end times and durations
+in microseconds. These records rotate with the launch logs. Disable the
+switches to stop recording. The local analyser reads a supplied log and
+prints relative gap and overlap timings and counts. It captures no images,
+records no input and uploads nothing. Check any logs before sharing.
+Saved terminal output remains until you remove it.
+
 ## Local performance history
 
 The game recorder keeps run summaries and player ratings in
