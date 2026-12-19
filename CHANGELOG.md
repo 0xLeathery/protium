@@ -10,6 +10,15 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-19
+
+Protium can now set up Steam and find games when Steam splits its library cache
+across multiple files. If the library is updating, wait for the message to clear
+before trying setup or changing a game’s build again.
+
+After updating, check **Status** before opening Steam. If Protium asks you to
+sign out of macOS, sign back in and check the helper again.
+
 ### Added
 
 - Games can suggest testing newer OpenGL after two matching recorded failures. It explains how to undo the change and leaves your settings alone.
@@ -66,6 +75,12 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 - Opening the GitHub issue form used to include game settings and Mac details in the
   address before you submitted the issue. The address now contains no report data.
+
+### Verification
+
+Setup was tested on copies of both Steam library formats. We haven’t verified
+an in-place upgrade from beta.3 on a player’s Mac or a Windows game launch,
+exit and relaunch with the new Steam cache.
 
 ## [0.7.2] - 2026-12-13
 
@@ -630,7 +645,8 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
 - `steamplay discover` ranks the games in your library by how likely they are to work, and says
   why.
 
-[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.2...macos-port
+[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.3...macos-port
+[0.7.3]: https://github.com/0xLeathery/protium/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/0xLeathery/protium/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/0xLeathery/protium/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/0xLeathery/protium/compare/v0.6.2...v0.7.0
