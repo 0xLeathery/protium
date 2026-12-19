@@ -79,3 +79,33 @@ and uninstrumented runs. Check launch time, first use, frame gaps, p99,
 pressure, failures and visual correctness. Game memory alone cannot
 establish compiler memory. A smaller active count alone is insufficient
 to recommend a limit. See [privacy](../../.github/PRIVACY.md).
+
+## Separate trial for retained source buffers
+
+Patch 0020 is independent of the admission limit. The Metal source builder
+doubles capacity as it appends text. After the last append, `KK_TRIM_MSL=1`
+asks Mesa's allocator to resize the completed string to its length plus
+the terminating byte. Failed resizes leave the original allocation intact.
+The patch adds no driver logging. Remove the option and restart to disable
+it. Deserialised source from disk already uses the recorded string size.
+
+To include the patch in the disposable build above, copy
+`macos/patches/mesa/experimental/0020-kk-trim-msl.patch` alongside
+0019 before running the build script. To test the helper separately,
+use a source tree through 0019 **without** 0020 and its matching build.
+
+```sh
+macos/tests/check-msl-trim.sh "$BUILD_ROOT/mesa-src" "$BUILD_ROOT/mesa-build/driver"
+```
+
+The check applies 0020 in a temporary directory and links Mesa's existing
+utility libraries. Eight synthetic strings cover empty, exact fit and
+growth boundaries. The check compares every byte after ownership transfer,
+including the terminator, and exercises forced relocation, allocation
+failure and real resizing. It prints the sum of buffer capacities. The
+inputs deliberately favour spare capacity. Allocator rounding, retained
+pages and compiler memory can make actual savings much smaller.
+
+For the game trial, hold the compilation limit constant. Compare paired
+fresh-cache launches and repeat separately with warm caches. Verify output,
+peak memory and time to first use before drawing a conclusion.

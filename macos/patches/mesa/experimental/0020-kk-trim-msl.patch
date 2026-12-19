@@ -1,0 +1,59 @@
+LOCAL TO THIS PORT, NOT FOR MESA.
+From: Protium
+Subject: [PATCH] kk: Trim spare capacity from completed Metal source on request
+
+Opt in with KK_TRIM_MSL=1. Preserve the terminator, allocation owner and
+original buffer on allocation failure. Leave shader cache contents alone.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/compiler/kk_trim_msl.h b/src/kosmickrisp/compiler/kk_trim_msl.h
+new file mode 100644
+--- /dev/null
++++ b/src/kosmickrisp/compiler/kk_trim_msl.h
+@@ -0,0 +1,26 @@
++/* SPDX-License-Identifier: MIT */
++#pragma once
++
++#include "util/os_misc.h"
++#include "util/string_buffer.h"
++
++/* Final append is complete. The string still belongs to text until
++ * nir_to_msl transfers it to the caller. Retain the original on failure.
++ */
++static inline void
++kk_trim_msl(struct _mesa_string_buffer *text)
++{
++   const char *option = os_get_option("KK_TRIM_MSL");
++   if (!option || strcmp(option, "1") != 0)
++      return;
++
++   if (text->length >= text->capacity || text->length + 1 == text->capacity)
++      return;
++
++   const uint32_t bytes = text->length + 1;
++   char *trimmed = reralloc_array_size(text, text->buf, sizeof(char), bytes);
++   if (trimmed) {
++      text->buf = trimmed;
++      text->capacity = bytes;
++   }
++}
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+--- a/src/kosmickrisp/compiler/nir_to_msl.c
++++ b/src/kosmickrisp/compiler/nir_to_msl.c
+@@ -5,6 +5,7 @@
+  */
+
+ #include "nir_to_msl.h"
++#include "kk_trim_msl.h"
+ #include "msl_private.h"
+ #include "nir.h"
+ #include "nir_builder.h"
+@@ -3058,6 +3059,7 @@
+    emit_output_return(&ctx, shader);
+    ctx.indentlevel--;
+    P(&ctx, "}\n");
++   kk_trim_msl(ctx.text);
+    char *ret = ctx.text->buf;
+    _mesa_hash_table_destroy(ctx.types, NULL);
+    ralloc_steal(options->mem_ctx, ctx.text->buf);

@@ -178,6 +178,10 @@ logs and Steam launch logs can retain these lines until cleared, rotated
 or deleted. Review copies and diagnostics before sharing. Remove both
 variables and restart to stop these measurements.
 
+The optional `KK_TRIM_MSL=1` setting changes memory allocation only.
+Its separate local test prints synthetic test modes and buffer capacities.
+It removes its temporary files on exit and reads no game data.
+
 ## Compatibility tools and exports
 
 - To estimate compatibility, local scans inspect directories and executable
