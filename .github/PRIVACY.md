@@ -23,6 +23,15 @@ overrides, logging and custom settings without printing raw settings,
 program names, player notes or paths. The command does not start the game, capture images, write a report
 or send data anywhere. Review terminal output before sharing it.
 
+The optional [comparison matrix](../macos/tests/MATRIX.md) reads supplied JSON
+in memory. It checks session labels, app and build, runtime, graphics path,
+Mac and display configuration, settings reference, timing method, monitoring,
+scene, phase, cache, duration, outcome and tester confirmations. It prints
+differences and missing or excluded fields. With `--passive` it also prints a
+partial template from the benchmark. It does not inspect your Mac, upload or
+save rows. Your terminal and any files you save may retain these details until
+cleared. Use anonymous labels and keep the working files private.
+
 ## Before you report a game
 
 Use the [manual game report](https://github.com/0xLeathery/protium/issues/new?template=game-report.md)
