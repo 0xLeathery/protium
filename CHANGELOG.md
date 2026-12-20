@@ -10,6 +10,11 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Changed
+
+- Diagnostics distinguishes overlapping Steam library caches from missing,
+  extra or non-regular files and shows counts for split libraries that fail this check.
+
 ### Fixed
 
 - Steam setup and Repair now read split library files with longer app summaries.

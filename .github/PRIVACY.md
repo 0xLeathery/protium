@@ -41,8 +41,9 @@ uploading it. The file can include the following information.
 
 - Protium's version and the last cached update result, your Mac's hardware, macOS build,
   display resolutions and full-resolution setting.
-- Steam setup, missing setup files, the compatibility tools, the background helper and the
-  installed games with their selected versions.
+- Steam setup, missing setup files, counts of missing or unexpected Steam library
+  cache files, the compatibility tools, the background helper and the installed
+  games with their selected versions.
 - Up to eight recent Steam launches, including arguments and exit information, and summaries
   of up to eight Protium runs.
 - Recent setup and error logs, plus names of recent crash reports and dump files.

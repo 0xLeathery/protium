@@ -608,6 +608,30 @@ def cache_shard(d, number, apps):
         raise ValueError("incomplete AppInfo V42 index")
 
 
+def cache_layout_problem(snapshot):
+    """Describe the rejected snapshot without recording paths or assuming absent shards are empty."""
+    single, directory, shards = snapshot
+    if single and directory:
+        return "overlapping AppInfo layouts (both appinfo.vdf and appinfo/ present)"
+    if single:
+        return "AppInfo appinfo.vdf is not a regular file"
+    if not directory:
+        return "neither AppInfo layout present"
+    if not stat.S_ISDIR(directory[0]):
+        return "AppInfo appinfo/ is not a directory"
+    expected = {"appinfo_%02x.vdf" % i for i in range(256)}
+    regular = invalid = extra = 0
+    for name, stamp in shards:
+        if name not in expected:
+            extra += 1
+        elif stamp and stat.S_ISREG(stamp[0]):
+            regular += 1
+        elif stamp:
+            invalid += 1
+    return ("AppInfo V42 shards: %d/256 regular, %d missing, %d non-regular, %d extra appinfo_ entries"
+            % (regular, len(expected) - regular - invalid, invalid, extra))
+
+
 def app_cache():
     """Return metadata only from one complete, unchanged Steam cache."""
     legacy, folder = cache_paths()
@@ -621,11 +645,11 @@ def app_cache():
         elif directory and not single and len(shards) == 256:
             for number, (name, stamp) in enumerate(shards):
                 if name != "appinfo_%02x.vdf" % number or not stamp or not stat.S_ISREG(stamp[0]):
-                    raise ValueError("unexpected AppInfo shard")
+                    raise ValueError(cache_layout_problem(before))
                 with open(os.path.join(folder, name), "rb") as f:
                     cache_shard(f.read(), number, apps)
         else:
-            raise ValueError("missing, incomplete or overlapping AppInfo layouts")
+            raise ValueError(cache_layout_problem(before))
         if not apps or cache_stamp() != before:
             raise ValueError("AppInfo is empty or changed while reading")
     except (OSError, ValueError, IndexError, KeyError, struct.error, AttributeError, TypeError, RecursionError) as e:
@@ -6681,6 +6705,9 @@ def cmd_diagnose():
         loaded = subprocess.run(["/bin/launchctl", "print", "gui/%d/%s" % (os.getuid(), GUARD_LABEL)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
         missing = steam_missing() if os.path.isdir(STEAM_ROOT) else []
+        # steam_missing uses the old name as a marker when neither format is available.
+        missing = ["appcache/appinfo.vdf or appcache/appinfo/" if item == "appcache/appinfo.vdf" else item
+                   for item in missing]
         ready = steam_ready()
         if ready is None:
             try:

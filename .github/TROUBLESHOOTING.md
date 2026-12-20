@@ -28,6 +28,13 @@ If the failure is hard to reproduce, [save the log](#capture-a-useful-log) befor
 4. Click **Status**. If setup succeeded, reopen Steam and check the game's library page.
    If setup still fails, **Diagnostics** lists the Steam files Protium couldn't find.
 
+If the library warning persists after Steam quits, check the `ready for setup` line
+in **Diagnostics**. Steam can use a single file or a folder of smaller files
+(shards). A missing single file is normal when Steam uses the folder. Leave both
+in place. If setup still waits, share just that line, the Steam client version
+and the counts from the latest `ThreadedReadShards` line in Steam's
+`logs/appinfo_log.txt` if available. Review the text for private details first.
+
 If Protium cannot verify Steam's tools, Windows installations may be at risk.
 Quit Steam normally. Check **Status** and your build choices before **Repair**.
 The updated helper warns and leaves Steam alone. An older helper can still close and

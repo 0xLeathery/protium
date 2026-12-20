@@ -117,6 +117,42 @@ class AppInfo(unittest.TestCase):
                 with self.assertRaises(self.sp.CachePending):
                     self.sp.app_cache()
 
+    def test_rejected_layout_counts_do_not_reveal_names_or_change_settings(self):
+        sp = self.sp
+        original = self.config.read_bytes()
+        choices = Path(sp.CHOICES)
+        choices.parent.mkdir(exist_ok=True)
+        choices.write_text('{"42":"proton"}')
+
+        def rejected(detail):
+            for args in (["setup", "--check"], ["setup"], ["prefer", "42", "native"]):
+                with self.subTest(args=args, detail=detail), self.assertRaises(sp.CachePending) as caught:
+                    sp.main(args)
+                self.assertIn(detail, str(caught.exception.__cause__))
+                self.assertNotIn("personal", str(caught.exception.__cause__))
+                self.assertEqual(self.config.read_bytes(), original)
+                self.assertEqual(choices.read_text(), '{"42":"proton"}')
+                self.assertFalse(any(os.path.exists(path) for path in sp.SWITCH_FILES))
+
+        self.old.write_bytes(legacy())
+        rejected("overlapping AppInfo layouts")
+        self.old.unlink()
+        extra = self.part.with_name("appinfo_personal.tmp")
+        extra.touch()
+        rejected("256/256 regular, 0 missing, 0 non-regular, 1 extra")
+        empty = self.part.with_name("appinfo_00.vdf")
+        empty.unlink()
+        rejected("255/256 regular, 1 missing, 0 non-regular, 1 extra")
+        extra.unlink()
+        # An omitted empty shard cannot be distinguished from lost records by file count.
+        rejected("255/256 regular, 1 missing, 0 non-regular, 0 extra")
+        empty.symlink_to(self.part)
+        rejected("255/256 regular, 0 missing, 1 non-regular, 0 extra")
+        empty.unlink()
+        empty.write_bytes(shard(0))
+        self.part.unlink()
+        rejected("255/256 regular, 1 missing, 0 non-regular, 0 extra")
+
     def test_bad_shard_never_returns_a_partial_library(self):
         data = self.part.read_bytes()
         for broken in (data[:20], data[:-1], shard(43, GAME), shard(42, GAME, offset=1),
