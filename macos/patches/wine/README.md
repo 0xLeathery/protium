@@ -26,4 +26,5 @@ between the original three FEX patches and the five-patch build. Require
 out of the measured runs.
 
 Run `python3 -B -m unittest macos/tests/test_wine_patches.py` for the
-offline build checks.
+offline build checks. See [weekly review](../../../tools/upstream/README.md)
+for upstream compatibility checks.
