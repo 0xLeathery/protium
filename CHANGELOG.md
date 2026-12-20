@@ -14,6 +14,9 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 - Steam setup and Repair now read split library files with longer app summaries.
   These could leave Protium waiting even after Steam had finished updating.
+- Protium recognises the 0.7.3 and 0.7.4 background helpers during an upgrade,
+  including when macOS reports nested launch requirements. If prompted, keep
+  Steam closed, sign out of macOS, sign back in and check **Status**.
 
 ## [0.7.4] - 2026-12-19
 

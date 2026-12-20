@@ -489,6 +489,12 @@ class GuardJob(unittest.TestCase):
     """macOS names a background job by its program, and the guard's is /bin/sh: the job has to
     say that it is Protium's."""
 
+    def test_previous_setup_helpers_are_recognised_by_exact_digest(self):
+        # GuardUpgrade replaces the set with its fixture. Check the shipping set too.
+        self.assertIn("3da14fd11c6e35914ec25676b3c1f90430e026f25a36aaebf8b79002e4913802", sp.PREVIOUS_GUARDS)
+        self.assertIn("259171c978c8ac3a11c914c4c9e43f13370b4b6c30c0026c3858f4c4cb1279de", sp.PREVIOUS_GUARDS)
+        self.assertFalse(sp.known_script("modified helper\n"))
+
     def app(self):
         contents = os.path.join(TEMP, "Protium.app", "Contents")
         os.makedirs(contents, exist_ok=True)

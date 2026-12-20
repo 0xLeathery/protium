@@ -3254,6 +3254,7 @@ def guard_job_plist():
 # Released copies sharing exactly this LaunchAgent, wrapper and tool set.
 # Do not overwrite unknown scripts (including a newer version on rollback).
 PREVIOUS_GUARDS = {
+    "259171c978c8ac3a11c914c4c9e43f13370b4b6c30c0026c3858f4c4cb1279de",  # local 0.7.4 (49864a5b)
     "3da14fd11c6e35914ec25676b3c1f90430e026f25a36aaebf8b79002e4913802",  # v0.7.3
     "81982b625b3276e2e0964359152bffc706f5b753718734bd65eec363fbe3c498",  # v0.7.2
     "4b42047d7774f87a6f29e59ab3ef77c351b41eb82e580e81e9e2192f2736292e",  # v0.7.3-beta.3
