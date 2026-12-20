@@ -10,6 +10,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+## [0.7.5] - Release candidate
+
 ### Changed
 
 - Diagnostics distinguishes overlapping Steam library caches from missing,
@@ -23,13 +25,11 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   including when macOS reports nested launch requirements. If prompted, keep
   Steam closed, sign out of macOS, sign back in and check **Status**.
 
-## [0.7.4] - 2026-12-19
+### Known problems
 
-### Fixed
-
-- Set up Steam now recognises the background helper when macOS lists nested
-  launch requirements. If Protium asks you to sign out after updating, keep
-  Steam closed, sign back in and check Status before opening Steam.
+- Some split Steam libraries still leave setup waiting. If this happens after
+  Steam quits, check the **ready for setup** line in **Diagnostics**. Leave
+  Steam's cache in place.
 
 ## [0.7.3] - 2026-12-19
 
@@ -666,8 +666,8 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
 - `steamplay discover` ranks the games in your library by how likely they are to work, and says
   why.
 
-[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.4...macos-port
-[0.7.4]: https://github.com/0xLeathery/protium/compare/v0.7.3...v0.7.4
+[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.5...macos-port
+[0.7.5]: https://github.com/0xLeathery/protium/compare/v0.7.3...v0.7.5
 [0.7.3]: https://github.com/0xLeathery/protium/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/0xLeathery/protium/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/0xLeathery/protium/compare/v0.7.0...v0.7.1
