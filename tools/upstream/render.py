@@ -13,7 +13,15 @@ TASKS = {"fex": 71, "wine": 71, "mesa": 68, "vkd3d-proton": 70, "dxmt": 69}
 
 
 def task_url(name):
+    """Historical issue retained for attribution and prior discussion."""
     return f"https://github.com/0xLeathery/protium/issues/{TASKS[name]}"
+
+
+CARD_KEYS = {"fex": "G6", "wine": "G6", "mesa": "G3", "vkd3d-proton": "G5", "dxmt": "G4"}
+
+
+def card_url(name):
+    return f"https://github.com/users/0xLeathery/projects/6?query={CARD_KEYS[name]}"
 
 
 def link(url, label):
@@ -112,7 +120,8 @@ def draft(r):
             "",
             "Proposed backport for testing · local evidence",
             "",
-            f"Check [the existing project task]({task_url(r['name'])}) before adding results.",
+            f"Record results on [the project card]({card_url(r['name'])}).",
+            f"[Historical evidence]({task_url(r['name'])})",
             "Verify the snapshot against current pins and patches. Keep experiments on the task.",
             "",
             reason,
@@ -217,7 +226,8 @@ def render(dest):
             <a class="draft" href="{folder.name}/{file.name}">Open evidence notes ↗</a></article>''')
             body += f"<p>{links}</p>"
         if r["active"] and n in TASKS:
-            body += "<p>" + link(task_url(n), f"Project issue #{TASKS[n]}") + "</p>"
+            body += "<p>" + link(card_url(n), f"Project card {CARD_KEYS[n]}") + "</p>"
+            body += "<p>" + link(task_url(n), f"History #{TASKS[n]}") + "</p>"
         body += "".join(compare(ch) for ch in r["checks"])
         body += (
             "<details><summary>Recent releases and open issues · context only</summary>"

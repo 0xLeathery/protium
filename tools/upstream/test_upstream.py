@@ -199,3 +199,11 @@ class PreviewTests(unittest.TestCase):
             self.assertIn("failed to apply", review.decide(row, review.STAMP)[1])
             check["patches"] = "1 patch applied in scratch tree"
             self.assertIn("changed a patched", review.decide(row, review.STAMP)[1])
+
+
+class ProjectLinks(unittest.TestCase):
+    def test_active_destinations_are_board_cards(self):
+        for component, key in (("fex", "G6"), ("wine", "G6"), ("dxmt", "G4"),
+                               ("vkd3d-proton", "G5"), ("mesa", "G3")):
+            self.assertEqual(render.card_url(component),
+                             "https://github.com/users/0xLeathery/projects/6?query=" + key)
