@@ -24,8 +24,8 @@
 ### Project and community review
 
 <!-- Open only when acceptance checks pass. Reuse the existing PR for this
-task. Replace NUMBER with the open issue number and summarise the result on
-the Verified line. Keep experiments and incomplete verification on the issue.
+task. Paste the URL from python3 -IB .github/upkeep/review.py --task KEY.
+Keep investigations on the project card. Do not auto-close player reports.
 Fill all fields. Use the live item key and current board status.
 Use "Roundup" for the weekly General post alone. A thread link or "Planned - "
 with a category and action also requires a maintainer update mentioning the PR
@@ -36,7 +36,7 @@ Project:
 
 Status: Testing
 
-Closes #NUMBER
+Task:
 
 Verified:
 

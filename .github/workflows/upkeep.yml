@@ -47,7 +47,7 @@ jobs:
             .github/workflows
       - name: Test review rules
         run: python3 -B -m unittest discover -s .github/upkeep
-      - name: Check delivery evidence, issue, duplicate PRs and Discussions
+      - name: Check delivery evidence, project card, duplicate PRs and Discussions
         env:
           GH_TOKEN: ${{ secrets.PROTIUM_PROJECTS_READ }}
           EXPECTED_HEAD: ${{ env.HEAD_SHA }}
