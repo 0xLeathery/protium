@@ -5266,6 +5266,31 @@ class AppState(unittest.TestCase):
 
 
 class SteamReady(unittest.TestCase):
+    def test_setup_checks_all_six_apps_in_a_484_byte_index(self):
+        import runpy
+        fixtures = runpy.run_path(os.path.join(HERE, "test_appinfo.py"))
+        words = fixtures["words"]
+        root = Path(tempfile.mkdtemp(dir=TEMP))
+        part = fixtures["layout"](root)
+        index = payload = b""
+        for appid in range(42, 48):
+            summary = bytes(46) + words(1, 42) + bytes(14) if appid == 44 else bytes(64)
+            game = fixtures["GAME"].replace(words(1, 42), words(1, appid))
+            raw = hashlib.sha1(game).digest() + game
+            index += words(appid, len(payload), len(raw), len(summary)) + summary
+            payload += raw
+        self.assertEqual(len(index), 484)
+        shard = fixtures["pack_shard"](42, 6, index, fixtures["KEYS"], payload)
+        part.write_bytes(shard)
+        with mock.patch.object(sp, "STEAM_ROOT", str(root)):
+            sp.main(["setup", "--check"])
+            self.assertEqual(set(sp.app_cache()), set(range(42, 48)))
+            # The last record must still be verified after a longer summary.
+            part.write_bytes(shard[:-1] + bytes([shard[-1] ^ 1]))
+            with self.assertRaises(sp.CachePending) as error:
+                sp.main(["setup", "--check"])
+            self.assertIn("record checksum", str(error.exception.__cause__))
+
     def test_diagnostics_can_say_which_of_steams_files_is_missing(self):
         root = tempfile.mkdtemp(dir=TEMP)
         with mock.patch.object(sp, "STEAM_ROOT", root):

@@ -10,6 +10,11 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Fixed
+
+- Steam setup and Repair now read split library files with longer app summaries.
+  These could leave Protium waiting even after Steam had finished updating.
+
 ## [0.7.4] - 2026-12-19
 
 ### Fixed
