@@ -10,6 +10,14 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-19
+
+### Fixed
+
+- Set up Steam now recognises the background helper when macOS lists nested
+  launch requirements. If Protium asks you to sign out after updating, keep
+  Steam closed, sign back in and check Status before opening Steam.
+
 ## [0.7.3] - 2026-12-19
 
 Protium can now set up Steam and find games when Steam splits its library cache
@@ -645,7 +653,8 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
 - `steamplay discover` ranks the games in your library by how likely they are to work, and says
   why.
 
-[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.3...macos-port
+[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.4...macos-port
+[0.7.4]: https://github.com/0xLeathery/protium/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/0xLeathery/protium/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/0xLeathery/protium/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/0xLeathery/protium/compare/v0.7.0...v0.7.1

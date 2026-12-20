@@ -835,6 +835,21 @@ class GuardUpgrade(unittest.TestCase):
         self.assertEqual(sp.guard_problem(configured=True), sp.NO_HELPER)
         self.assertFalse(sp.guard_problem(configured=False))
 
+    def test_launchctl_lwcr_dictionary_keeps_service_pid_at_top_level(self):
+        self.registered(old=False)
+
+        def with_requirements(cmd, **kw):
+            result = self.launchctl(cmd, **kw)
+            if cmd[1] == "print":
+                requirements = ' LWCR = {\n  "reqs" => {\n   pid = 999\n   path = other\n  }\n }\n'
+                result.stdout = result.stdout.replace(" pid =", requirements + " pid =")
+            return result
+
+        with self.login(), mock.patch.object(sp.subprocess, "run", with_requirements):
+            self.assertEqual(sp.cmd_guard_refresh(), 0)
+            self.pid = 401
+            self.assertIn(sp.GUARD_LOGIN, sp.guard_problem())
+
     def test_nested_pid_does_not_identify_the_service(self):
         self.registered(old=False)
         def nested(cmd, **kw):
