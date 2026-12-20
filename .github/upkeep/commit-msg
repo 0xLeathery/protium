@@ -5,4 +5,4 @@ if ! head -n 1 "$1" | grep -Eq '\[[GCAR][1-9][0-9]*\]'; then
     echo 'Protium: include the project key in the subject, e.g. [G1].' >&2
 fi
 echo 'Protium: review project status and related Discussions before handover.' >&2
-echo 'Protium: reuse the project issue for findings. Before opening one verified PR, run review.py --prepare BODY_FILE from the latest macos-port upkeep tools.' >&2
+echo 'Protium: keep internal work on the project card. Never convert it into an issue. Before opening one verified PR, run review.py --prepare BODY_FILE from the latest macos-port upkeep tools.' >&2

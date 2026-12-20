@@ -1,7 +1,6 @@
-"""Convert active drafts on Protium's four public boards. Dry run by default."""
+"""Read-only inventory of historical conversion candidates. Publication is retired."""
 import argparse
 import datetime
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -54,6 +53,8 @@ CONVERT = """mutation($item:ID!, $repo:ID!) {
 
 
 def api(query, **variables):
+    if query not in (SCAN, CHECK):
+        raise RuntimeError("Draft conversion retired. Keep internal work in Projects.")
     # Use the signed-in CLI account, never a token inherited from a shell or CI.
     payload = json.dumps({"query": query, "variables": variables})
     result = subprocess.run(["/opt/homebrew/bin/gh", "api", "--hostname", "github.com",
@@ -132,15 +133,12 @@ def main():
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
+    if args.apply:
+        parser.error("Draft conversion retired. Keep internal work in Projects.")
     report = dict(utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   apply=args.apply, boards={}, converted=[], ok=False)
     try:
-        if args.apply:
-            lock = (Path.home() / "Library/Application Support/ProtiumProjectSync/sync.lock")
-            lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            handle = lock.open("a")
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        sync(args.apply, report)
+        sync(False, report)
         report["ok"] = True
     except (OSError, subprocess.SubprocessError, ValueError, RuntimeError, KeyError, TypeError) as exc:
         report["error"] = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
