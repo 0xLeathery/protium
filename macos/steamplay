@@ -578,19 +578,26 @@ def legacy_cache(d, apps):
 
 
 def cache_shard(d, number, apps):
-    # V42 stores an 80-byte index entry per app, then a local key table.
-    # Record offsets start at the end of that table, not the file header.
+    # Each V42 index entry has a 16-byte header and a variable-length summary.
+    # Record offsets start after the local key table, not at the file header.
     magic, universe, index, total, count, size, keys, key_size, payload, crc, header_crc = struct.unpack_from("<11I", d)
     table = 44 + size
     start = table + key_size
     if ((magic, universe, index, total) != (0x0756442a, 1, number, 256)
-            or size != count * 80 or start + payload != len(d)
+            or start + payload != len(d)
             or zlib.crc32(d[:40]) != header_crc or zlib.crc32(d[44:start]) != crc):
         raise ValueError("invalid AppInfo V42 header or index")
     strings = cache_strings(d[table:start], keys)
     pos = 0
-    for entry in range(44, table, 80):
-        appid, offset, length = struct.unpack_from("<III", d, entry)
+    entry = 44
+    for _ in range(count):
+        if entry + 16 > table:
+            raise ValueError("incomplete AppInfo V42 index entry")
+        appid, offset, length, summary = struct.unpack_from("<4I", d, entry)
+        entry += 16 + summary
+        # Additional content IDs and country overrides can extend the 64-byte minimum.
+        if summary < 64 or entry > table:
+            raise ValueError("invalid AppInfo V42 summary size")
         if offset != pos or length <= 20 or offset + length > payload:
             raise ValueError("invalid AppInfo V42 record range")
         pos += length
@@ -598,7 +605,7 @@ def cache_shard(d, number, apps):
         if hashlib.sha1(raw[20:]).digest() != raw[:20]:
             raise ValueError("invalid AppInfo V42 record checksum")
         cache_record(apps, appid, strings, raw[20:])
-    if pos != payload:
+    if entry != table or pos != payload:
         raise ValueError("incomplete AppInfo V42 index")
 
 
