@@ -1,111 +1,156 @@
-# Protium beta builds
+# Protium 0.7.5 beta
 
-## Install on a Mac
+This public prerelease is for volunteers who can test Steam setup on an
+Apple silicon Mac with macOS 27 or later. **0.7.3 stays the latest stable
+release.** The beta keeps its signed runtime. If you need a stable install,
+leave **Include beta updates** off.
 
-Protium 0.7.3 can check for beta releases. To install a beta manually, download
-the signed beta DMG from [Releases](https://github.com/0xLeathery/protium/releases)
-or a successful **Protium beta** Actions run. Quit games, Steam and Protium.
-Open the DMG, drag Protium to Applications, replace the old copy, then open it
-from Applications. Check **Status** before reopening Steam. Follow any helper
-migration instructions with Steam closed.
+## Before you test
 
-On the **Protium** tab, leave **Tell me about new versions** on, check **Include beta
-updates** and confirm. **Check Now** looks for published releases immediately. Click
-**Update** to install the offered version. Beta updates are off by default, including on
-the first beta install. An Actions artifact alone will never trigger an update.
+Use a **disposable installation** for setup, Repair, upgrades, helper migration
+and recovery. A second macOS login still shares Steam’s compatibility tools.
+On your personal library, use only the dry run below.
 
-Protium orders beta numbers numerically. The final 0.7.5 supersedes every 0.7.5 beta.
-Unchecking **Include beta updates** stops future beta offers and leaves the current app
-in place. For an immediate return to stable, quit Protium and install the latest stable
-DMG manually. Keep backups of game saves and follow the
-[helper recovery instructions](GUARD_RECOVERY.md) when rolling back.
+On the test Mac, save a complete snapshot of the matching app, helper, Steam
+settings, tools, game files and saves. Turn off Steam login launch and session
+restoration. If you cannot restore the test installation, skip these tests.
 
-## Prepare a local test app
+**Stop if Status warns about the helper or Steam’s tools.** Quit Steam normally
+and keep it closed. Windows game installations can be lost if Steam starts
+without the tools. Follow the [helper recovery guide](GUARD_RECOVERY.md).
+Do not delete the cache or use **Uninstall** to recover.
 
-On an Apple silicon Mac with the project’s Developer ID in the login keychain,
-start from a clean beta checkout with the public `v0.7.3` tag and authenticated
-GitHub CLI. Run the full test suite before building.
+## Check an affected library without installing
+
+Quit games, Steam and Protium. Download the beta from
+[Releases](https://github.com/0xLeathery/protium/releases). Verify its SHA-256
+against the release notes. Open the DMG and leave the app on the image.
+For beta.3, run these two lines together in Terminal.
 
 ```sh
-python3 -B -m unittest discover -s macos/tests
-export RUNNER_TEMP="$(mktemp -d)"
-VERSION=0.7.5-beta.1 macos/make-beta.sh --prepare
+contents="/Volumes/Protium 0.7.5-beta.3/Protium.app/Contents"
+"$contents/SharedSupport/python/bin/python3" -IB "$contents/Resources/steamplay/steamplay" setup --dry-run
 ```
 
-This signs and verifies `$RUNNER_TEMP/local-test/Protium.app`. It stops before
-notarisation and produces no disk image or publishable release notes. Keep
-the app local. Set `BASE_DMG` to reuse a downloaded 0.7.3 disk image. The
-same checksum, signature, Gatekeeper and runtime checks apply.
+Keep `--dry-run` in the command. It previews changes without writing Steam
+settings or tools. It cannot verify the helper or clear a warning. Share only
+the counts or a redacted error. The output can name installed games. Eject
+the image when finished.
 
-**Check the Wine loader’s embedded profile.** Save the tester’s login `HOME`
-before isolating the test. Pass it only to `/usr/bin/security cms -D` when
-decoding the profile. Keep the app and Steam tests in their temporary homes.
-Keep the decoded profile private. If the tool cannot find the default keychain,
-stop and check its `HOME`. This error does not establish a signature failure.
-Keep all signature checks in place. Do not change keychains or signing settings.
+## Install a published beta on a disposable test Mac
 
-## Configure GitHub once
+Quit games and Steam. Choose one method.
 
-The manual [Protium beta workflow](../.github/workflows/protium-beta.yml) must be on the
-default branch, `macos-port`. It uses the same Apple Silicon `xcode-27` runner as the checks.
-In **Settings → Environments**, create `beta-signing`. Restrict deployments to the
-`macos-port` branch, protect that branch against unreviewed changes and configure a required
-reviewer where available. Only approve a run after reviewing its commit and workflow.
+- **Update from 0.7.3.** With **Tell me about new versions** on and
+  **Include beta updates** off, choose **Check Now**. The beta should be
+  absent. Enable **Include beta updates**, confirm, then choose **Check Now**
+  and **Update**. Confirm that Protium reopens with the offered beta version.
+- **Install manually.** Quit Protium. Download the signed DMG from
+  [Releases](https://github.com/0xLeathery/protium/releases). Check its SHA-256
+  against the release notes. Drag Protium to **Applications** and open that copy.
 
-Add the following **environment secrets** to `beta-signing`. Keep the certificate and keys out
-of the checkout, workflow inputs and pull requests. Base64 does not protect a secret.
+For an upgrade, check **Status** with Steam closed. If instructed, sign out of
+macOS, sign back in and verify the running helper again. Turning off beta
+updates stops future offers and leaves the installed app in place. To roll
+back, restore the complete test snapshot and verify the matching helper.
 
-| Secret | Value |
+## What to check
+
+On a new installation, sign in to Steam, let the library load and quit Steam
+fully. Choose **Set up Steam**. On a configured test installation, review
+build choices before **Repair**. Check **Status** and both tools before
+reopening Steam. Check game files, custom selections such as BridgePlay and
+whether an installed Windows game still plays.
+
+| Report | Evidence from the exact beta |
 | --- | --- |
-| `MACOS_CERTIFICATE_P12_BASE64` | Base64 of a password-protected Developer ID Application PKCS#12 export including the private key for team `922Z3D8FB9` |
-| `MACOS_CERTIFICATE_PASSWORD` | Password for that export |
-| `NOTARY_KEY_P8_BASE64` | Base64 of an App Store Connect team API private key with notarization access for the same team |
-| `NOTARY_KEY_ID` | API key ID |
-| `NOTARY_ISSUER_ID` | Team API issuer UUID |
+| [#95](https://github.com/0xLeathery/protium/issues/95) | Repeat setup on the affected library. Check build choices and Status each time. |
+| [#102](https://github.com/0xLeathery/protium/issues/102) | Check fresh setup. Record the Steam build, file and app counts, cache initialisation and later writes. |
+| [#103](https://github.com/0xLeathery/protium/issues/103) | Compare file counts and gaps before and after a Steam restart. Note additions or replacements. Quit Steam and recheck setup and Status. |
+| [#1](https://github.com/0xLeathery/protium/issues/1) | Test first start and reopening on fresh and signed-in installations. Record the step and warning if setup or Repair stops. |
+| Helper upgrades | Start separately from stock 0.7.3 and local 0.7.4. Verify login, tool registration, Status and paired restore on each disposable installation. |
+| [#14](https://github.com/0xLeathery/protium/issues/14) | Test Fatal Claw and Well Dweller separately. Confirm the edition and Cloud settings. On two clean installations, upload a new checkpoint from A and load it in B, then upload a different one from B and load it in A. Do not copy saves. Stop on a conflict and keep both copies. |
 
-On a trusted Mac, `base64 -i /path/to/file | pbcopy` puts an encoded file on the clipboard
-for pasting into the corresponding GitHub secret. Clear the clipboard afterward. The signing
-job creates a temporary keychain on the disposable runner and removes it on exit. The
-publish job uses the built-in GitHub token with `contents: write` and has no signing environment.
-Repository and organization rules must allow that job to create release tags.
+Startup and Cloud sync remain open questions. To share results, reply on the
+matching issue with the full beta version, Steam build, macOS version and
+observed outcome. For library problems include the [diagnostic counts](../.github/TROUBLESHOOTING.md#finish-steam-setup)
+and the `ready for setup` result. Keep raw logs, account details, paths and saves
+private. [Review what Diagnostics contains](../.github/PRIVACY.md).
 
-## Build and publish
+## Release maintainers only
 
-Before dispatching the workflow, compare the target branch with the pinned
-runtime source. The 0.7.5 hotfix branch uses the public 0.7.3 runtime.
-Branches with later Wine build or patch changes require a newly built and
-reviewed runtime before the workflow can release from them.
+Volunteers use the published beta. They do not need signing credentials or a build.
 
-1. Add player-facing changes under **Unreleased** in `CHANGELOG.md` and merge the reviewed
-   changes into `macos-port`. Keep `macos/app/VERSION` at `0.7.3` until preparing the stable release.
-2. Open **Actions → Protium beta → Run workflow**, select `macos-port` and enter a fresh version,
-   for example `0.7.5-beta.1`. The allowed range is 1 through 255. Leave publishing unchecked
-   for a test. Download the artifact from the completed run, unzip it and compare
-   `shasum -a 256 Protium-0.7.5-beta.1.dmg` with the accompanying notes.
-3. To publish, run the workflow with **Publish the signed DMG as a public GitHub prerelease**
-   checked. This builds and verifies a new image from the selected commit. Use a higher beta
-   number if anyone installed the previous artifact. Protium never installs a same-version
-   replacement. GitHub keeps the stable release as Latest.
-4. Verify from 0.7.3 or the preceding beta on a Mac. With betas disabled the new beta should be absent.
-   Enable them, check for updates, install, then confirm Protium reopens with the new version.
-   Verify the Steam setup and launch a game. A workflow run alone cannot test this handoff.
+### Prepare the release on a Mac
 
-## What the workflow builds
+Use a clean, reviewed hotfix branch based on the public `v0.7.3` tag. Keep
+`macos/app/VERSION` at `0.7.3`. Keep the native inputs, signed Wine loader,
+profile and Python unchanged. Use the local Developer ID, authenticated GitHub
+CLI and existing Keychain profile (`NOTARY_PROFILE` defaults to `protium-notary`).
+Do not change GitHub signing permissions or dispatch the `macos-port` workflow.
+It would build a different image.
 
-This job compiles the Swift app, packages the launcher and compatibility data, and embeds
-a dated copy of the Unreleased notes. Before the signing step it builds `msgothic.ttc` from
-the repository's Ume fonts and Proton name patches. The build downloads a checksum-pinned
-FontTools wheel into a temporary directory. For offline packaging, set `FONTTOOLS_WHEEL`
-to the same pure Python wheel listed in [make-fonts.py](make-fonts.py). The app needs
-no additional Python packages at runtime.
+Run the full test suite before packaging. Use a fresh temporary directory.
+The new package and embedded notes require a new beta number after beta.2.
 
-The workflow takes Wine, the provisioned loader, Python and
-licenses from the official 0.7.3 image after checking its SHA-256 and app signature.
-The build stops if native inputs changed. For Wine, FEX, patches or loader changes, build
-a new runtime with [make-release.sh](make-release.sh) and review the pin before reusing it.
+```sh
+export VERSION=0.7.5-beta.3
+export RUNNER_TEMP="$(mktemp -d)"
+```
 
-The job checks game evidence and generated docs, signs the app with hardened runtime,
-notarizes and staples the app and DMG, then runs Gatekeeper and the in-app update verifier.
-The updater checks the team, bundle identifier, signed version and build number again
-before replacement. The signed `VERSION` contains the complete beta string. For example,
-`0.7.5-beta.1` uses marketing version `0.7.5` and build `0.7.5b1`.
+Optionally set `BASE_DMG` to the absolute path of the official 0.7.3 image.
+The build checks the checksum and signature. For local tests only, use
+`macos/make-beta.sh --prepare`. Keep that app private. To check the updater
+before submission with a local base image, use
+`python3 -IB macos/tests/check-beta-update.py --base-dmg "$BASE_DMG" --version "$VERSION" --preflight`.
+When inspecting the loader profile in isolation, use the login home only for
+`security cms -D`. Keep the decoded profile private.
+
+### Submit and verify
+
+Get explicit approval to submit this build to Apple. Then run
+`macos/make-beta.sh --notarize-local`. It signs, notarises and staples the
+app and DMG. Require successful signature, ticket, Gatekeeper and checksum
+checks. Retain the commit, exact DMG, notes and test results together.
+
+The build runs the following check automatically with the base image.
+
+```sh
+python3 -IB macos/tests/check-beta-update.py --base-dmg "$BASE_DMG" \
+  --version "$VERSION" --release-dir "$RUNNER_TEMP/release" --commit "$(git rev-parse HEAD)"
+```
+
+Require opt-in filtering, replacement and failed-start recovery on temporary
+copies. The simulated launch cannot establish live relaunch, helper migration,
+game preservation or a manual restore. Keep those results separate.
+
+### Publish only after approval
+
+1. Review the exact commit, checksum, notes and results. Obtain explicit
+   approval before pushing the reviewed branch and before publishing. Check
+   that the remote branch points to this commit.
+2. Publish the same DMG and notes with
+   `RELEASE_DIR="$RUNNER_TEMP/release" macos/publish-release.sh`.
+   Confirm a public **prerelease**. Do not rebuild or promote it to stable.
+3. Verify the tag, download checksum, release notes and that 0.7.3 remains
+   **Latest**. With approval for outreach, invite volunteers on the affected
+   reports.
+4. Verify the live update from 0.7.3 with beta offers off and on using a
+   volunteer’s disposable installation. Record each version and result.
+   Hold stable 0.7.5 until all critical cases have evidence and a separate
+   release decision.
+
+### Hosted workflow reference
+
+The protected [GitHub workflow](../.github/workflows/protium-beta.yml) does
+not apply to this hotfix. It runs on `xcode-27` from reviewed `macos-port`
+commits. Keep the `beta-signing` environment restricted to that branch with
+reviewer approval where available. Its temporary keychain uses the team
+`922Z3D8FB9` Developer ID certificate. Keep `MACOS_CERTIFICATE_P12_BASE64`,
+`MACOS_CERTIFICATE_PASSWORD`, `NOTARY_KEY_P8_BASE64`, `NOTARY_KEY_ID` and
+`NOTARY_ISSUER_ID` in that environment. The separate publish job uses the
+built-in GitHub token with `contents: write` and no signing credentials.
+
+The build prepares `msgothic.ttc` from Ume fonts and Proton name patches
+using a checksum-pinned FontTools wheel. For offline font generation, set
+`FONTTOOLS_WHEEL` to the wheel listed in [make-fonts.py](make-fonts.py).

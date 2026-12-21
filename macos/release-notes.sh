@@ -61,8 +61,10 @@ if [ $# = 3 ]; then
     trap 'rm -f "$tmp"' EXIT
     exec >"$tmp"
 fi
+docs_ref=macos-port
 if [[ "$VERSION" == *-beta.* ]]; then
-    echo '**Beta build.** Install the first beta manually. Enable **Include beta updates** for later builds. See [Beta builds](https://github.com/0xLeathery/protium/blob/macos-port/macos/BETA.md) for details.'
+    docs_ref=v$VERSION
+    echo "**Beta build.** Protium 0.7.3 can find this release if you enable **Include beta updates**. Read the [beta test guide](https://github.com/0xLeathery/protium/blob/$docs_ref/macos/BETA.md) before installing."
     echo
 fi
 printf '%s\n' "$changes"
@@ -79,6 +81,29 @@ cat <<EOF
 
 ## Install
 
+EOF
+if [[ "$VERSION" == *-beta.* ]]; then
+    cat <<EOF
+Use a disposable installation for setup, Repair, migration or rollback. A
+second macOS login still shares Steam’s tools. Back up saves, settings and
+the matching app and helper before upgrading. Keep Steam closed if **Status**
+shows a warning. Do not use **Uninstall** to recover.
+
+- **Update from 0.7.3.** Quit games and Steam. In Protium, enable
+  **Tell me about new versions** and **Include beta updates**. Choose **Check Now**,
+  confirm \`$VERSION\` and choose **Update**.
+- **Install manually.** Quit games, Steam and Protium. Check the SHA-256 of
+  \`$(basename "$dmg")\` below. Open the image, drag Protium to **Applications**
+  and open the installed copy.
+
+For a new installation, sign in to Steam and let the library load before you
+quit Steam and choose **Set up Steam**. Check **Status** before reopening Steam.
+If the helper needs attention, follow the [recovery guide](https://github.com/0xLeathery/protium/blob/$docs_ref/macos/GUARD_RECOVERY.md).
+
+The app is signed with a Developer ID and notarized by Apple.
+EOF
+else
+    cat <<EOF
 1. Sign in to Steam for Mac, wait for your library to appear, then quit Steam.
 2. Download and open \`$(basename "$dmg")\`. Drag Protium to **Applications** and open it from there.
 3. On the **Protium** tab, click **Set up Steam**. macOS may ask for an administrator password
@@ -90,8 +115,11 @@ The app is signed with a Developer ID and notarized by Apple.
 
 **Already using Protium?** Quit your games and click **Update** if Protium offers this version.
 To update manually, quit Protium and replace the app in **Applications** with the copy from the disk image.
+EOF
+fi
+cat <<EOF
 
-[Tested games](https://github.com/0xLeathery/protium/blob/macos-port/.github/README.md#tested-games) · [Game settings](https://github.com/0xLeathery/protium/blob/macos-port/.github/GAME_SETTINGS.md) · [Troubleshooting](https://github.com/0xLeathery/protium/blob/macos-port/.github/TROUBLESHOOTING.md)
+[Tested games](https://github.com/0xLeathery/protium/blob/$docs_ref/.github/README.md#tested-games) · [Game settings](https://github.com/0xLeathery/protium/blob/$docs_ref/.github/GAME_SETTINGS.md) · [Troubleshooting](https://github.com/0xLeathery/protium/blob/$docs_ref/.github/TROUBLESHOOTING.md)
 
 ## Verify the download
 
@@ -114,7 +142,7 @@ the licenses and a \`SOURCE.txt\` listing component revisions in \`Contents/Shar
 
 This release is built from \`$(commit "$PROTON_DIR")\` of this repository and
 \`$(git -C "$PROTON_DIR" rev-parse --short=8 HEAD:wine 2>/dev/null || echo unknown)\` of [protium-wine](https://github.com/0xLeathery/protium-wine).
-See the [changelog](https://github.com/0xLeathery/protium/blob/macos-port/CHANGELOG.md) for earlier releases.
+See the [changelog](https://github.com/0xLeathery/protium/blob/$docs_ref/CHANGELOG.md) for earlier releases.
 EOF
 if [ $# = 3 ]; then
     mv -f "$tmp" "$3"

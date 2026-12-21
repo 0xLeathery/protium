@@ -1,8 +1,9 @@
 # Steam helper warnings and recovery
 
 **Candidate procedure for a disposable test environment.** The Mac upgrade,
-launchd behavior and game installs still need independent testing. Do not try
-a failure, upgrade or recovery on a personal Steam library.
+launchd behavior and game installs still need independent testing. A second
+macOS login still shares Steam’s compatibility tools. Do not try setup,
+Repair, an upgrade or recovery on a personal Steam library.
 
 ## If Protium warns about a start
 
@@ -50,7 +51,7 @@ the app or copying a new script does not change code already in memory.
 | --- | --- |
 | No job | Opening Protium leaves it absent. Only explicit setup can create it. A known stock script left by Uninstall can be reused or replaced during setup. A configured Steam with no helper needs attention. |
 | Disabled | Preserve the opt-out. No automatic maintenance is promised. An apparent running job despite the opt-out requires investigation. |
-| Enabled, stock 0.7.2, 0.7.3-beta.3 or macos-port at `58a2dcfe` | At app start, compare the job, wrapper, paths, tool files and script digest. The app may stage the matching new script with Steam closed. It never reloads an existing job during migration. Expect a warning until the new process is verified. |
+| Enabled, stock 0.7.2, 0.7.3-beta.3, 0.7.3, local 0.7.4 (`49864a5b`) or macos-port at `58a2dcfe` | At app start, compare the job, wrapper, paths, tool files and script digest. The app may stage the matching new script with Steam closed. It never reloads an existing job during migration. Expect a warning until the new process is verified. |
 | Verified current files and registered job, but old or unverified process | Sign out of macOS normally, sign in again and check Status before starting Steam. Check for a matching running helper. A stale receipt or a matching file alone is insufficient. |
 | Missing runtime, changed wrapper, moved app, unknown or newer helper, unregistered definition, conflicting service or inaccessible files | Stop. Preserve both copies. Check the approved app location, Login Items, registered job, permissions and backups. Never force-enable a job, run an unknown script, or delete a lock to get past the check. |
 | Failed or interrupted migration | Resolve any `unconfirmed-helper` as below. A job that never loaded needs manual inspection. Verify the installed app and script, wrapper, private tools, interpreter, service definition and Login Items before considering another login. If any check is uncertain, keep the fixture blocked. |

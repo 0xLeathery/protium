@@ -10,34 +10,36 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
-This beta tests Steam setup on Macs where Steam saves its library across
-multiple files. Quit Steam fully before choosing **Set up Steam** or **Repair**.
-Check **Status** before reopening Steam.
+This beta tests Steam setup on Macs where Steam stores its library in many
+files. It keeps the signed 0.7.3 runtime. If you saw #95, #102 or #103,
+please check whether setup now finishes and your game choices stay intact.
+
+Use a disposable test installation for setup, upgrades, Repair and recovery.
+A second macOS login still shares Steam’s tools. On a personal library,
+use only the dry run in the beta test guide. Back up your saves first.
+Quit Steam fully before setup or Repair. If **Status** warns about the helper
+or Steam’s tools, keep Steam closed. Starting without the tools can put
+Windows game installations at risk.
 
 ### Changed
 
-- Diagnostics distinguishes overlapping Steam library caches from missing,
-  extra or non-regular files and shows counts for split libraries that fail this check.
-- Setup and the background helper can now check libraries with fewer than 256
-  files against Steam’s local history, including files added after a restart.
-
-### Fixed
-
-- Setup, Repair, Status and Diagnostics now name unreadable Steam settings
-  files and explain how to check access before trying again.
-- Steam setup and Repair now read split library files with longer app summaries.
-  These could leave Protium waiting even after Steam had finished updating.
-- Protium recognises the 0.7.3 and 0.7.4 background helpers during an upgrade,
-  including when macOS reports nested launch requirements. If prompted, keep
-  Steam closed, sign out of macOS, sign back in and check **Status**.
+- Setup and Repair can read longer app summaries in Steam’s split library
+  files. Older versions could wait after Steam had finished updating.
+- Setup and the helper check libraries with fewer than 256 files against
+  Steam’s local history, including files added after a restart.
+- **Diagnostics** distinguishes overlapping caches from missing or unexpected
+  files. Protium names unreadable settings files and explains how to check access.
+- Protium recognises the stock 0.7.3 and local 0.7.4 helpers during an upgrade.
 
 ### Known problems
 
 - Setup still waits if Steam’s history is incomplete or a rewritten file
-  cannot be distinguished from a missing game. If this happens after Steam
-  quits, check the **ready for setup** line in **Diagnostics**. Leave Steam’s
-  cache in place. Please share only the counts and the beta version when
-  reporting the problem.
+  could hide a missing game. Leave the cache in place. Check the
+  **ready for setup** line in **Diagnostics**. Keep full logs private.
+- Steam startup and reopening (#1) still need testing. This beta makes
+  no changes to Steam Cloud sync for Fatal Claw or Well Dweller (#14).
+- The updater tests use temporary copies. Helper migration at login, actual
+  relaunch and recovery of the matching app and helper still need live tests.
 
 ## [0.7.3] - 2026-12-19
 
