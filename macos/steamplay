@@ -158,6 +158,7 @@ import subprocess
 import time
 import traceback
 import zlib
+from collections import namedtuple
 
 BUILD_ROOT = os.environ.get("BUILD_ROOT", os.path.expanduser("~/projects/proton-macos-build"))
 STEAM_ROOT = os.environ.get("STEAM_ROOT", os.path.expanduser("~/Library/Application Support/Steam"))
@@ -719,13 +720,62 @@ def cache_second(stamp):
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp[4] // 10**9))
 
 
+def cache_birthtime():
+    return getattr(os.lstat(cache_paths()[1]), "st_birthtime", None)
+
+
+CacheWrite = namedtuple("CacheWrite", "second files records updated refreshed")
+
+
+def confirmed_rewrites(events, batches, first_read, last_read, total):
+    """Steam can scan all 256 logical slots but only store populated files.
+
+    Counts cannot identify the slots Steam replaced. Require the original
+    physical file count, a stable observed app total and corroborated writes.
+    The caller independently checks slot membership, manifests and choices.
+    """
+    origin = events[0]
+    if origin.files != sum(n for n, _ in batches.values()) or origin.records > total:
+        return False
+
+    # Bound growth conservatively by completed updates and the spare capacity
+    # of rewritten files. Only the subsequent read can corroborate the total.
+    growth = sum(min(w.updated, w.records - w.files) for w in events[1:first_read])
+    if total - origin.records > growth:
+        return False
+
+    # A single final metadata refresh can corroborate an unchanged inventory
+    # if Steam requested the entire library and every written file survives.
+    if len(events) > last_read:
+        last = events[-1]
+        if (len(events) != last_read + 1 or last.refreshed != total
+                or not last.files <= last.updated <= last.records):
+            return False
+
+    # Walk backwards. A file missing from an earlier batch must be present
+    # in a newer batch. Its old records must fit in those newer files, leaving
+    # at least one record in every other file. The newest batch must match exactly.
+    newer_files = newer_apps = 0
+    for i in reversed(range(len(events))):
+        write = events[i]
+        if i and (not 0 < write.updated <= write.records or write.second == events[i - 1].second):
+            return False
+        visible, present = batches.get(write.second, (0, 0))
+        replaced, hidden = write.files - visible, write.records - present
+        if not 0 <= replaced <= newer_files or not replaced <= hidden <= newer_apps - (newer_files - replaced):
+            return False
+        if not replaced and hidden:
+            return False
+        newer_files += visible
+        newer_apps += present
+    return newer_files == origin.files and newer_apps == total
+
+
 def confirmed_writes(snapshot, batches):
     """Replay from creation through the last completed Steam startup.
 
-    A startup tally alone can describe a damaged cache. Every original write
-    must still be accounted for, and every later read must match that inventory.
-    A rewritten slot cannot be distinguished from a lost slot and a new one
-    using totals alone, so an unmatched write always leaves setup waiting.
+    Keep exact batch matching for additive histories. Only a corroborated
+    256-slot read permits considering rewrites of existing files.
     """
     _, directory, shards, history = snapshot
     if (not history or max(s[4] for _, s in shards) > history[4] or directory[4] > history[4]
@@ -741,6 +791,13 @@ def confirmed_writes(snapshot, batches):
     read = None
     inventory = (0, 0)
     writes = {}
+    events = []
+    first_read = last_read = None
+    total = sum(records for _, records in batches.values())
+    physical = False
+    force_all = pending = False
+    request = refreshed = None
+    updated = 0
     previous = ""
     for index, line in enumerate(lines[start:]):
         if not line:
@@ -755,19 +812,30 @@ def confirmed_writes(snapshot, batches):
         if not index or b"Client version:" in message:
             if not re.fullmatch(rb"Client version: \d+", message):
                 return False
-            if index and (not initialised or second in writes):
+            if index and (not initialised or second in writes or pending or updated):
                 return False
             started = second
+            creation = not index
             initialised = False
             read = None
+            request = refreshed = None
+            force_all = False
             continue
         match = re.fullmatch(rb"ThreadedReadShards: read (\d{1,3}) shards, (\d{1,9}) apps", message)
         if match:
             if initialised or read is not None:
                 return False
             read = int(match[1]), int(match[2])
-            if read != inventory:
+            if read[0] == 256:
+                if physical or not events or read[1] != total:
+                    return False
+                if first_read is None:
+                    first_read = len(events)
+                last_read = len(events)
+            elif read != inventory or first_read is not None:
                 return False
+            else:
+                physical = physical or read[0] > 0
             continue
         if re.fullmatch(rb"CAppInfoCacheReadFromDiskThread took \d+ milliseconds to initialize", message):
             if initialised:
@@ -775,22 +843,63 @@ def confirmed_writes(snapshot, batches):
             if read is None:
                 # A missing tally is only meaningful when the directory itself
                 # was created during this first Steam session.
-                born = getattr(os.lstat(cache_paths()[1]), "st_birthtime", None)
-                if writes or born is None or time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(born)) < started:
+                born = cache_birthtime()
+                if not creation or born is None or time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(born)) < started:
                     return False
             initialised = True
+            continue
+        # A request alone says nothing about disk changes. Only a completed
+        # job followed by a successful write can corroborate a changed batch.
+        if initialised and not pending and re.fullmatch(rb"RequestAppInfoUpdate: AppIDs [1-9]\d{0,9}", message):
+            continue
+        if message.startswith(b"Apps changed:"):
+            if not initialised or pending:
+                return False
+            force_all = message == b"Apps changed: force all"
+            if not force_all and not re.fullmatch(rb"Apps changed: (?:\d{1,10}=\d{1,10},)+", message):
+                return False
+            pending = True
+            continue
+        match = re.fullmatch(rb"Requesting (\d{1,9}) apps, \d+ packages \((meta|full) data, "
+                             rb"\d+ prev attempts, expected \d+ KB\)", message)
+        if match and initialised:
+            if match[2] == b"meta":
+                if request is not None:
+                    return False
+                request = int(match[1])
+            elif request is None:
+                return False
+            pending = True
+            continue
+        if initialised and not pending and message == b"UpdatesJob: apps still needs updates, run again":
+            pending = True
+            continue
+        match = re.fullmatch(rb"UpdatesJob: finished OK, apps updated (\d{1,9}) \(\d+ KB\), "
+                             rb"packages updated \d+ \(\d+ KB\)", message)
+        if match and initialised and request is not None:
+            refreshed = request if force_all and not updated else None
+            updated += int(match[1])
+            request = None
+            force_all = pending = False
             continue
         match = re.fullmatch(rb"App cache succeeded writing (\d{1,3}) shards \((\d{1,9}) apps\) in \d+ ms", message)
         if match and initialised:
             added, records = int(match[1]), int(match[2])
-            if not added or records < added:
+            if not added or records < added or pending:
                 return False
+            events.append(CacheWrite(second, added, records, updated, refreshed))
+            updated = 0
+            refreshed = None
             files, apps = writes.get(second, (0, 0))
             writes[second] = files + added, apps + records
             inventory = inventory[0] + added, inventory[1] + records
-        elif re.search(rb"app cache|appinfo|shard|failed|error", message, re.I):
+        elif re.search(rb"app cache|appinfo|shard|failed|error|UpdatesJob|Requesting|Apps changed", message, re.I):
             return False
-    return initialised and writes == batches
+    if not initialised or pending or updated:
+        return False
+    if first_read is not None:
+        return confirmed_rewrites(events, batches, first_read, last_read, total)
+    return writes == batches
 
 
 def missing_games(appids):
