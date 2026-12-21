@@ -30,10 +30,15 @@ If the failure is hard to reproduce, [save the log](#capture-a-useful-log) befor
 
 If the library warning persists after Steam quits, check the `ready for setup` line
 in **Diagnostics**. Steam can use a single file or a folder of smaller files
-(shards). A missing single file is normal when Steam uses the folder. Leave both
-in place. If setup still waits, share just that line, the Steam client version
-and the counts from the latest `ThreadedReadShards` line in Steam's
-`logs/appinfo_log.txt` if available. Review the text for private details first.
+(shards). A missing single file is normal when Steam uses the folder. Leave
+Steam’s files in place. If Steam saved fewer than 256 files, Protium checks
+the files against the history in Steam’s `logs/appinfo_log.txt`. It waits
+when it cannot tell whether a file was replaced or a game went missing.
+
+If setup still waits, share the `ready for setup` line, Steam client version,
+number of `appinfo_XX.vdf` files, and the file and app counts from the latest
+`ThreadedReadShards` line if available. Mention whether Steam logged any
+`App cache succeeded writing` lines afterwards. Keep the full log private.
 
 If Protium cannot verify Steam's tools, Windows installations may be at risk.
 Quit Steam normally. Check **Status** and your build choices before **Repair**.

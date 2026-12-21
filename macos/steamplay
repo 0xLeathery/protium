@@ -675,17 +675,26 @@ def cache_second(stamp):
 
 
 def confirmed_writes(snapshot, batches):
-    """A fresh library can have fewer files than hash slots. Account for every
-    file and record by write time. A single successful delta is not a total."""
+    """Replay from creation through the last completed Steam startup.
+
+    A startup tally alone can describe a damaged cache. Every original write
+    must still be accounted for, and every later read must match that inventory.
+    A rewritten slot cannot be distinguished from a lost slot and a new one
+    using totals alone, so an unmatched write always leaves setup waiting.
+    """
     _, directory, shards, history = snapshot
     if (not history or max(s[4] for _, s in shards) > history[4] or directory[4] > history[4]
             or cache_second(directory) != max(batches)):
         return False
     lines = cache_history(history)
-    start = next((i for i in reversed(range(len(lines))) if b"Client version:" in lines[i]), None)
+    oldest = min(batches).encode("ascii")
+    start = next((i for i in reversed(range(len(lines)))
+                  if b"Client version:" in lines[i] and lines[i][1:20] <= oldest), None)
     if start is None:
         return False
-    initialised = read = False
+    initialised = False
+    read = None
+    inventory = (0, 0)
     writes = {}
     previous = ""
     for index, line in enumerate(lines[start:]):
@@ -698,31 +707,45 @@ def confirmed_writes(snapshot, batches):
         if second < previous:
             return False
         previous = second
-        if not index:
+        if not index or b"Client version:" in message:
             if not re.fullmatch(rb"Client version: \d+", message):
                 return False
+            if index and (not initialised or second in writes):
+                return False
             started = second
+            initialised = False
+            read = None
             continue
-        if message == b"ThreadedReadShards: read 0 shards, 0 apps" and not read and not initialised:
-            read = True
+        match = re.fullmatch(rb"ThreadedReadShards: read (\d{1,3}) shards, (\d{1,9}) apps", message)
+        if match:
+            if initialised or read is not None:
+                return False
+            read = int(match[1]), int(match[2])
+            if read != inventory:
+                return False
             continue
         if re.fullmatch(rb"CAppInfoCacheReadFromDiskThread took \d+ milliseconds to initialize", message):
             if initialised:
                 return False
+            if read is None:
+                # A missing tally is only meaningful when the directory itself
+                # was created during this first Steam session.
+                born = getattr(os.lstat(cache_paths()[1]), "st_birthtime", None)
+                if writes or born is None or time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(born)) < started:
+                    return False
             initialised = True
             continue
         match = re.fullmatch(rb"App cache succeeded writing (\d{1,3}) shards \((\d{1,9}) apps\) in \d+ ms", message)
         if match and initialised:
+            added, records = int(match[1]), int(match[2])
+            if not added or records < added:
+                return False
             files, apps = writes.get(second, (0, 0))
-            writes[second] = files + int(match[1]), apps + int(match[2])
+            writes[second] = files + added, apps + records
+            inventory = inventory[0] + added, inventory[1] + records
         elif re.search(rb"app cache|appinfo|shard|failed|error", message, re.I):
             return False
-    if not read:
-        # An absent read count alone cannot establish that Steam started empty.
-        born = getattr(os.lstat(cache_paths()[1]), "st_birthtime", None)
-        if born is None or time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(born)) < started:
-            return False
-    return bool(writes) and writes == batches
+    return initialised and writes == batches
 
 
 def missing_games(appids):

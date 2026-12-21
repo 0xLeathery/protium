@@ -820,6 +820,39 @@ class GuardUpgrade(unittest.TestCase):
             (root / "appcache/appinfo.vdf").write_bytes(fixtures["legacy"]())
             self.assertEqual(helper.app_cache(), games)
 
+    def test_103_refreshed_helper_rechecks_split_history_before_mapping(self):
+        import runpy
+        fixtures = runpy.run_path(os.path.join(HERE, "test_appinfo.py"))
+        self.registered()
+        self.assertEqual(sp.cmd_guard_refresh(), 1)
+        self.assertEqual(self.script.read_bytes(), self.bundle.read_bytes())
+        root = Path(sp.STEAM_ROOT)
+        _, log = fixtures["reopened_cache"](root)
+        with mock.patch.dict(os.environ, STEAM_ROOT=str(root), STEAMPLAY_HOME=str(self.home),
+                             STEAMPLAY_FAKE_STEAM="1", STEAMPLAY_BACKUPS=str(self.home / "backups")):
+            # The migration fixture retains a choice for 42, absent from this cache.
+            prior = fixtures["load"](self.script)
+            with self.assertRaises(prior.CachePending):
+                prior.app_cache()
+        home = self.root / "split-player"
+        home.mkdir()
+        (home / "choices.json").write_text('{"11":"proton"}')
+        with mock.patch.dict(os.environ, STEAM_ROOT=str(root), STEAMPLAY_HOME=str(home),
+                             STEAMPLAY_FAKE_STEAM="1", STEAMPLAY_BACKUPS=str(home / "backups")):
+            helper = fixtures["load"](self.script)
+            self.assertEqual(set(helper.app_cache()), {286, 11, 160, 392, 206})
+            config = root / "config/config.vdf"
+            before = config.read_bytes()
+            data = log.read_bytes()
+            log.write_bytes(data.replace(b"4 shards,", b"3 shards,"))
+            with self.assertRaises(helper.CachePending):
+                helper.guard_mappings()
+            self.assertEqual(config.read_bytes(), before)
+            log.write_bytes(data)
+            helper.guard_mappings()
+            self.assertEqual(helper.current_mapping(), {0: helper.PROTON, 286: helper.NATIVE, 11: helper.PROTON,
+                                                        160: helper.NATIVE, 392: helper.NATIVE, 206: helper.NATIVE})
+
     def test_pid_reuse_and_competing_watcher_cannot_certify_a_stale_receipt(self):
         self.registered(old=False)
         with self.login():

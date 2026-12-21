@@ -14,6 +14,9 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 - **Set up Steam** can recognise a new split library without a single
   `appinfo.vdf` file when Steam’s write history accounts for every file and app.
+- After Steam reopens a split library, setup and the background helper
+  recognise files added since the last verified read. They still wait when
+  Steam’s history cannot distinguish a replacement from a missing game.
 
 ## [0.7.5] - Release candidate
 
