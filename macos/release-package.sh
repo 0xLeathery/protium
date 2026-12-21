@@ -79,6 +79,7 @@ finish_release() {
     rm -rf "$stage"
     sign "$dmg"
     if [ "$NOTARIZE" = 1 ]; then
+        codesign --verify --strict "$dmg" || die "the signature of $dmg does not verify"
         notarize "$dmg"
         xcrun stapler staple "$dmg"
         spctl -a -vv -t open --context context:primary-signature "$dmg" 2>&1 | sed 's/^/:: /' >&2 || true

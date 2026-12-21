@@ -21,6 +21,9 @@ def executable(path, body):
 
 
 class BetaBuild(unittest.TestCase):
+    job = dict(GITHUB_ACTIONS="true", GITHUB_REPOSITORY="0xLeathery/protium",
+               GITHUB_REF="refs/heads/macos-port")
+
     def refused(self, version, *args, **extra):
         with tempfile.TemporaryDirectory() as root:
             result = subprocess.run(["/bin/bash", str(HERE.parent / "make-beta.sh"), *args],
@@ -36,11 +39,150 @@ class BetaBuild(unittest.TestCase):
             with self.subTest(version=version):
                 self.assertIn("expected 0.7.5-beta.N", self.refused(version, "--prepare"))
         for number in (1, 255):
-            self.assertIn("MACOS_CERTIFICATE_P12_BASE64", self.refused("0.7.5-beta.%d" % number))
+            self.assertIn("MACOS_CERTIFICATE_P12_BASE64", self.refused("0.7.5-beta.%d" % number, **self.job))
 
     def test_local_app_cannot_replace_a_release_job(self):
-        self.assertIn("local app preparation", self.refused("0.7.5-beta.1", "--prepare", GITHUB_ACTIONS="true"))
-        self.assertIn("usage:", self.refused("0.7.5-beta.1", "--prepare", "--publish"))
+        for mode in ("--prepare", "--notarize-local"):
+            self.assertIn("disabled in GitHub Actions", self.refused("0.7.5-beta.1", mode, **self.job))
+            self.assertIn("usage:", self.refused("0.7.5-beta.1", mode, "--publish"))
+
+    def test_certificate_import_requires_the_protected_workflow(self):
+        for env in ({}, dict(self.job, GITHUB_REF="refs/heads/hotfix"),
+                    dict(self.job, GITHUB_REPOSITORY="someone/protium")):
+            self.assertIn("credential import requires", self.refused("0.7.5-beta.3", **env))
+
+
+class LocalBeta(unittest.TestCase):
+    """Run the packaging control flow with stand-ins for the Mac and network tools."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="local beta ")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        mac = self.root / "macos"
+        tools = self.root / "bin"
+        (mac / "app").mkdir(parents=True)
+        (mac / "app/VERSION").write_text("0.7.3")
+        (self.root / "CHANGELOG.md").write_text("## [Unreleased]\n")
+        (self.root / "base.dmg").touch()
+        (self.root / "fonts/ume").mkdir(parents=True)
+        for name in ("fonts/ume/license.html", "fonts/ume/PROTON_NOTE.md", "macos/steamplay",
+                     "macos/steamplay-launch", "macos/steamplay-run.sh"):
+            (self.root / name).touch()
+        self.script = mac / "make-beta.sh"
+        body = (HERE.parent / "make-beta.sh").read_text()
+        self.script.write_text(body.replace("/usr/libexec/PlistBuddy", "PlistBuddy"))
+        shutil.copy(HERE.parent / "release-package.sh", mac)
+        executable(mac / "release-notes.sh", 'if [ "$#" = 3 ]; then echo notes > "$3"; fi')
+        self.env = dict(HOME=str(self.root), RUNNER_TEMP=str(self.root), VERSION="0.7.5-beta.3",
+                        PATH=str(tools) + ":/usr/bin:/bin", BASE_DMG=str(self.root / "base.dmg"),
+                        NOTARY_API_KEY="must-not-be-used")
+
+        def stub(name, code):
+            executable(tools / name, 'echo "' + name + ' $*" >> "$HOME/trace"\n' + code)
+
+        for name in ("rsync", "swiftc", "plutil", "spctl"):
+            stub(name, "exit 0")
+        for name in ("gh", "curl"):
+            stub(name, "exit 1")
+        stub("uname", "echo arm64")
+        stub("git", """
+case "$1:$2" in
+    rev-parse:HEAD) echo abc123 ;;
+    rev-parse:-q) exit 1 ;;
+    rev-parse:*) echo 452ebc3c33d6b2dbdd4a68837b628f05fd434b80 ;;
+    status:*) echo "$DIRTY" ;;
+    ls-files:*) echo "$EXTRA" ;;
+    merge-base:*|diff:*) exit 0 ;;
+    *) exit 2 ;;
+esac""")
+        stub("shasum", "echo 6a42f53a650cf6d134f720bfe69e103123a6b8abc26c970532da131e45b7f7b0")
+        stub("PlistBuddy", "echo true")
+        stub("codesign", """
+case "$*" in
+    "--verify --strict "*.dmg) exit "${DMG_CHECK:-0}" ;;
+esac""")
+        stub("hdiutil", """
+case "$1" in
+    attach)
+        c=$7/Protium.app/Contents
+        r=$c/SharedSupport/runtime
+        mkdir -p "$c/Resources/steamplay" "$c/SharedSupport/licenses" "$r/share/wine/mono/wine-mono/support" \
+                 "$r/lib/wine/aarch64-unix/wine.app/Contents"
+        echo 0.7.3 > "$c/Resources/steamplay/VERSION"
+        echo license > "$c/SharedSupport/licenses/SOURCE.txt"
+        echo mono > "$r/share/wine/mono/wine-mono/support/winemono-support.msi"
+        echo profile > "$r/lib/wine/aarch64-unix/wine.app/Contents/embedded.provisionprofile" ;;
+    create) for last do :; done; echo image > "$last" ;;
+    detach) exit 0 ;;
+    *) exit 2 ;;
+esac""")
+        stub("ditto", 'if [ "$1" = -c ]; then touch "$5"; else cp -R "$1" "$2"; fi')
+        stub("security", """
+test "$*" = "find-identity -v -p codesigning" || exit 2
+echo '1) SIGNID "Developer ID Application: Test (922Z3D8FB9)"'""")
+        stub("xcrun", """
+if [ "$1" = notarytool ]; then
+    echo '{"status":"'"${NOTARY_STATUS:-Accepted}"'"}'
+fi""")
+        stub("python3", """
+case "$*" in
+    *make-fonts.py*) touch "$4" ;;
+    *check-beta-update.py*) test -f "$4" && test -s "$8/Protium-$6.dmg" || exit 2
+                          exit "${CHECK_RESULT:-0}" ;;
+esac""")
+
+    def package(self, mode="--notarize-local", **changes):
+        result = subprocess.run(["/bin/bash", str(self.script), mode], env=dict(self.env, **changes),
+                                capture_output=True, text=True)
+        trace = (self.root / "trace").read_text()
+        self.assertNotRegex(trace, "(?m)^(gh|curl) ")
+        self.assertNotIn("must-not-be-used", trace)
+        self.assertNotRegex(trace, "(?m)^security (?!find-identity )")
+        return result, trace
+
+    def test_prepare_never_submits_or_makes_an_image(self):
+        result, trace = self.package("--prepare")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("codesign --verify --deep --strict", trace)
+        self.assertNotIn("xcrun ", trace)
+        self.assertFalse((self.root / "release").exists())
+
+    def test_notarize_local_checks_the_finished_image_without_publication(self):
+        result, trace = self.package()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(trace.count("--keychain-profile protium-notary"), 2)
+        self.assertEqual(trace.count("xcrun stapler staple "), 2)
+        self.assertIn("xcrun stapler validate ", trace)
+        self.assertIn("spctl -a -t open", trace)
+        self.assertLess(trace.index("update --verify"), trace.index("check-beta-update.py"))
+        self.assertIn("--version 0.7.5-beta.3 --release-dir %s/release --commit abc123" % self.root, trace)
+
+    def test_dirty_source_or_untracked_bundle_input_stops_before_signing(self):
+        for change in (dict(DIRTY="M macos/steamplay"), dict(EXTRA="macos/compat/untracked")):
+            result, trace = self.package(**change)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("security ", trace)
+            self.assertNotIn("xcrun ", trace)
+
+    def test_notarization_rejection_stops_before_disk_image(self):
+        result, trace = self.package(NOTARY_STATUS="Invalid", NOTARY_PROFILE="alternate")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--keychain-profile alternate", trace)
+        self.assertNotIn("hdiutil create", trace)
+
+    def test_unsigned_image_stops_before_second_submission(self):
+        result, trace = self.package(DMG_CHECK="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("codesign --verify --strict ", trace)
+        self.assertEqual(trace.count("xcrun notarytool submit"), 1)
+        self.assertNotIn("check-beta-update.py", trace)
+
+    def test_final_updater_failure_fails_packaging(self):
+        result, trace = self.package(CHECK_RESULT="23")
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertIn("check-beta-update.py", trace)
+        self.assertNotIn("Publication is a separate step", result.stderr)
 
 
 class ReleaseNotes(unittest.TestCase):
@@ -121,7 +263,7 @@ class ReleaseNotes(unittest.TestCase):
         (self.root / "prs").write_text("%s\t2\tuser\tNew PR\n" % self.head)
         stable = self.script("release-notes.sh", "0.7.3", str(self.dmg))
         self.assertIn("Merged since v0.7.2", stable.stdout)
-        version = "0.7.3-beta.2"
+        version = "0.7.5-beta.3"
         self.env.update(VERSION=version, REMOTE="origin")
         self.git("remote", "add", "origin", str(self.root))
         dmg = self.root / ("Protium-%s.dmg" % version)
@@ -130,7 +272,13 @@ class ReleaseNotes(unittest.TestCase):
         (self.root / "CHANGELOG.md").write_text("## [%s]\n\nBeta changes\n" % version)
         result = self.script("release-notes.sh", version, str(dmg), str(notes))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Include beta updates", notes.read_text())
+        self.assertEqual(result.stderr, "")
+        page = notes.read_text()
+        for phrase in ("**Include beta updates**", "0.7.3", "/blob/v%s/macos/BETA.md" % version,
+                       "`%s`" % version, "`%s`" % dmg.name, "Keep Steam closed", "**Status**", "disposable"):
+            self.assertIn(phrase, page)
+        for phrase in ("Install the first beta manually", "4. Reopen Steam.", "/blob/macos-port/"):
+            self.assertNotIn(phrase, page)
         executable(self.root / "xcrun", "exit 0")
         executable(self.root / "spctl", "exit 0")
         executable(self.root / "gh", """
