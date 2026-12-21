@@ -493,6 +493,7 @@ class GuardJob(unittest.TestCase):
         # GuardUpgrade replaces the set with its fixture. Check the shipping set too.
         self.assertIn("3da14fd11c6e35914ec25676b3c1f90430e026f25a36aaebf8b79002e4913802", sp.PREVIOUS_GUARDS)
         self.assertIn("259171c978c8ac3a11c914c4c9e43f13370b4b6c30c0026c3858f4c4cb1279de", sp.PREVIOUS_GUARDS)
+        self.assertIn("c12c7231e78c3119dc86f3a63d5589baed592cbca5097eeecd95d2a9ebe1cd0c", sp.PREVIOUS_GUARDS)
         self.assertFalse(sp.known_script("modified helper\n"))
 
     def app(self):
