@@ -58,6 +58,10 @@ and tokens. Games and launchers can print arbitrary text. Remove anything privat
 copies you share. The [reporting guide](CONTRIBUTING.md#reporting-a-game) explains where
 to find the files.
 
+When a split Steam library has fewer than 256 files, Protium checks local counts
+and timestamps in Steam’s `logs/appinfo_log.txt` before using that library.
+It does not copy the log into Diagnostics or upload it.
+
 ## Other network requests
 
 | When | What Protium requests |

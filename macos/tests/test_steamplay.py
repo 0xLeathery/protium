@@ -5272,6 +5272,27 @@ class AppState(unittest.TestCase):
 
 
 class SteamReady(unittest.TestCase):
+    def test_102_first_setup_maps_every_confirmed_split_record(self):
+        import runpy
+        fixtures = runpy.run_path(os.path.join(HERE, "test_appinfo.py"))
+        root = Path(tempfile.mkdtemp(dir=TEMP))
+        _, log = fixtures["fresh_cache"](root)
+        (root / "tools").mkdir()
+        (root / "Steam.AppBundle/Steam/Contents/MacOS").mkdir(parents=True)
+        quiet(self)
+        with mock.patch.dict(os.environ, STEAM_ROOT=str(root), STEAMPLAY_HOME=str(root / "state"),
+                             STEAMPLAY_BACKUPS=str(root / "backups"), STEAMPLAY_TOOLS_DIR=str(root / "tools")):
+            launcher = fixtures["load"](Path(HERE).parent / "steamplay")
+            launcher.main(["setup"])
+            self.assertEqual(launcher.current_mapping(), {0: launcher.PROTON, 35: launcher.NATIVE, 392: launcher.NATIVE})
+            before = (root / "config/config.vdf").read_bytes()
+            launcher.main(["setup"])
+            self.assertEqual((root / "config/config.vdf").read_bytes(), before)
+            log.unlink()
+            with self.assertRaises(launcher.CachePending):
+                launcher.main(["setup"])
+            self.assertEqual((root / "config/config.vdf").read_bytes(), before)
+
     def test_setup_checks_all_six_apps_in_a_484_byte_index(self):
         import runpy
         fixtures = runpy.run_path(os.path.join(HERE, "test_appinfo.py"))

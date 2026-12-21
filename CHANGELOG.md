@@ -10,6 +10,11 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Set up Steam** can recognise a new split library without a single
+  `appinfo.vdf` file when Steam’s write history accounts for every file and app.
+
 ## [0.7.5] - Release candidate
 
 ### Changed

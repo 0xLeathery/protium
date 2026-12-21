@@ -486,6 +486,10 @@ def cache_paths():
     return os.path.join(base, "appinfo.vdf"), os.path.join(base, "appinfo")
 
 
+def cache_log():
+    return os.path.join(STEAM_ROOT, "logs", "appinfo_log.txt")
+
+
 def cache_stamp():
     """Watch both layout markers and every shard, including in-place edits."""
     legacy, folder = cache_paths()
@@ -502,7 +506,11 @@ def cache_stamp():
     if directory and stat.S_ISDIR(directory[0]):
         shards = tuple((name, stamp(os.path.join(folder, name))) for name in sorted(os.listdir(folder))
                        if name.startswith("appinfo_"))
-    return stamp(legacy), directory, shards
+    single = stamp(legacy)
+    # Only a sparse snapshot depends on Steam's write history. Include it in
+    # the guard watch, preflight, settings transaction and rollback checks.
+    history = stamp(cache_log()) if not single and 0 < len(shards) < 256 else None
+    return single, directory, shards, history
 
 
 def cache_strings(data, count):
@@ -610,7 +618,7 @@ def cache_shard(d, number, apps):
 
 def cache_layout_problem(snapshot):
     """Describe the rejected snapshot without recording paths or assuming absent shards are empty."""
-    single, directory, shards = snapshot
+    single, directory, shards, _ = snapshot
     if single and directory:
         return "overlapping AppInfo layouts (both appinfo.vdf and appinfo/ present)"
     if single:
@@ -632,22 +640,144 @@ def cache_layout_problem(snapshot):
             % (regular, len(expected) - regular - invalid, invalid, extra))
 
 
+def appinfo_slot(appid):
+    """Steam assigns an app to one of 256 slots using the MurmurHash3 finaliser."""
+    value = ((appid ^ (appid >> 16)) * 0x85ebca6b) & 0xffffffff
+    value = ((value ^ (value >> 13)) * 0xc2b2ae35) & 0xffffffff
+    return (value ^ (value >> 16)) & 255
+
+
+def cache_history(history):
+    """Read a bounded tail of Steam's local log. Never report log text or paths."""
+    if not history or not stat.S_ISREG(history[0]):
+        return []
+    try:
+        fd = os.open(cache_log(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != history[1:3]:
+                return []
+            limit = 4 * 1024 * 1024
+            start = max(0, info.st_size - limit)
+            stream.seek(start)
+            data = stream.read(limit)
+    except OSError:
+        return []
+    if not data.endswith(b"\n"):
+        return []
+    lines = data.splitlines()
+    return lines[1:] if start else lines
+
+
+def cache_second(stamp):
+    # Steam's log uses local time with whole-second precision.
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp[4] // 10**9))
+
+
+def confirmed_writes(snapshot, batches):
+    """A fresh library can have fewer files than hash slots. Account for every
+    file and record by write time. A single successful delta is not a total."""
+    _, directory, shards, history = snapshot
+    if (not history or max(s[4] for _, s in shards) > history[4] or directory[4] > history[4]
+            or cache_second(directory) != max(batches)):
+        return False
+    lines = cache_history(history)
+    start = next((i for i in reversed(range(len(lines))) if b"Client version:" in lines[i]), None)
+    if start is None:
+        return False
+    initialised = read = False
+    writes = {}
+    previous = ""
+    for index, line in enumerate(lines[start:]):
+        if not line:
+            continue
+        stamp, _, message = line.partition(b"] ")
+        if not re.fullmatch(rb"\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", stamp):
+            return False
+        second = stamp[1:].decode("ascii")
+        if second < previous:
+            return False
+        previous = second
+        if not index:
+            if not re.fullmatch(rb"Client version: \d+", message):
+                return False
+            started = second
+            continue
+        if message == b"ThreadedReadShards: read 0 shards, 0 apps" and not read and not initialised:
+            read = True
+            continue
+        if re.fullmatch(rb"CAppInfoCacheReadFromDiskThread took \d+ milliseconds to initialize", message):
+            if initialised:
+                return False
+            initialised = True
+            continue
+        match = re.fullmatch(rb"App cache succeeded writing (\d{1,3}) shards \((\d{1,9}) apps\) in \d+ ms", message)
+        if match and initialised:
+            files, apps = writes.get(second, (0, 0))
+            writes[second] = files + int(match[1]), apps + int(match[2])
+        elif re.search(rb"app cache|appinfo|shard|failed|error", message, re.I):
+            return False
+    if not read:
+        # An absent read count alone cannot establish that Steam started empty.
+        born = getattr(os.lstat(cache_paths()[1]), "st_birthtime", None)
+        if born is None or time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(born)) < started:
+            return False
+    return bool(writes) and writes == batches
+
+
+def missing_games(appids):
+    """A sparse library must cover every installed game and saved build choice.
+    Steam may omit its primary library from libraryfolders.vdf during startup."""
+    if not read_choices(strict=True).keys() <= appids:
+        return True
+    for library in {STEAM_ROOT, *libraries()}:
+        for name in os.listdir(os.path.join(library, "steamapps")):
+            match = re.fullmatch(r"appmanifest_(\d+)\.acf", name)
+            if match and int(match[1]) not in appids:
+                return True
+    return False
+
+
+def split_cache(snapshot, folder, apps):
+    _, _, shards, history = snapshot
+    sparse = len(shards) < 256
+    if not shards or len(shards) > 256 or (sparse and not history):
+        raise ValueError(cache_layout_problem(snapshot))
+    batches = {}
+    for name, stamp in shards:
+        match = re.fullmatch(r"appinfo_([0-9a-f]{2})\.vdf", name)
+        if not match or not stamp or not stat.S_ISREG(stamp[0]):
+            raise ValueError(cache_layout_problem(snapshot))
+        number = int(match[1], 16)
+        with open(os.path.join(folder, name), "rb") as f:
+            records = {} if sparse else apps
+            cache_shard(f.read(), number, records)
+        if sparse:
+            if not records or any(appinfo_slot(appid) != number for appid in records):
+                raise ValueError("empty or misplaced records in sparse AppInfo")
+            apps.update(records)
+            second = cache_second(stamp)
+            count, total = batches.get(second, (0, 0))
+            batches[second] = count + 1, total + len(records)
+    if sparse:
+        if not confirmed_writes(snapshot, batches):
+            raise ValueError(cache_layout_problem(snapshot) + ", Steam write history unconfirmed")
+        if missing_games(apps.keys()):
+            raise ValueError("sparse AppInfo lacks installed games or saved choices")
+
+
 def app_cache():
     """Return metadata only from one complete, unchanged Steam cache."""
     legacy, folder = cache_paths()
     apps = {}
     try:
         before = cache_stamp()
-        single, directory, shards = before
+        single, directory, _, _ = before
         if single and not directory and stat.S_ISREG(single[0]):
             with open(legacy, "rb") as f:
                 legacy_cache(f.read(), apps)
-        elif directory and not single and len(shards) == 256:
-            for number, (name, stamp) in enumerate(shards):
-                if name != "appinfo_%02x.vdf" % number or not stamp or not stat.S_ISREG(stamp[0]):
-                    raise ValueError(cache_layout_problem(before))
-                with open(os.path.join(folder, name), "rb") as f:
-                    cache_shard(f.read(), number, apps)
+        elif directory and not single and stat.S_ISDIR(directory[0]):
+            split_cache(before, folder, apps)
         else:
             raise ValueError(cache_layout_problem(before))
         if not apps or cache_stamp() != before:
@@ -1296,7 +1426,10 @@ def mapping_cache():
     cache = app_cache()
     if cache_stamp() != before:
         raise OSError("Steam changed its app cache")
-    return cache, [(None, before, None)]
+    # Recheck coverage even when the manifest or preference appeared after
+    # preflight. A preference can itself be written during this transaction.
+    ids = frozenset(cache) if before[3] else None
+    return cache, [(None, before, ids)]
 
 
 def cmd_setup(dry_run):
@@ -3822,9 +3955,13 @@ def undo_first_choice(path, stage, written, updated, verify=None):
 def mapping_inputs_changed(inputs):
     # Compare small settings by content as well. An editor can leave both
     # mtime and size intact. Avoid parsing or copying the large cache again.
-    return any((cache_stamp() if path is None else file_stamp(path)) != stamp
-               or (text is not None and read_config(path) != text)
-               for path, stamp, text in inputs)
+    for path, stamp, saved in inputs:
+        if path is None:
+            if cache_stamp() != stamp or (saved is not None and missing_games(saved)):
+                return True
+        elif file_stamp(path) != stamp or (saved is not None and read_config(path) != saved):
+            return True
+    return False
 
 
 @contextlib.contextmanager
