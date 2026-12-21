@@ -313,6 +313,79 @@ class AppInfo(unittest.TestCase):
         self.addCleanup(env.stop)
         self.sp = load(Path(__file__).resolve().parents[1] / "steamplay")
 
+    def test_unreadable_steam_settings_stop_setup_and_status_before_writes(self):
+        sp = self.sp
+        account = self.root / "userdata/1/config/localconfig.vdf"
+        older = self.root / "userdata/42/config/localconfig.vdf"
+        older.parent.mkdir(parents=True)
+        older.touch()
+        os.utime(older, (1, 1))
+        original = self.config.read_bytes()
+        real_open = os.open
+        for file in (self.config, self.root / "steamapps/libraryfolders.vdf", account):
+            def denied(path, *args, **kwargs):
+                if path == str(file):
+                    raise PermissionError("private account path", str(file))
+                return real_open(path, *args, **kwargs)
+
+            with self.subTest(file=file.name), mock.patch.object(os, "open", denied):
+                problem = sp.steam_ready()
+                self.assertIn("can't read Steam's " + file.name, problem)
+                self.assertIn("read permissions", problem)
+                self.assertNotIn(str(self.root), problem)
+                self.assertNotIn("userdata", problem)
+                for args in (["setup", "--check"], ["setup", "--dry-run"], ["setup"], ["status"]):
+                    with self.assertRaises(SystemExit) as stopped:
+                        sp.run(args)
+                    self.assertEqual(str(stopped.exception), problem)
+                self.assertFalse(Path(sp.HOME_DIR).exists())
+                self.assertFalse(Path(sp.TOOLS_DIR).exists())
+                self.assertFalse(any(os.path.lexists(path) for path in sp.SWITCH_FILES))
+                self.assertFalse(Path(sp.ERROR_LOG).exists())
+            sp.main(["setup", "--check"])
+            self.assertEqual(self.config.read_bytes(), original)
+
+    def test_unreadable_settings_are_visible_without_displacing_a_helper_warning(self):
+        sp = self.sp
+        saved = self.config.rename(self.root / "saved-config")
+        self.config.symlink_to(saved)
+        with mock.patch.multiple(sp, tools_installed=lambda: True, switch_state=lambda: ["linux", "linux"]):
+            state = sp.window_state()
+            self.assertFalse(state["set_up"])
+            self.assertIn("config.vdf", state["guard_warning"])
+            self.assertEqual(state["error"], state["guard_warning"])
+            self.assertNotIn("cache_wait", state)
+            with mock.patch.object(sp, "guard_problem", return_value=sp.GUARD_UNKNOWN):
+                self.assertEqual(sp.window_state()["guard_warning"], sp.GUARD_UNKNOWN)
+            self.config.unlink()
+            # The first menu launch can have the tools and switches before
+            # Steam has populated its files. Keep the usual icon then.
+            self.assertTrue(sp.window_state()["set_up"])
+            saved.rename(self.config)
+            recovered = sp.window_state()
+            self.assertTrue(recovered["set_up"])
+            self.assertFalse(recovered["guard_warning"])
+
+    def test_diagnostics_agree_with_preflight_for_an_unreadable_account(self):
+        sp = self.sp
+        account = self.root / "userdata/1/config/localconfig.vdf"
+        account.unlink()
+        os.mkfifo(account)
+        problem = sp.steam_ready()
+        self.assertIn("localconfig.vdf", problem)
+        reports = self.root / "reports"
+        listdir = os.listdir
+        with mock.patch.dict(os.environ, HOME=str(self.root), STEAMPLAY_DIAGNOSE_DIR=str(reports)), \
+                mock.patch.object(sp.subprocess, "run", return_value=sp.subprocess.CompletedProcess([], 1, "")), \
+                mock.patch.object(os, "listdir", lambda path: [] if path == "/tmp/dumps" else listdir(path)), \
+                mock.patch("builtins.print"):
+            self.assertEqual(sp.cmd_diagnose(), 0)
+        report = next(reports.glob("*.txt")).read_text()
+        self.assertIn("ready for setup: " + problem, report)
+        self.assertNotIn("ready for setup: yes", report)
+        self.assertNotIn("userdata/1/", report)
+        self.assertNotIn("PermissionError", report)
+
     def test_single_and_split_metadata_and_choices_agree(self):
         sp = self.sp
         sp.main(["setup", "--check"])

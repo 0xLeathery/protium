@@ -23,6 +23,8 @@ Check **Status** before reopening Steam.
 
 ### Fixed
 
+- Setup, Repair, Status and Diagnostics now name unreadable Steam settings
+  files and explain how to check access before trying again.
 - Steam setup and Repair now read split library files with longer app summaries.
   These could leave Protium waiting even after Steam had finished updating.
 - Protium recognises the 0.7.3 and 0.7.4 background helpers during an upgrade,

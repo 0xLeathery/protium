@@ -331,21 +331,32 @@ def vdf_block(pairs, path):
 
 # ---------------------------------------------------------------- the signed-in user
 
-def signed_in_user_config():
+def signed_in_user_config(strict=False):
     """The config folder of the user who signed in last (the one whose localconfig.vdf is newest),
     or None when nobody has signed in to this Steam yet."""
     base = os.path.join(STEAM_ROOT, "userdata")
-    best = None
+    best = newest = None
     try:
         uids = os.listdir(base)
-    except OSError:
+    except OSError as e:
+        if strict and not isinstance(e, FileNotFoundError):
+            raise
         return None
     for uid in uids:
+        if not uid.isdigit() or uid == "0":
+            continue
         cfg = os.path.join(base, uid, "config")
         lc = os.path.join(cfg, "localconfig.vdf")
-        if uid.isdigit() and uid != "0" and os.path.exists(lc):
-            if not best or os.path.getmtime(lc) > os.path.getmtime(os.path.join(best, "localconfig.vdf")):
-                best = cfg
+        try:
+            modified = os.path.getmtime(lc)
+        except OSError as e:
+            # Setup must not silently select a different account if it cannot
+            # tell which account signed in last.
+            if strict and not isinstance(e, FileNotFoundError):
+                raise
+            continue
+        if newest is None or modified > newest:
+            best, newest = cfg, modified
     return best
 
 
@@ -356,27 +367,61 @@ def steam_user_config():
     return best
 
 
+class SteamSettingsError(OSError):
+    """Only the public file name belongs in the window and Diagnostics."""
+
+
+STEAM_SETTINGS_GUIDANCE = {
+    name: ("Protium can't read Steam's %s. Quit Steam, check the file's read permissions in Finder, "
+           "then try setup again." % name)
+    for name in ("config.vdf", "libraryfolders.vdf", "localconfig.vdf")
+}
+
+
 def steam_missing():
     """What of the above a Steam that has started and been signed in to has, and this one lacks:
     paths under Steam's folder, for Diagnostics (issue 1: a Steam that runs games was reported as
     not finished with its first start, and which file was missing could not be told)."""
     legacy, folder = cache_paths()
     missing = [] if os.path.isfile(legacy) or os.path.isdir(folder) else [os.path.join("appcache", "appinfo.vdf")]
-    missing.extend(f for f in (os.path.join("config", "config.vdf"), os.path.join("steamapps", "libraryfolders.vdf"))
-                   if not os.path.isfile(os.path.join(STEAM_ROOT, f)))
-    if not signed_in_user_config():
-        missing.append(os.path.join("userdata", "<id>", "config", "localconfig.vdf"))
+
+    def check(path, label):
+        try:
+            # The window polls this check. Use the same safe open as setup
+            # without loading the entire library and account settings again.
+            read_config(path, 1)
+        except FileNotFoundError:
+            missing.append(label)
+        except OSError as e:
+            raise SteamSettingsError(os.path.basename(label)) from e
+
+    for label in ("config/config.vdf", "steamapps/libraryfolders.vdf"):
+        check(os.path.join(STEAM_ROOT, label), label)
+    try:
+        account = signed_in_user_config(strict=True)
+    except OSError as e:
+        raise SteamSettingsError("localconfig.vdf") from e
+    label = "userdata/<id>/config/localconfig.vdf"
+    if account:
+        check(os.path.join(account, "localconfig.vdf"), label)
+    else:
+        missing.append(label)
     return missing
 
 
-def steam_ready():
+def steam_ready(missing_files=None):
     """None when this Steam has what setup reads, else a sentence for the player that says what to
     do. Steam writes its app cache, its settings and its library list on its first start, and a
     user's folder when somebody signs in; a Steam that was installed and never opened has none."""
     if not os.path.isdir(STEAM_ROOT):
         return ("Steam isn't installed, or hasn't been opened yet. Install Steam, open it and sign in, "
                 "then press Set up Steam again.")
-    missing = steam_missing()
+    try:
+        missing = steam_missing()
+    except SteamSettingsError as e:
+        return STEAM_SETTINGS_GUIDANCE[str(e)]
+    if missing_files is not None:
+        missing_files.extend(missing)
     if missing == [os.path.join("appcache", "appinfo.vdf")]:
         return CACHE_WAIT
     if missing:
@@ -3923,13 +3968,13 @@ def exchange_files(left, right):
         raise OSError(code, os.strerror(code), right)
 
 
-def read_config(path):
+def read_config(path, size=-1):
     # A raced-in pipe must not hang the watcher or the foreground command.
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, encoding="utf-8", errors="surrogateescape", newline="") as f:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("Expected a regular file at %s" % path)
-        return f.read()
+        return f.read(size)
 
 
 def stage_settings(name, text):
@@ -4676,6 +4721,10 @@ def window_state():
     ready = steam_ready()
     if ready == CACHE_WAIT:
         state["cache_wait"] = ready
+    elif ready in STEAM_SETTINGS_GUIDANCE.values():
+        state["error"] = ready
+        state["set_up"] = False
+        state["guard_warning"] = warning or ready
     if ready is None:
         try:
             cache, mapping = app_cache(), current_mapping()
@@ -6499,14 +6548,17 @@ def main(argv):
         print(json.dumps(profile, indent=2, sort_keys=True))
     elif argv == ["diagnose"]:
         sys.exit(cmd_diagnose())
-    elif argv == ["setup", "--check"]:
+    elif argv in (["setup", "--check"], ["setup"], ["setup", "--dry-run"]):
+        # Check before creating a lock or recovery files. cmd_setup checks
+        # again after waiting for any concurrent settings change to finish.
         ready = steam_ready()
         if ready:
             stop(ready)
-        app_cache()
-    elif argv in (["setup"], ["setup", "--dry-run"]):
-        with mapping_lock() if "--dry-run" not in argv else contextlib.nullcontext():
-            cmd_setup("--dry-run" in argv)
+        if "--check" in argv:
+            app_cache()
+        else:
+            with mapping_lock() if "--dry-run" not in argv else contextlib.nullcontext():
+                cmd_setup("--dry-run" in argv)
     elif argv == ["status"]:
         sys.exit(cmd_status())
     elif len(argv) == 3 and argv[0] == "prefer" and argv[1].isdigit() and argv[2] in ("native", "proton", "auto"):
@@ -6864,11 +6916,11 @@ def cmd_diagnose():
         present = [t for t in TOOLS if os.access(os.path.join(TOOLS_DIR, t, "run"), os.X_OK)]
         loaded = subprocess.run(["/bin/launchctl", "print", "gui/%d/%s" % (os.getuid(), GUARD_LABEL)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-        missing = steam_missing() if os.path.isdir(STEAM_ROOT) else []
+        missing = []
+        ready = steam_ready(missing)
         # steam_missing uses the old name as a marker when neither format is available.
         missing = ["appcache/appinfo.vdf or appcache/appinfo/" if item == "appcache/appinfo.vdf" else item
                    for item in missing]
-        ready = steam_ready()
         if ready is None:
             try:
                 app_cache()

@@ -37,6 +37,13 @@ notarisation and produces no disk image or publishable release notes. Keep
 the app local. Set `BASE_DMG` to reuse a downloaded 0.7.3 disk image. The
 same checksum, signature, Gatekeeper and runtime checks apply.
 
+**Check the Wine loader’s embedded profile.** Save the tester’s login `HOME`
+before isolating the test. Pass it only to `/usr/bin/security cms -D` when
+decoding the profile. Keep the app and Steam tests in their temporary homes.
+Keep the decoded profile private. If the tool cannot find the default keychain,
+stop and check its `HOME`. This error does not establish a signature failure.
+Keep all signature checks in place. Do not change keychains or signing settings.
+
 ## Configure GitHub once
 
 The manual [Protium beta workflow](../.github/workflows/protium-beta.yml) must be on the
