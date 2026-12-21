@@ -1,6 +1,6 @@
 """Exercise the signed 0.7.3 updater on disposable copies without opening either app.
 
-python3 -IB macos/tests/check-beta-update.py --base-dmg PATH --version 0.7.5-beta.3 --preflight
+python3 -IB macos/tests/check-beta-update.py --base-dmg PATH --version 0.7.5-beta.4 --preflight
 For the release check replace --preflight with --release-dir DIR --commit FULL_SHA.
 The release listing and download are local. Only the successful startup receipt is simulated.
 """

@@ -10,6 +10,31 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
+This beta targets the Steam library warning reported in #102 and #103.
+It keeps the signed 0.7.3 runtime. On a personal library, use only the
+dry run in the beta test guide. Use a disposable installation with a
+complete backup for setup, Repair, upgrades and recovery.
+
+### Changed
+
+- A routine request from Steam for game information no longer blocks setup
+  on its own.
+- After a restart, Steam can report 256 shards even when it stores fewer
+  files. Protium checks the actual files against Steam’s history to identify
+  updates to existing files.
+- Protium recognises the stock 0.7.5-beta.3 helper during an upgrade.
+  Keep Steam closed until **Status** confirms the helper and both tools.
+
+### Known problems
+
+- Setup can still wait if Steam rewrites files before its first restart or
+  if its history cannot confirm the latest changes. Leave the files in place.
+  Check **ready for setup** in **Diagnostics**. Keep raw logs private.
+- Affected players still need to check setup and game choices. Steam startup,
+  helper migration and recovery need live tests. Steam Cloud sync is unchanged.
+
+## [0.7.5-beta.3] - 2026-12-21
+
 This beta tests Steam setup on Macs where Steam stores its library in many
 files. It keeps the signed 0.7.3 runtime. If you saw #95, #102 or #103,
 please check whether setup now finishes and your game choices stay intact.
@@ -677,6 +702,7 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
   why.
 
 [Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.3...macos-port
+[0.7.5-beta.3]: https://github.com/0xLeathery/protium/compare/v0.7.3...v0.7.5-beta.3
 [0.7.3]: https://github.com/0xLeathery/protium/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/0xLeathery/protium/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/0xLeathery/protium/compare/v0.7.0...v0.7.1

@@ -1,6 +1,6 @@
-# Protium 0.7.5 beta
+# Protium 0.7.5-beta.4
 
-This public prerelease is for volunteers who can test Steam setup on an
+This beta is for volunteers who can test Steam setup on an
 Apple silicon Mac with macOS 27 or later. **0.7.3 stays the latest stable
 release.** The beta keeps its signed runtime. If you need a stable install,
 leave **Include beta updates** off.
@@ -22,13 +22,13 @@ Do not delete the cache or use **Uninstall** to recover.
 
 ## Check an affected library without installing
 
-Quit games, Steam and Protium. Download the beta from
-[Releases](https://github.com/0xLeathery/protium/releases). Verify its SHA-256
-against the release notes. Open the DMG and leave the app on the image.
-For beta.3, run these two lines together in Terminal.
+Quit games, Steam and Protium. Use the signed 0.7.5-beta.4 DMG only after it
+appears on [Releases](https://github.com/0xLeathery/protium/releases).
+Verify its SHA-256 against the release notes. Open the DMG and leave the app
+on the image. Run these two lines together in Terminal.
 
 ```sh
-contents="/Volumes/Protium 0.7.5-beta.3/Protium.app/Contents"
+contents="/Volumes/Protium 0.7.5-beta.4/Protium.app/Contents"
 "$contents/SharedSupport/python/bin/python3" -IB "$contents/Resources/steamplay/steamplay" setup --dry-run
 ```
 
@@ -36,6 +36,11 @@ Keep `--dry-run` in the command. It previews changes without writing Steam
 settings or tools. It cannot verify the helper or clear a warning. Share only
 the counts or a redacted error. The output can name installed games. Eject
 the image when finished.
+
+Steam can report 256 shards after a restart even if it stores fewer files.
+Leave the files in place. Setup may still wait if Steam rewrote files before
+its first restart or if the log cannot confirm the latest changes. Record
+whether Steam restarted before the check. Do not restart it to clear a warning.
 
 ## Install a published beta on a disposable test Mac
 
@@ -65,10 +70,10 @@ whether an installed Windows game still plays.
 | Report | Evidence from the exact beta |
 | --- | --- |
 | [#95](https://github.com/0xLeathery/protium/issues/95) | Repeat setup on the affected library. Check build choices and Status each time. |
-| [#102](https://github.com/0xLeathery/protium/issues/102) | Check fresh setup. Record the Steam build, file and app counts, cache initialisation and later writes. |
-| [#103](https://github.com/0xLeathery/protium/issues/103) | Compare file counts and gaps before and after a Steam restart. Note additions or replacements. Quit Steam and recheck setup and Status. |
+| [#102](https://github.com/0xLeathery/protium/issues/102) | Check fresh setup before the first restart. Record the initial file and app counts. Distinguish requests for game information from completed writes. |
+| [#103](https://github.com/0xLeathery/protium/issues/103) | After a normal Steam restart and full exit, compare the reported shard count with the file count on disk. Record the app count and any later writes. Recheck setup, Status and game choices. |
 | [#1](https://github.com/0xLeathery/protium/issues/1) | Test first start and reopening on fresh and signed-in installations. Record the step and warning if setup or Repair stops. |
-| Helper upgrades | Start separately from stock 0.7.3 and local 0.7.4. Verify login, tool registration, Status and paired restore on each disposable installation. |
+| Helper upgrades | Start separately from stock 0.7.3, local 0.7.4 and stock 0.7.5-beta.3. Verify login, tool registration, Status and paired restore on each disposable installation. |
 | [#14](https://github.com/0xLeathery/protium/issues/14) | Test Fatal Claw and Well Dweller separately. Confirm the edition and Cloud settings. On two clean installations, upload a new checkpoint from A and load it in B, then upload a different one from B and load it in A. Do not copy saves. Stop on a conflict and keep both copies. |
 
 Startup and Cloud sync remain open questions. To share results, reply on the
@@ -91,10 +96,10 @@ Do not change GitHub signing permissions or dispatch the `macos-port` workflow.
 It would build a different image.
 
 Run the full test suite before packaging. Use a fresh temporary directory.
-The new package and embedded notes require a new beta number after beta.2.
+The changed helper and embedded notes require a new beta number after beta.3.
 
 ```sh
-export VERSION=0.7.5-beta.3
+export VERSION=0.7.5-beta.4
 export RUNNER_TEMP="$(mktemp -d)"
 ```
 
