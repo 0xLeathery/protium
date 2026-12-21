@@ -32,6 +32,14 @@ copy_steamplay() {
 
 sign() { codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$@"; }
 
+sign_release_app() {
+    local app=$1
+    log "signing Protium.app"
+    sign "$app/Contents/MacOS/Protium"
+    sign "$app"
+    codesign --verify --deep --strict "$app" || die "the signature of $app does not verify"
+}
+
 finish_release() {
     local app=$1
     local -a notary_args
@@ -40,10 +48,7 @@ finish_release() {
     else
         notary_args=(--keychain-profile "$NOTARY_PROFILE")
     fi
-    log "signing Protium.app"
-    sign "$C/MacOS/Protium"
-    sign "$app"
-    codesign --verify --deep --strict "$app" || die "the signature of $app does not verify"
+    sign_release_app "$app"
 
     ########################################################################
     # 5. Notarize the app, make the disk image, notarize it

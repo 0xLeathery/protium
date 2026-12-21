@@ -10,20 +10,16 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ## [Unreleased]
 
-### Fixed
-
-- **Set up Steam** can recognise a new split library without a single
-  `appinfo.vdf` file when Steam’s write history accounts for every file and app.
-- After Steam reopens a split library, setup and the background helper
-  recognise files added since the last verified read. They still wait when
-  Steam’s history cannot distinguish a replacement from a missing game.
-
-## [0.7.5] - Release candidate
+This beta tests Steam setup on Macs where Steam saves its library across
+multiple files. Quit Steam fully before choosing **Set up Steam** or **Repair**.
+Check **Status** before reopening Steam.
 
 ### Changed
 
 - Diagnostics distinguishes overlapping Steam library caches from missing,
   extra or non-regular files and shows counts for split libraries that fail this check.
+- Setup and the background helper can now check libraries with fewer than 256
+  files against Steam’s local history, including files added after a restart.
 
 ### Fixed
 
@@ -35,9 +31,11 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Known problems
 
-- Some split Steam libraries still leave setup waiting. If this happens after
-  Steam quits, check the **ready for setup** line in **Diagnostics**. Leave
-  Steam's cache in place.
+- Setup still waits if Steam’s history is incomplete or a rewritten file
+  cannot be distinguished from a missing game. If this happens after Steam
+  quits, check the **ready for setup** line in **Diagnostics**. Leave Steam’s
+  cache in place. Please share only the counts and the beta version when
+  reporting the problem.
 
 ## [0.7.3] - 2026-12-19
 
@@ -674,8 +672,7 @@ run natively on arm64 with Metal, without Rosetta and without a virtual machine.
 - `steamplay discover` ranks the games in your library by how likely they are to work, and says
   why.
 
-[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.5...macos-port
-[0.7.5]: https://github.com/0xLeathery/protium/compare/v0.7.3...v0.7.5
+[Unreleased]: https://github.com/0xLeathery/protium/compare/v0.7.3...macos-port
 [0.7.3]: https://github.com/0xLeathery/protium/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/0xLeathery/protium/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/0xLeathery/protium/compare/v0.7.0...v0.7.1

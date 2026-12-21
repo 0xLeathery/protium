@@ -20,6 +20,29 @@ def executable(path, body):
     path.chmod(0o755)
 
 
+class BetaBuild(unittest.TestCase):
+    def refused(self, version, *args, **extra):
+        with tempfile.TemporaryDirectory() as root:
+            result = subprocess.run(["/bin/bash", str(HERE.parent / "make-beta.sh"), *args],
+                                    env=dict(HOME=root, RUNNER_TEMP=root, PATH="/usr/bin:/bin",
+                                             VERSION=version, **extra), capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((Path(root) / "release").exists())
+            self.assertFalse((Path(root) / "local-test").exists())
+            return result.stderr
+
+    def test_only_reviewed_beta_series_and_numbers(self):
+        for version in ("0.7.3-beta.1", "0.7.5", "0.7.5-beta.0", "0.7.5-beta.01", "0.7.5-beta.256"):
+            with self.subTest(version=version):
+                self.assertIn("expected 0.7.5-beta.N", self.refused(version, "--prepare"))
+        for number in (1, 255):
+            self.assertIn("MACOS_CERTIFICATE_P12_BASE64", self.refused("0.7.5-beta.%d" % number))
+
+    def test_local_app_cannot_replace_a_release_job(self):
+        self.assertIn("local app preparation", self.refused("0.7.5-beta.1", "--prepare", GITHUB_ACTIONS="true"))
+        self.assertIn("usage:", self.refused("0.7.5-beta.1", "--prepare", "--publish"))
+
+
 class ReleaseNotes(unittest.TestCase):
     """A tiny tagged checkout, an offline replacement for gh and a fake disk image."""
 

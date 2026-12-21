@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Beta version (0.7.3-beta.1 through 0.7.3-beta.255)'
+        description: 'Beta version (0.7.5-beta.1 through 0.7.5-beta.255)'
         type: string
         required: true
       publish:
