@@ -1,0 +1,55 @@
+LOCAL TO THIS PORT, NOT FOR MESA.
+
+From: Protium
+Subject: [PATCH] kk: Keep device barriers for RDR2 on macOS 27
+
+Trees and rocks flashed in RDR2 on an M4 Pro. Keeping workaround 18
+stopped the flashing in Story Mode and switching back brought it back.
+Limit this to the game process and respect the GPU and user overrides.
+Separate the affected pipeline and shader caches because the generated
+code can now vary between processes on the same driver.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -21,6 +21,7 @@
+
+ #include "util/disk_cache.h"
+ #include "util/mesa-blake3.h"
++#include "util/u_process.h"
+ #include "git_sha1.h"
+
+ #include "vulkan/wsi/wsi_common.h"
+@@ -1036,6 +1037,15 @@
+    _mesa_blake3_update(&blake3_ctx, instance->driver_build_sha,
+                        sizeof(instance->driver_build_sha));
+
++   /* On macOS 27 the device barrier lowering can differ by application.
++    * Keep binaries compiled with it out of the default cache namespace.
++    */
++   if (ns_is_os_version_at_least(27, 0, 0) &&
++       !(pdev->settings.disabled_workarounds & BITFIELD64_BIT(18))) {
++      static const char barrier_key[] = "kk-device-barrier-18";
++      _mesa_blake3_update(&blake3_ctx, barrier_key, sizeof(barrier_key));
++   }
++
+    unsigned char blake3[BLAKE3_KEY_LEN];
+    _mesa_blake3_final(&blake3_ctx, blake3);
+
+@@ -1186,7 +1196,13 @@
+       settings->disabled_workarounds |= BITFIELD64_BIT(11);
+       settings->disabled_workarounds |= BITFIELD64_BIT(12);
+       settings->disabled_workarounds |= BITFIELD64_BIT(17);
+-      settings->disabled_workarounds |= BITFIELD64_BIT(18);
++
++      /* RDR2 still needs device-scope shader barriers on macOS 27.
++       * Leave explicit disables and the GPU family check below intact.
++       */
++      const char *program = util_get_process_name();
++      if (!program || strcmp(program, "RDR2.exe") != 0)
++         settings->disabled_workarounds |= BITFIELD64_BIT(18);
+    }
+    /* M5 only workarounds */
+    if (pdev->info.gpu_apple_family >= 10) {

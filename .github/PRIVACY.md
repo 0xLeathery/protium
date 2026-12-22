@@ -132,6 +132,16 @@ ID, time, Protium version, Mac model, chip, memory, macOS version and build,
 installer and runtime paths, executable or URL, arguments, log path, errors
 and output from Wine and the game. Rotation limits file count, not age.
 
+On macOS 27 or later, the KosmicKrisp Vulkan driver compares the current
+process name with `RDR2.exe` during device setup to decide whether to use
+a fix for flashing trees and rocks. Mesa keeps the name in memory until
+the process exits. This check does not log or upload it. When the fix is
+active, the driver uses the fixed key `kk-device-barrier-18` rather than
+the name to generate separate pipeline and shader cache IDs. The game can
+read the pipeline ID and the driver can check both. Local caches may keep
+these IDs until you clear the cache or the entries are replaced.
+`MESA_KK_DISABLE_WORKAROUNDS=18` disables the fix but not the name comparison.
+
 If Wine reports a lock timeout, a watcher reads local process IDs and
 command lines to find processes matching the game directory. It asks macOS
 to sample their stacks for three seconds, once per run. This can leave

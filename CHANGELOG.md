@@ -23,6 +23,7 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 - Fixed Steam setup getting stuck on “Waiting for Steam to finish updating its game library”
   for some libraries even after Steam had finished updating.
 - Fixed a hang that could leave a 32-bit Windows program running after you closed it.
+- Fixed flashing trees and rocks in Red Dead Redemption 2’s snowy opening chapter on macOS 27.
 
 ## [0.7.3] - 2026-12-19
 
