@@ -10,7 +10,7 @@ Apple silicon · macOS 27.0 or later · Steam for Mac
 
 **[Download Protium](https://github.com/0xLeathery/protium/releases/latest)** ·
 [Tested games](#tested-games) · [Release notes](../CHANGELOG.md) ·
-[Community](#community) · [Projects](#follow-development) ·
+[Community](#community) · [Discord](https://discord.gg/zWCxjAqKhF) · [Projects](#follow-development) ·
 [Report a problem](#report-a-game) · [Build from source](#build-from-source)
 
 </div>
@@ -92,6 +92,11 @@ crashes and low frame rates. [Check your local saves](TROUBLESHOOTING.md#protect
 before using **Start fresh** or **Clean up**.
 
 ## Community
+
+Join the [Protium Discord](https://discord.gg/zWCxjAqKhF) for live help, game settings and
+beta testing. Chat is not copied to GitHub. Share fixes in
+[Discussions](https://github.com/0xLeathery/protium/discussions) so others can find them,
+and [report bugs](#report-a-game) in Issues.
 
 Share successful setups in [Games That Work](https://github.com/0xLeathery/protium/discussions/categories/games-that-work).
 Mention the game, your Mac chip, macOS and Protium versions, how far you played and any settings that helped.

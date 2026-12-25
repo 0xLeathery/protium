@@ -17,6 +17,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   times and check for missing measurements without starting the game again.
 - Share working games and settings in [Games That Work](https://github.com/0xLeathery/protium/discussions/categories/games-that-work).
   The [issue chooser](https://github.com/0xLeathery/protium/issues/new/choose) now links to community help and the four public projects.
+- [Join the Protium Discord](https://github.com/0xLeathery/protium/discussions/108) to ask for help,
+  compare game settings and test beta builds with other players.
 
 ### Fixed
 
