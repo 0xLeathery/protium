@@ -68,7 +68,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHECK_ID: ${{ steps.native.outputs.check_id }}
-          RESULT: ${{ job.status == 'success' && steps.delivery.outcome == 'success' && !cancelled() && 'success' || 'failure' }}
+          RESULT: ${{ job.status == 'success' && steps.delivery.outcome == 'success' && 'success' || 'failure' }}
         run: python3 -IB .github/upkeep/project_check.py finish
       - name: Fail the commit status on any incomplete review
         if: always() && (job.status != 'success' || steps.delivery.outcome != 'success' || cancelled())

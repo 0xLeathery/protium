@@ -227,6 +227,12 @@ Manual rehearsals and weekly audits run on `macos-port` without publishing eithe
 The first PR that changes this workflow still runs the old base version.
 Verify both results on the next eligible PR after the change merges.
 
+GitHub rejected the workflow at `9b67b396` before it could run. Only the
+owner's `ci/r11-review-expression` correction against that exact base uses
+a separate read-only Actions job for `project-review`. It runs the base tests
+and live review from the pinned commit. No pull request code runs in that job.
+Once the base changes, this route stays inactive.
+
 Run `python3 .github/upkeep/review.py --pr NUMBER` with an authenticated GitHub CLI
 to check locally, or omit the arguments for the weekly report.
 
