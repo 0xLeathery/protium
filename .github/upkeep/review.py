@@ -249,6 +249,13 @@ def main():
             ["gh", "api", f"repos/{REPO}/pulls/{args.pr}"], timeout=60))
         if os.getenv("EXPECTED_HEAD") and pr["head"]["sha"] != os.environ["EXPECTED_HEAD"]:
             raise ValueError("PR head changed")
+        if os.getenv("VERIFY_PR_EVENT") == "1":
+            with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+                event = json.load(stream)["pull_request"]
+            if (event["number"] != args.pr or event["body"] != pr["body"]
+                    or event["head"]["sha"] != pr["head"]["sha"]
+                    or event["base"]["sha"] != pr["base"]["sha"]):
+                raise ValueError("PR changed since the triggering event")
         check(pr["body"], pr)
         return
     issues = {}

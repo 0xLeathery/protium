@@ -215,6 +215,18 @@ original thread where possible. Keep private diagnostics out of public updates.
 The project-review check reads the live board and PR on opening, reopening, editing,
 pushing or marking ready. After correcting a board entry, rerun the workflow.
 It checks the decision and linked thread. Maintainers review the substance.
+
+For each pull request, the trusted base workflow publishes a commit status
+and a native check named `project-review` on the same head commit. Check
+both results before merging. Confirm that GitHub Actions owns the check
+and that its link opens the current review attempt. A failed or interrupted
+run can leave a pending result. Fix the cause and rerun the PR workflow.
+Only rerun a PR review if its body, head and base still match the event.
+After an edit, use the review triggered by the latest PR event.
+Manual rehearsals and weekly audits run on `macos-port` without publishing either result.
+The first PR that changes this workflow still runs the old base version.
+Verify both results on the next eligible PR after the change merges.
+
 Run `python3 .github/upkeep/review.py --pr NUMBER` with an authenticated GitHub CLI
 to check locally, or omit the arguments for the weekly report.
 
