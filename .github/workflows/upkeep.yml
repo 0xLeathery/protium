@@ -20,19 +20,20 @@ concurrency:
   cancel-in-progress: false
 jobs:
   review:
-    if: github.event_name != 'push'
+    if: github.event_name == 'pull_request_target' && github.repository == '0xLeathery/protium'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
+      checks: write
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      PR: ${{ github.event.pull_request.number || inputs.pr }}
+      PR: ${{ github.event.pull_request.number }}
     steps:
-      # pull_request_target runs on the base branch. Publish against the PR head.
+      # Invalidate an earlier success even if checkout or check creation fails.
       - name: Mark the review pending
-        if: github.event_name == 'pull_request_target'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -40,31 +41,71 @@ jobs:
             -f state=pending -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/upkeep
+            .github/workflows
+      - name: Start native project review
+        id: native
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB .github/upkeep/project_check.py start
+      - name: Test review rules
+        run: python3 -B -m unittest discover -s .github/upkeep
+      - name: Check delivery evidence, project card, duplicate PRs and Discussions
+        id: delivery
+        env:
+          GH_TOKEN: ${{ secrets.PROTIUM_PROJECTS_READ }}
+          EXPECTED_HEAD: ${{ env.HEAD_SHA }}
+          VERIFY_PR_EVENT: '1'
+          TOKEN_EXPIRY: '2027-03-19'
+        run: |
+          set -eo pipefail
+          python3 -IB .github/upkeep/review.py --pr "$PR" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Finish native project review
+        if: always() && steps.native.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_ID: ${{ steps.native.outputs.check_id }}
+          RESULT: ${{ job.status == 'success' && steps.delivery.outcome == 'success' && !cancelled() && 'success' || 'failure' }}
+        run: python3 -IB .github/upkeep/project_check.py finish
+      - name: Fail the commit status on any incomplete review
+        if: always() && (job.status != 'success' || steps.delivery.outcome != 'success' || cancelled())
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f context=project-review \
+            -f state=failure -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+
+  audit:
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.repository == '0xLeathery/protium' && github.ref == 'refs/heads/macos-port'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             .github/upkeep
             .github/workflows
       - name: Test review rules
         run: python3 -B -m unittest discover -s .github/upkeep
-      - name: Check delivery evidence, project card, duplicate PRs and Discussions
+      - name: Review projects and Discussions without publishing checks
         env:
           GH_TOKEN: ${{ secrets.PROTIUM_PROJECTS_READ }}
-          EXPECTED_HEAD: ${{ env.HEAD_SHA }}
+          PR: ${{ inputs.pr }}
           TOKEN_EXPIRY: '2027-03-19'
         run: |
           set -eo pipefail
           args=()
           if [[ -n "$PR" ]]; then args=(--pr "$PR"); fi
           python3 -IB .github/upkeep/review.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Publish review outcome
-        if: always() && github.event_name == 'pull_request_target'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ job.status == 'success' && 'success' || 'failure' }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f context=project-review \
-            -f state="$RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
 
   communication-check:
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.pr)
