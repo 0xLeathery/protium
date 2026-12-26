@@ -122,7 +122,11 @@ class ProjectCheck(unittest.TestCase):
         self.assertIn("EXPECTED_HEAD: ${{ env.HEAD_SHA }}", review)
         self.assertIn("VERIFY_PR_EVENT: '1'", review)
         self.assertNotIn("VERIFY_PR_EVENT:", others)
-        self.assertIn("steps.delivery.outcome == 'success' && !cancelled()", review)
+        self.assertIn("RESULT: ${{ job.status == 'success' && steps.delivery.outcome == 'success' && 'success' || 'failure' }}", review)
+        for line in review.splitlines():
+            if "cancelled()" in line:
+                self.assertTrue(line.strip().startswith("if:"))
+        self.assertIn("steps.delivery.outcome != 'success' || cancelled()", review)
         self.assertIn("if: always() && (job.status != 'success'", review)
         self.assertIn("-f state=failure", review)
         steps = ["-f state=pending", "actions/checkout", "project_check.py start", "unittest discover",
@@ -133,3 +137,30 @@ class ProjectCheck(unittest.TestCase):
             self.assertNotIn(permission, others)
         self.assertNotIn("project_check.py", others)
         self.assertIn("github.ref == 'refs/heads/macos-port'", others.split("  communication-check:")[0])
+
+    def test_correction_is_scoped_and_base_only(self):
+        text = (Path(__file__).parents[1] / "workflows/protium-checks.yml").read_text()
+        scope, job = text.split("  r11-scope:")[1].split("  steamplay:")[0].split("  r11-review:")
+        base = "9b67b3966e3128337ed2b2804f9b672801396007"
+        for field, value in (("event_name", "pull_request"), ("repository", pc.REPO),
+                             ("event.pull_request.head.repo.full_name", pc.REPO),
+                             ("event.pull_request.base.ref", "macos-port"),
+                             ("event.pull_request.base.sha", base),
+                             ("event.pull_request.head.ref", "ci/r11-review-expression"),
+                             ("event.pull_request.user.login", "0xLeathery"),
+                             ("actor", "0xLeathery"), ("triggering_actor", "0xLeathery")):
+            self.assertIn(f"github.{field} == '{value}'", scope)
+        self.assertIn("permissions: {}", scope)
+        self.assertNotIn("secrets.", scope)
+        self.assertIn("needs.r11-scope.result == 'success' && 'project-review' || 'Inactive R11 review'", job)
+        self.assertIn("if: always() && needs.r11-scope.result == 'success'", job)
+        self.assertEqual(job.count("actions/checkout@"), 1)
+        self.assertIn("ref: " + base, job)
+        self.assertIn("persist-credentials: false", job)
+        self.assertNotIn(": write", job)
+        self.assertNotIn("project_check.py", job)
+        self.assertEqual(job.count("secrets."), 1)
+        self.assertLess(job.index("unittest discover"), job.index("secrets."))
+        self.assertIn("EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}", job)
+        self.assertIn("VERIFY_PR_EVENT: '1'", job)
+        self.assertIn('review.py --pr "$PR"', job)

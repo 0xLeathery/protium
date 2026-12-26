@@ -23,6 +23,57 @@ jobs:
             .github/workflows
       - run: python3 -B -m unittest discover -s .github/upkeep
 
+  # Only the owner’s R11 correction can run this one-time review. The base
+  # workflow at this SHA failed GitHub validation before any job could run.
+  r11-scope:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == '0xLeathery/protium' &&
+      github.event.pull_request.head.repo.full_name == '0xLeathery/protium' &&
+      github.event.pull_request.base.ref == 'macos-port' &&
+      github.event.pull_request.base.sha == '9b67b3966e3128337ed2b2804f9b672801396007' &&
+      github.event.pull_request.head.ref == 'ci/r11-review-expression' &&
+      github.event.pull_request.user.login == '0xLeathery' &&
+      github.actor == '0xLeathery' && github.triggering_actor == '0xLeathery'
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm exact case of correction branch
+        run: test "$GITHUB_HEAD_REF" = ci/r11-review-expression
+
+  r11-review:
+    needs: r11-scope
+    # Never give an unrelated skipped job the required check name.
+    name: ${{ needs.r11-scope.result == 'success' && 'project-review' || 'Inactive R11 review' }}
+    if: always() && needs.r11-scope.result == 'success'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9b67b3966e3128337ed2b2804f9b672801396007
+          persist-credentials: false
+          sparse-checkout: |
+            .github/upkeep
+            .github/workflows
+      - name: Test the protected base review rules
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 9b67b3966e3128337ed2b2804f9b672801396007
+          python3 -B -m unittest discover -s .github/upkeep
+      - name: Verify the live correction against its event and project card
+        env:
+          GH_TOKEN: ${{ secrets.PROTIUM_PROJECTS_READ }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          VERIFY_PR_EVENT: '1'
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          python3 -IB .github/upkeep/review.py --pr "$PR" | tee -a "$GITHUB_STEP_SUMMARY"
+
   steamplay:
     runs-on: xcode-27
     steps:
