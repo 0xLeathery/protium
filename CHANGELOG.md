@@ -12,6 +12,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Added
 
+- In **Games → Troubleshooting**, choose Debug for the next attempt or keep it
+  on for one game until you switch back to Normal. Failed starts count too.
 - From a source checkout, compare the last two recorded Steam sessions with
   `macos/steamplay benchmark <app id>`. See long stalls alongside typical frame
   times and check for missing measurements without starting the game again.

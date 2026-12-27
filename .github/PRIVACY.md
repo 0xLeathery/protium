@@ -132,6 +132,17 @@ ID, time, Protium version, Mac model, chip, memory, macOS version and build,
 installer and runtime paths, executable or URL, arguments, log path, errors
 and output from Wine and the game. Rotation limits file count, not age.
 
+**Game log** defaults to **Normal** (including loaded modules and message boxes).
+Debug adds Wine exception and process details to help diagnose failures. These
+can include paths and command lines. The launcher reads your per-game choice
+from `game-settings.json`. **Debug — next attempt** clears on the next ordinary
+attempt, even if it fails. Recovery leaves that request pending. **Debug — until
+turned off** also applies during recovery. Choose **Normal** to clear the choice;
+custom `WINEDEBUG` overrides are separate. The adjacent `.lock` file holds no
+settings. Changing modes does not erase existing logs or run summaries. You can
+delete old logs after quitting. Debug does not send them anywhere; review logs
+and diagnostic excerpts before sharing.
+
 On macOS 27 or later, the KosmicKrisp Vulkan driver compares the current
 process name with `RDR2.exe` during device setup to decide whether to use
 a fix for flashing trees and rocks. Mesa keeps the name in memory until

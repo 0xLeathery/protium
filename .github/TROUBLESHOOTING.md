@@ -88,9 +88,12 @@ Back up local saves before removing folders.
 
 ## Capture a useful log
 
-1. In **Games**, select the game, open **Troubleshooting** and enable **Write a detailed
-   log at its next start**.
-2. Reproduce the problem once, then quit the game. The extra logging applies to one launch.
+1. In **Games**, select the game, open **Troubleshooting** and set **Game log** to
+   **Debug — next attempt**. A failed start or crash counts. An early failure may
+   leave only a startup message. A recovery launch keeps the request for the next ordinary start.
+2. Reproduce the problem, then quit the game. For intermittent problems, choose
+   **Debug — until turned off** instead. Switch back to **Normal** afterward:
+   Debug can slow the game down and produce larger logs.
 3. Choose **Show its log** and copy `steamplay-run.log`. If you already launched again,
    [find the earlier log](CONTRIBUTING.md#find-the-logs) and check its timestamp.
 4. For Steam setup problems, click **Diagnostics** on the **Protium** tab to save a
