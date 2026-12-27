@@ -119,6 +119,25 @@ esac''')
         del saved["123"]["debuglog"]
         self.assertEqual(json.loads(self.settings.read_text()), saved)
 
+    def test_persistent_debug_survives_recovery_and_relaunch_until_disabled(self):
+        def game(app, *args):
+            return subprocess.run([sys.executable, '-B', str(MACOS / 'steamplay'), 'game', app, *args],
+                                  env=self.env, capture_output=True, text=True)
+
+        result = game('123', 'set', 'debuglog', 'always')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('WINEDEBUG', game('456', '--env').stdout)
+        self.launch(0, ANSWER='yes')
+        self.assertEqual(self.choice.read_text().splitlines()[2], '+loaddll,+msgbox,+seh,+process')
+        self.override.write_text('# use default\n')
+        for _ in range(2):
+            self.launch(0, PROTIUM_PREFLIGHT_RECOVERY='0')
+            self.assertEqual(self.choice.read_text().splitlines()[2], '+loaddll,+msgbox,+seh,+process')
+        game('123', 'set', 'debuglog', 'default').check_returncode()
+        self.launch(0, PROTIUM_PREFLIGHT_RECOVERY='0')
+        self.assertEqual(self.choice.read_text().splitlines()[2], 'none')
+        self.assertEqual(json.loads(self.settings.read_text()), {'123': {'overlay': 'off'}, '456': {'hud': 'on'}})
+
     def test_missing_settings_are_valid_for_both_modes(self):
         self.settings.unlink()
         for mode in ("--env", "--peek-env"):

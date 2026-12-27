@@ -72,7 +72,7 @@
     macos/steamplay game <app id> [set <name> <value> | reset | --json | --env]
                                       one game's own settings, which the app's Games page
                                       writes: overlay, hud, opengl, controller, fsync, fexcache,
-                                      tso, x87, debuglog, and extra (NAME=value lines); "default" as the
+                                      tso, x87, debuglog (once or always), and extra (NAME=value lines); "default" as the
                                       value takes one out. --env is what steamplay-run.sh reads
     macos/steamplay game <app id> fresh
                                       a new Windows folder (prefix) at the game's next start;
@@ -4056,7 +4056,7 @@ GAME_CHOICES = {
     # "none" is steamplay-run.sh's default since 2026-12-02, kept so that a game set to it stays valid
     "tso": {v: [("FEX_HARDWARE_TSO_OFF", v)] for v in ("all", "syscall", "unix", "none")},
     "x87": {"fast": [("FEX_X87REDUCEDPRECISION", "1")]},
-    "debuglog": {"once": [("WINEDEBUG", DETAILED_LOG)]},
+    "debuglog": {mode: [("WINEDEBUG", DETAILED_LOG)] for mode in ("once", "always")},
 }
 GAME_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)")
 
@@ -4149,13 +4149,13 @@ def cmd_game(appid, args):
             saved, mine = launch_settings(appid)
         except (OSError, ValueError):
             stop("Could not read game settings safely. Check game-settings.json before launching.")
-        if args == ["--peek-env"]:
+        if args == ["--peek-env"] and mine.get("debuglog") == "once":
             # Leave a requested detailed log for the next ordinary launch.
             mine = {k: v for k, v in mine.items() if k != "debuglog"}
         for name, value in game_exports(appid, {appid: mine}):
             print("export %s=%s" % (name, shlex.quote(value)))
         print('export WINE_MAC_RETINA="${WINE_MAC_RETINA:-%s}"' % HIRES_STATES[hires_setting()])
-        if args == ["--env"] and "debuglog" in mine:
+        if args == ["--env"] and mine.get("debuglog") == "once":
             del mine["debuglog"]
             if not mine:
                 del saved[str(appid)]
