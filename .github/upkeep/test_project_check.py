@@ -51,6 +51,34 @@ class ProjectCheck(unittest.TestCase):
         self.assertEqual(gh.call_args_list[3].kwargs, STATUS)
         self.assertEqual(gh.call_count, 6)
 
+    def test_native_url_does_not_replace_identity_checks(self):
+        url = "https://github.com/0xLeathery/protium/runs/123"
+        native = dict(CHECK, details_url=url, html_url=url)
+        wrong = [url + "4", url + "?x", url.replace("0xLeathery", "fork"),
+                 url.replace("github.com", "github.com.invalid"), CHECK["details_url"][:-1] + "1"]
+        changes = [dict(details_url=u, html_url=u) for u in wrong] + [
+            dict(html_url=None), dict(html_url=url + "4"), dict(head_sha="b" * 40),
+            dict(external_id="project-review:42:90:1"), dict(app=dict(id=99, slug="github-actions"))]
+        for change in changes:
+            for action in ("start", "finish"):
+                with self.subTest(change=change, action=action), patch.object(
+                        pc, "api", return_value=dict(native, **change)) as gh, \
+                        patch("builtins.open") as output, self.assertRaises(ValueError):
+                    pc.publish(action, ENV)
+                self.assertEqual(gh.call_count, 1)
+                output.assert_not_called()
+
+    def test_native_failure_and_final_readback(self):
+        url = "https://github.com/0xLeathery/protium/runs/123"
+        native = dict(CHECK, details_url=url, html_url=url)
+        failed = dict(native, status="completed", conclusion="failure")
+        with patch.object(pc, "api", side_effect=[native, failed, failed]) as gh:
+            pc.publish("finish", dict(ENV, RESULT="failure"))
+        self.assertEqual([call.args[0] for call in gh.call_args_list], ["GET", "PATCH", "GET"])
+        with patch.object(pc, "api", side_effect=[native, failed, dict(failed, html_url=url + "4")]), \
+                self.assertRaises(ValueError):
+            pc.publish("finish", dict(ENV, RESULT="failure"))
+
     def test_only_verified_id_is_exported(self):
         with patch.object(pc, "api", return_value=CHECK), patch("builtins.open", mock_open()) as f:
             pc.publish("start", ENV)
