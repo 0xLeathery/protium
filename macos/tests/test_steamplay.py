@@ -5035,6 +5035,13 @@ class GameSettings(unittest.TestCase):
             self.assertNotIn('WINEDEBUG', self.env(10))
         self.assertEqual(sp.game_settings(), {20: {'hud': 'on'}})
 
+    def test_report_does_not_infer_debug_duration_from_channels(self):
+        for settings in ({'debuglog': 'once'}, {'debuglog': 'always'},
+                         {'extra': ['WINEDEBUG=' + sp.DETAILED_LOG]}):
+            lines = ['%s=%s' % pair for pair in sp.game_exports(10, {10: settings})]
+            self.assertEqual(sp.report_settings(lines + ['PRIVATE=sentinel']),
+                             'debuglog: detailed, custom settings omitted')
+
     def test_a_detailed_log_is_for_one_start(self):
         said(sp.cmd_game, 10, ["set", "debuglog", "once"])
         self.assertEqual(json.loads(said(sp.cmd_game, 10, ["--json"])[0])["settings"], {"debuglog": "once"})    # looking uses nothing up

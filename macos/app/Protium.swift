@@ -345,7 +345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // the sheet with what is tried when a game misbehaves
     var troubleSheet: NSWindow?
     var troubleTitle: NSTextField!
-    var debugCheckbox: NSButton!
+    var debugPopup: NSPopUpButton!
+    let logModes = ["default", "once", "always"]
     var fsyncCheckbox: NSButton!
     var fexCheckbox: NSButton!
     var x87Checkbox: NSButton!
@@ -791,8 +792,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         troubleTitle = label("", size: 15, weight: .semibold)
         let hint = label("Things to try when a game doesn't start, hangs, crashes or runs very slowly. Each counts from the game's next start. Turn off again what didn't help.",
                          size: 12, color: .secondaryLabelColor, wraps: true)
-        debugCheckbox = NSButton(checkboxWithTitle: "Write a detailed log at its next start", target: self, action: #selector(troubleChanged))
-        debugCheckbox.toolTip = "For one start. The log then also says which errors the game ran into and which programs it started. Attach it to a report."
+        debugPopup = popup(["Normal", "Debug — next attempt", "Debug — until turned off"], #selector(troubleChanged))
+        debugPopup.toolTip = "Debug adds exception and process details for this game. A failed start counts as an attempt. Choose Normal to stop."
+        let logging = NSStackView(views: [label("Game log"), debugPopup])
+        logging.orientation = .horizontal
+        let overhead = label("Debug writes larger logs and can slow this game down.", size: 12, color: .secondaryLabelColor)
         fsyncCheckbox = NSButton(checkboxWithTitle: "Have its threads wait for each other the older, slower way", target: self, action: #selector(troubleChanged))
         fsyncCheckbox.toolTip = "Protium lets a game's threads wait for each other without asking Wine's server each time, as Proton does on Linux. With this on they ask it: slower, and worth a try when a game hangs or freezes."
         fexCheckbox = NSButton(checkboxWithTitle: "Translate its code afresh at every start", target: self, action: #selector(troubleChanged))
@@ -815,7 +819,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         gap.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         let closing = NSStackView(views: [gap, done])
         closing.orientation = .horizontal
-        let all = NSStackView(views: [troubleTitle, hint, debugCheckbox, fsyncCheckbox, fexCheckbox, x87Checkbox, order, steps, closing])
+        let all = NSStackView(views: [troubleTitle, hint, logging, overhead, fsyncCheckbox, fexCheckbox, x87Checkbox, order, steps, closing])
         all.orientation = .vertical
         all.alignment = .leading
         all.spacing = 10
@@ -843,7 +847,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func fillTrouble() {
         guard troubleSheet != nil, let game = selectedGame else { return }
         troubleTitle.stringValue = "Troubleshooting \(game.name)"
-        debugCheckbox.state = game.settings["debuglog"] == nil ? .off : .on
+        debugPopup.selectItem(at: logModes.firstIndex(of: game.settings["debuglog"] as? String ?? "default") ?? 0)
         fsyncCheckbox.state = game.settings["fsync"] == nil ? .off : .on
         fexCheckbox.state = game.settings["fexcache"] == nil ? .off : .on
         x87Checkbox.state = game.settings["x87"] == nil ? .off : .on
@@ -885,7 +889,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// One switch of the sheet was changed: each is written as it stands, which costs nothing
     /// for those that did not change.
     @objc func troubleChanged(_ sender: NSControl) {
-        if sender === debugCheckbox { setGame(["set", "debuglog", debugCheckbox.state == .on ? "once" : "default"]) }
+        if sender === debugPopup { setGame(["set", "debuglog", logModes[debugPopup.indexOfSelectedItem]]) }
         if sender === fsyncCheckbox { setGame(["set", "fsync", fsyncCheckbox.state == .on ? "off" : "default"]) }
         if sender === fexCheckbox { setGame(["set", "fexcache", fexCheckbox.state == .on ? "off" : "default"]) }
         if sender === x87Checkbox { setGame(["set", "x87", x87Checkbox.state == .on ? "fast" : "default"]) }

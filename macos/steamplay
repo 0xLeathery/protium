@@ -4294,6 +4294,8 @@ def report_settings(lines):
     """Describe known switches using their menu choices. Never copy a custom name or value."""
     choices = {pair: (key, value) for key, values in GAME_CHOICES.items()
                for value, pairs in values.items() for pair in pairs}
+    # One-shot, persistent and custom channels can have identical exports.
+    choices["WINEDEBUG", DETAILED_LOG] = ("debuglog", "detailed")
     selected = {}
     for line in lines:
         key, _, value = line.partition("=")
