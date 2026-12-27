@@ -6459,12 +6459,18 @@ def main(argv):
         print(json.dumps(profile, indent=2, sort_keys=True))
     elif argv == ["diagnose"]:
         sys.exit(cmd_diagnose())
-    elif argv == ["setup", "--check"]:
-        ready = steam_ready()
-        if ready:
-            stop(ready)
-        app_cache()
-    elif argv in (["setup"], ["setup", "--dry-run"]):
+    elif argv in (["setup"], ["setup", "--check"], ["setup", "--dry-run"]):
+        # Match the file creation guard before setup installs any tools.
+        if os.path.islink(STEAM_ROOT.rstrip(os.sep)):
+            stop("Protium can't set up Steam because its data folder is a symbolic link. "
+                 "Keep the Steam data folder in its default location and use a Steam library "
+                 "on the external drive for games.")
+        if "--check" in argv:
+            ready = steam_ready()
+            if ready:
+                stop(ready)
+            app_cache()
+            return
         with mapping_lock() if "--dry-run" not in argv else contextlib.nullcontext():
             cmd_setup("--dry-run" in argv)
     elif argv == ["status"]:
