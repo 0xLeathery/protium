@@ -5017,6 +5017,24 @@ class GameSettings(unittest.TestCase):
         said(sp.cmd_game, 10, ["set", "extra", "PROTIUM_OVERLAY=all"])
         self.assertEqual(self.env(10)["PROTIUM_OVERLAY"], "all")
 
+    def test_overlapping_launch_cannot_claim_the_same_debug_request(self):
+        said(sp.cmd_game, 10, ['set', 'debuglog', 'once'])
+        read = sp.launch_settings
+        first = True
+
+        def overlapping(appid):
+            nonlocal first
+            snapshot = read(appid)
+            if first:
+                first = False
+                self.assertEqual(self.env(10)['WINEDEBUG'], sp.DETAILED_LOG)
+                said(sp.cmd_game, 20, ['set', 'hud', 'on'])
+            return snapshot
+
+        with mock.patch.object(sp, 'launch_settings', overlapping):
+            self.assertNotIn('WINEDEBUG', self.env(10))
+        self.assertEqual(sp.game_settings(), {20: {'hud': 'on'}})
+
     def test_a_detailed_log_is_for_one_start(self):
         said(sp.cmd_game, 10, ["set", "debuglog", "once"])
         self.assertEqual(json.loads(said(sp.cmd_game, 10, ["--json"])[0])["settings"], {"debuglog": "once"})    # looking uses nothing up

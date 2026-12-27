@@ -4139,27 +4139,54 @@ def game_exports(appid, settings=None):
     return out + [tuple(line.split("=", 1)) for line in mine.get("extra", [])]
 
 
+@contextlib.contextmanager
+def game_settings_lock():
+    # The settings file itself is replaced on each write. Keep the lock on a
+    # stable sibling so edits and launches for different games serialize too.
+    os.makedirs(os.path.dirname(GAME_SETTINGS), exist_ok=True)
+    with open(GAME_SETTINGS + '.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def launch_options(appid, recovery):
+    _, mine = launch_settings(appid)
+    if mine.get('debuglog') != 'once':
+        return mine
+    if recovery:
+        return {k: v for k, v in mine.items() if k != 'debuglog'}
+    # Only a pending one-shot needs the writer lock. Recheck after waiting,
+    # and commit the claim before emitting any detailed settings.
+    with game_settings_lock():
+        saved, mine = launch_settings(appid)
+        if mine.get('debuglog') == 'once':
+            saved[str(appid)] = {k: v for k, v in mine.items() if k != 'debuglog'}
+            if not saved[str(appid)]:
+                del saved[str(appid)]
+            write_file(GAME_SETTINGS, json.dumps(saved, indent=1, sort_keys=True) + '\n')
+        return mine
+
+
 def cmd_game(appid, args):
+    if args[:1] in (['set'], ['reset']):
+        with game_settings_lock():
+            return game_command(appid, args)
+    return game_command(appid, args)
+
+
+def game_command(appid, args):
     """One game's settings: shows them, sets one, takes them all out (reset), or prints them for
     steamplay-run.sh (--env, which also uses up a "detailed log for the next start") and for the
     app (--json). Full resolution is not among them: it is one setting for every game (see
     cmd_hires), and --env only passes it on."""
     if args in (["--env"], ["--peek-env"]):
         try:
-            saved, mine = launch_settings(appid)
+            mine = launch_options(appid, recovery=args == ["--peek-env"])
         except (OSError, ValueError):
             stop("Could not read game settings safely. Check game-settings.json before launching.")
-        if args == ["--peek-env"] and mine.get("debuglog") == "once":
-            # Leave a requested detailed log for the next ordinary launch.
-            mine = {k: v for k, v in mine.items() if k != "debuglog"}
         for name, value in game_exports(appid, {appid: mine}):
             print("export %s=%s" % (name, shlex.quote(value)))
         print('export WINE_MAC_RETINA="${WINE_MAC_RETINA:-%s}"' % HIRES_STATES[hires_setting()])
-        if args == ["--env"] and mine.get("debuglog") == "once":
-            del mine["debuglog"]
-            if not mine:
-                del saved[str(appid)]
-            write_file(GAME_SETTINGS, json.dumps(saved, indent=1, sort_keys=True) + "\n")
         return 0
     settings = game_settings()
     mine = settings.get(appid, {})
