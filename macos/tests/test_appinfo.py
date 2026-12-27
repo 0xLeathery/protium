@@ -179,6 +179,25 @@ class AppInfo(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), original)
         self.assertEqual(sp.read_choices(), {42: "proton"})
 
+    def test_setup_explains_symlinked_steam_root_before_installing_tools(self):
+        original = self.config.read_bytes()
+        with tempfile.TemporaryDirectory() as home:
+            link = Path(home) / "Steam"
+            link.symlink_to(self.root, target_is_directory=True)
+            for root in (str(link), str(link) + os.sep):
+                with mock.patch.dict(os.environ, STEAM_ROOT=root):
+                    sp = load(Path(__file__).resolve().parents[1] / "steamplay")
+                for args in (["setup"], ["setup", "--check"], ["setup", "--dry-run"]):
+                    with self.subTest(root=root, args=args), mock.patch.object(sp, "cmd_tools") as tools:
+                        with self.assertRaisesRegex(SystemExit, "symbolic link.*Steam library") as error:
+                            sp.run(args)
+                        tools.assert_not_called()
+                        self.assertNotIn(str(self.root), str(error.exception))
+                        self.assertNotIn(str(link), str(error.exception))
+                        self.assertFalse(Path(sp.ERROR_LOG).exists())
+                        self.assertFalse((self.root / "steam_dev.cfg").exists())
+                        self.assertEqual(self.config.read_bytes(), original)
+
     def test_interrupted_setup_requires_a_fresh_request(self):
         sp = self.sp
         original = self.config.read_bytes()
