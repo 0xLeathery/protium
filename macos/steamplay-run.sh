@@ -205,6 +205,12 @@ appid=$1; shift
 if [ -n "${STEAM_COMPAT_DATA_PATH:-}${STEAMPLAY_LOG:-}" ]; then
     start_log "${STEAM_COMPAT_DATA_PATH:-}"
 fi
+# Claim one-shot Debug before even a missing client or executable can end this
+# attempt. Don't apply game overrides to Steam checks or recovery dialogs.
+game_env_mode=--env
+if [ "$offer_recovery" = 1 ]; then game_env_mode=--peek-env; fi
+game_exports=$("$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" game "$appid" "$game_env_mode" 2>/dev/null) ||
+    preflight_stop Settings "could not read game settings safely"
 CLIENT_DIR="$STEAM_ROOT/Steam.AppBundle/Steam/Contents/MacOS"
 [ -f "$CLIENT_DIR/steamclient.dylib" ] || preflight_stop Steam "no steamclient.dylib in $CLIENT_DIR"
 if ! pgrep -f steam_osx >/dev/null; then
@@ -263,17 +269,9 @@ export SteamAppId=$appid SteamGameId=$appid SteamOverlayGameId=$appid
 # ("macos/steamplay hires"). Wine's Mac driver reads that in every process, and all that run in a
 # prefix have to get the same answer: so it is one setting for every game, set here before
 # anything of Wine's starts.
-game_set_text=
-game_env_mode=--env
-# Recovery must not consume a pending one-shot logging preference.
-if [ "$offer_recovery" = 1 ]; then game_env_mode=--peek-env; fi
-if game_exports=$("$PROTIUM_PYTHON" "$SCRIPT_DIR/steamplay" game "$appid" "$game_env_mode" 2>/dev/null); then
-    eval "$game_exports"
-    # for the record of the run: the game's own settings, without the one every game has
-    game_set_text=$(printf '%s\n' "$game_exports" | sed -e '/^export WINE_MAC_RETINA=/d' -e 's/^export //')
-else
-    preflight_stop Settings "could not read game settings safely"
-fi
+eval "$game_exports"
+# for the record of the run: the game's own settings, without the one every game has
+game_set_text=$(printf '%s\n' "$game_exports" | sed -e '/^export WINE_MAC_RETINA=/d' -e 's/^export //')
 export WINE_MAC_RETINA="${WINE_MAC_RETINA:-auto}"
 # macOS's Metal performance HUD, for every game while "macos/steamplay hud on" has left its file
 # (a game that was told otherwise has MTL_HUD_ENABLED=0 by now, which is taken out below)
