@@ -39,6 +39,18 @@ class ProjectCheck(unittest.TestCase):
         self.assertEqual(json.loads(calls[3].kwargs["input"]), STATUS)
         self.assertEqual(json.loads(calls[4].kwargs["input"]), dict(status="completed", conclusion="success"))
 
+    def test_native_check_url_keeps_attempt_bound_status(self):
+        url = "https://github.com/0xLeathery/protium/runs/123"
+        native = dict(CHECK, details_url=url, html_url=url)
+        done = dict(native, status="completed", conclusion="success")
+        with patch.object(pc, "api", side_effect=[native, native, PR, STATUS, done, done]) as gh, \
+                patch("builtins.open", mock_open(read_data=json.dumps(dict(pull_request=PR)))):
+            pc.publish("start", ENV)
+            pc.publish("finish", ENV)
+        self.assertEqual(gh.call_args_list[0].kwargs["details_url"], CHECK["details_url"])
+        self.assertEqual(gh.call_args_list[3].kwargs, STATUS)
+        self.assertEqual(gh.call_count, 6)
+
     def test_only_verified_id_is_exported(self):
         with patch.object(pc, "api", return_value=CHECK), patch("builtins.open", mock_open()) as f:
             pc.publish("start", ENV)
