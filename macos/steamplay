@@ -510,7 +510,9 @@ def cache_strings(data, count):
     keys = data.split(b"\0")
     if keys.pop() or len(keys) != count:
         raise ValueError("invalid AppInfo key table")
-    return [key.decode("utf-8") for key in keys]
+    # Steam can include non-UTF-8 field names. Keep their bytes distinct so
+    # an unknown field cannot alias another key or invalidate the whole cache.
+    return [key.decode("utf-8", errors="surrogateescape") for key in keys]
 
 
 def cache_record(apps, appid, strings, d):
