@@ -727,39 +727,102 @@ def cache_birthtime():
 CacheWrite = namedtuple("CacheWrite", "second files records updated refreshed")
 
 
-def confirmed_rewrites(events, batches, first_read, last_read, total):
+def confirmed_rewrites(events, batches, reads, total):
     """Steam can scan all 256 logical slots but only store populated files.
 
-    Counts cannot identify the slots Steam replaced. Require the original
-    physical file count, a stable observed app total and corroborated writes.
-    The caller independently checks slot membership, manifests and choices.
+    Counts cannot identify the slots Steam replaced. Require non-decreasing
+    file and observed app counts across restarts, bounded by corroborated
+    writes. The caller independently checks slot membership, manifests and
+    choices.
     """
     origin = events[0]
-    if origin.files != sum(n for n, _ in batches.values()) or origin.records > total:
+    disk_files = sum(n for n, _ in batches.values())
+    new_files = disk_files - origin.files
+    if new_files < 0 or reads[-1][1] != total:
+        return False
+    if any(not 0 < events[i].updated <= events[i].records or events[i].second == events[i - 1].second
+           for i in range(1, len(events))):
         return False
 
-    # Bound growth conservatively by completed updates and the spare capacity
-    # of rewritten files. Only the subsequent read can corroborate the total.
-    growth = sum(min(w.updated, w.records - w.files) for w in events[1:first_read])
-    if total - origin.records > growth:
+    # Each 256-slot read corroborates the app count after the preceding writes.
+    # Growth between checkpoints must stay within completed updates and the
+    # capacity of rewritten or newly created shard files.
+    prev_pos, prev_apps = 1, origin.records
+    min_new_files = max_new_files = 0
+    checkpoints = []
+    for pos, apps in reads:
+        delta = apps - prev_apps
+        if delta < 0:
+            return False
+        interval = events[prev_pos:pos]
+        base = sum(min(w.updated, w.records - w.files) for w in interval)
+        cap = sum(w.updated for w in interval)
+        if delta > cap:
+            return False
+        min_new_files += max(0, delta - base)
+        max_new_files += min(
+            delta,
+            sum(min(delta, w.updated, w.files if w.records <= min(delta, w.updated) else w.files - 1)
+                for w in interval),
+        )
+        checkpoints.append((pos, apps, min_new_files, max_new_files))
+        prev_pos, prev_apps = pos, apps
+    if not min_new_files <= new_files <= max_new_files:
         return False
 
     # A single final metadata refresh can corroborate an unchanged inventory
     # if Steam requested the entire library and every written file survives.
+    last_read = reads[-1][0]
     if len(events) > last_read:
         last = events[-1]
-        if (len(events) != last_read + 1 or last.refreshed != total
-                or not last.files <= last.updated <= last.records):
+        if len(events) != last_read + 1 or last.refreshed != total:
             return False
+
+    # Every checkpoint must coexist with all files whose final on-disk batch
+    # came from writes at or before that read, as well as earlier writes that
+    # were later superseded, leaving at least one app per other existing shard.
+    surviving_files = surviving_apps = 0
+    seen_files = seen_records = seen_excess = 0
+    cursor = 0
+    prev_apps = origin.records
+    prev_min_files = origin.files
+    for pos, apps, cum_min, cum_max in checkpoints:
+        max_files = min(origin.files + cum_max, disk_files - (min_new_files - cum_min))
+        cum_updated = 0
+        while cursor < pos:
+            write = events[cursor]
+            joint_files = surviving_files + write.files
+            joint_apps = surviving_apps + write.records
+            if cursor:
+                cum_updated += write.updated
+                at_least_files = max(prev_min_files, seen_files)
+                if joint_apps + max(0, at_least_files - joint_files) > prev_apps + cum_updated:
+                    return False
+                if joint_files == max_files:
+                    if joint_apps < max(prev_apps, seen_records, max_files + seen_excess):
+                        return False
+                    prev_apps = joint_apps
+                    cum_updated = 0
+            seen_files = max(seen_files, joint_files)
+            seen_records = max(seen_records, joint_apps)
+            seen_excess = max(seen_excess, joint_apps - joint_files)
+            visible, present = batches.get(write.second, (0, 0))
+            surviving_files += visible
+            surviving_apps += present
+            cursor += 1
+        if seen_files > max_files or surviving_files > max_files:
+            return False
+        min_files = max(origin.files + cum_min, seen_files, disk_files - (max_new_files - cum_max))
+        if seen_records > apps or min_files + seen_excess > apps or apps > prev_apps + cum_updated:
+            return False
+        prev_apps = apps
+        prev_min_files = min_files
 
     # Walk backwards. A file missing from an earlier batch must be present
     # in a newer batch. Its old records must fit in those newer files, leaving
     # at least one record in every other file. The newest batch must match exactly.
     newer_files = newer_apps = 0
-    for i in reversed(range(len(events))):
-        write = events[i]
-        if i and (not 0 < write.updated <= write.records or write.second == events[i - 1].second):
-            return False
+    for write in reversed(events):
         visible, present = batches.get(write.second, (0, 0))
         replaced, hidden = write.files - visible, write.records - present
         if not 0 <= replaced <= newer_files or not replaced <= hidden <= newer_apps - (newer_files - replaced):
@@ -768,7 +831,30 @@ def confirmed_rewrites(events, batches, first_read, last_read, total):
             return False
         newer_files += visible
         newer_apps += present
-    return newer_files == origin.files and newer_apps == total
+    return newer_files == disk_files and newer_apps == total
+
+
+def creation_session(lines, start, born):
+    """True when the Client version session at lines[start] started with an empty cache."""
+    stamp, _, message = lines[start].partition(b"] ")
+    if not re.fullmatch(rb"\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", stamp):
+        return False
+    if not re.fullmatch(rb"Client version: \d+", message):
+        return False
+    started = stamp[1:].decode("ascii")
+    for index in range(start + 1, len(lines)):
+        line = lines[index]
+        if not line:
+            continue
+        _, _, msg = line.partition(b"] ")
+        if b"Client version:" in msg:
+            return False
+        match = re.fullmatch(rb"ThreadedReadShards: read (\d{1,3}) shards, (\d{1,9}) apps", msg)
+        if match:
+            return int(match[1]) == 0 and int(match[2]) == 0
+        if re.fullmatch(rb"CAppInfoCacheReadFromDiskThread took \d+ milliseconds to initialize", msg):
+            return born is not None and born >= started
+    return False
 
 
 def confirmed_writes(snapshot, batches):
@@ -783,8 +869,11 @@ def confirmed_writes(snapshot, batches):
         return False
     lines = cache_history(history)
     oldest = min(batches).encode("ascii")
+    birthtime = cache_birthtime()
+    born = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(birthtime)) if birthtime is not None else None
     start = next((i for i in reversed(range(len(lines)))
-                  if b"Client version:" in lines[i] and lines[i][1:20] <= oldest), None)
+                  if b"Client version:" in lines[i] and lines[i][1:20] <= oldest
+                  and creation_session(lines, i, born)), None)
     if start is None:
         return False
     initialised = False
@@ -792,7 +881,7 @@ def confirmed_writes(snapshot, batches):
     inventory = (0, 0)
     writes = {}
     events = []
-    first_read = last_read = None
+    reads = []
     total = sum(records for _, records in batches.values())
     physical = False
     force_all = pending = False
@@ -827,12 +916,10 @@ def confirmed_writes(snapshot, batches):
                 return False
             read = int(match[1]), int(match[2])
             if read[0] == 256:
-                if physical or not events or read[1] != total:
+                if physical or not events:
                     return False
-                if first_read is None:
-                    first_read = len(events)
-                last_read = len(events)
-            elif read != inventory or first_read is not None:
+                reads.append((len(events), read[1]))
+            elif read != inventory or reads:
                 return False
             else:
                 physical = physical or read[0] > 0
@@ -843,8 +930,7 @@ def confirmed_writes(snapshot, batches):
             if read is None:
                 # A missing tally is only meaningful when the directory itself
                 # was created during this first Steam session.
-                born = cache_birthtime()
-                if not creation or born is None or time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(born)) < started:
+                if not creation or born is None or born < started:
                     return False
             initialised = True
             continue
@@ -897,8 +983,8 @@ def confirmed_writes(snapshot, batches):
             return False
     if not initialised or pending or updated:
         return False
-    if first_read is not None:
-        return confirmed_rewrites(events, batches, first_read, last_read, total)
+    if reads:
+        return confirmed_rewrites(events, batches, reads, total)
     return writes == batches
 
 
@@ -3588,6 +3674,7 @@ def guard_job_plist():
 # Released copies sharing exactly this LaunchAgent, wrapper and tool set.
 # Do not overwrite unknown scripts (including a newer version on rollback).
 PREVIOUS_GUARDS = {
+    "fe5bfce480540aed7a0f3a6be37e971d13d27d06f1991a39ea23fc7b98ba9b68",  # v0.7.5-beta.4
     "c12c7231e78c3119dc86f3a63d5589baed592cbca5097eeecd95d2a9ebe1cd0c",  # v0.7.5-beta.3
     "259171c978c8ac3a11c914c4c9e43f13370b4b6c30c0026c3858f4c4cb1279de",  # local 0.7.4 (49864a5b)
     "3da14fd11c6e35914ec25676b3c1f90430e026f25a36aaebf8b79002e4913802",  # v0.7.3

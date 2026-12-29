@@ -407,3 +407,16 @@ class Replay(fixtures.SplitChecks):
                     data.replace(b"read 256 shards, 6 apps", b"read 256 shards, 5 apps")):
             self.log.write_bytes(bad)
             self.blocked()
+
+    def test_123_final_force_all_may_write_more_shards_than_downloaded_updates(self):
+        self.snapshot()
+        lines = self.log.read_bytes().splitlines(keepends=True)
+        # Mirror lines 445 and 481: force all can dirty more shards than apps updated.
+        fewer = lines.copy()
+        fewer[498] = fewer[498].replace(b"apps updated 3", b"apps updated 1")
+        self.log.write_bytes(b"".join(fewer))
+        self.sp.main(["setup", "--check"])
+        zero = lines.copy()
+        zero[498] = zero[498].replace(b"apps updated 3", b"apps updated 0")
+        self.log.write_bytes(b"".join(zero))
+        self.blocked()
