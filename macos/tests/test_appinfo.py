@@ -49,6 +49,16 @@ def pack_shard(number, count, index, keys, payload):
     return header + words(zlib.crc32(header)) + index + keys + payload
 
 
+def multi_shard(number, appids):
+    index = payload = b""
+    for appid in appids:
+        game = GAME.replace(words(1, 42), words(1, appid))
+        raw = hashlib.sha1(game).digest() + game
+        index += words(appid, len(payload), len(raw), 64) + bytes(64)
+        payload += raw
+    return pack_shard(number, len(appids), index, KEYS if appids else b"", payload)
+
+
 def layout(root):
     for name in ("steamapps/libraryfolders.vdf", "userdata/1/config/localconfig.vdf", "config/config.vdf"):
         path = root / name
@@ -295,6 +305,212 @@ class ReopenedSetup(SplitChecks):
             os.utime(self.folder, (when, when))
             os.utime(self.log)
             self.blocked()
+
+
+class SparseGrowth(SplitChecks):
+    """Multi-restart sparse V42 cache growth and refresh invariants (#123)."""
+    @staticmethod
+    def fixture(root):
+        return fresh_cache(root, records=())
+
+    def setUp(self):
+        super().setUp()
+        self.start = int(time.mktime((2020, 1, 20, 12, 0, 0, 0, 0, -1)))
+        if not hasattr(self.folder.stat(), "st_birthtime"):
+            birth = mock.patch.object(self.sp, "cache_birthtime", return_value=self.start)
+            birth.start()
+            self.addCleanup(birth.stop)
+        self.ids = {slot: [] for slot in range(256)}
+        for appid in range(1, 20_000):
+            slot = self.sp.appinfo_slot(appid)
+            if len(self.ids[slot]) < 4:
+                self.ids[slot].append(appid)
+
+    def build_log(self, steps):
+        """Expand compact event tuples into Steam appinfo_log lines."""
+        rows = []
+        for step in steps:
+            kind = step[0]
+            if kind == "start":
+                t, apps = step[1], step[2] if len(step) > 2 else None
+                rows.append((t, "Client version: 1797911173"))
+                if apps == 0:
+                    rows.append((t, "ThreadedReadShards: read 0 shards, 0 apps"))
+                elif apps is not None:
+                    rows.append((t, "ThreadedReadShards: read 256 shards, %d apps" % apps))
+                rows.append((t, "CAppInfoCacheReadFromDiskThread took %d milliseconds to initialize"
+                             % (0 if not apps else 2)))
+            elif kind == "write":
+                t, files, records = step[1:4]
+                if len(step) > 4:
+                    u = step[4]
+                    rows.append((t - 2, "Requesting %d apps, 0 packages (meta data, 0 prev attempts, expected 1 KB)" % u))
+                    rows.append((t - 1, "UpdatesJob: finished OK, apps updated %d (%d KB), packages updated 0 (0 KB)" % (u, u)))
+                rows.append((t, "App cache succeeded writing %d shards (%d apps) in 1 ms" % (files, records)))
+            elif kind == "force":
+                t, req, u, files, records = step[1:6]
+                rows.append((t - 2, "Apps changed: force all"))
+                rows.append((t - 2, "Requesting %d apps, 10 packages (meta data, 0 prev attempts, expected 5 KB)" % req))
+                rows.append((t - 1, "UpdatesJob: finished OK, apps updated %d (%d KB), packages updated 0 (0 KB)" % (u, u)))
+                rows.append((t, "App cache succeeded writing %d shards (%d apps) in 2 ms" % (files, records)))
+            else:
+                rows.append((step[1], step[2]))
+        return "".join(log_line(self.start + offset, msg) for offset, msg in rows).encode("ascii")
+
+    def write_shards(self, layout_spec, steps):
+        for part in self.folder.iterdir():
+            part.unlink()
+        expected = set()
+        newest = self.start
+        for slot, count, offset in layout_spec:
+            appids = self.ids[slot][:count]
+            expected.update(appids)
+            path = self.folder / ("appinfo_%02x.vdf" % slot)
+            path.write_bytes(multi_shard(slot, appids))
+            when = self.start + offset
+            os.utime(path, (when, when))
+            newest = max(newest, when)
+        os.utime(self.folder, (newest, newest))
+        data = self.build_log(steps)
+        self.log.write_bytes(data)
+        return expected, data
+
+    def test_123_multi_restart_app_growth_across_existing_shards(self):
+        steps = (
+            ("start", 0), ("write", 5, 4, 5),
+            ("start", 20, 5), ("write", 25, 1, 3, 1),
+            ("start", 40, 6), ("write", 45, 2, 4, 2),
+            ("start", 60, 8),
+        )
+        expected, data = self.write_shards(((0, 3, 25), (1, 2, 45), (2, 2, 45), (3, 1, 5)), steps)
+        self.sp.main(["setup", "--check"])
+        self.assertEqual(set(self.sp.app_cache()), expected)
+        for bad in (
+            data.replace(b"read 256 shards, 6 apps", b"read 256 shards, 4 apps"),
+            data.replace(b"read 256 shards, 6 apps", b"read 256 shards, 7 apps"),
+            data.replace(b"read 256 shards, 8 apps", b"read 256 shards, 7 apps"),
+            data.replace(b"read 256 shards, 5 apps", b"read 256 shards, 6 apps"),
+            data + self.build_log((("start", 70, 9),)),
+            data + self.build_log((("raw", 61, "Requesting 1 apps, 0 packages (meta data, 0 prev attempts, expected 1 KB)"),)),
+        ):
+            with self.subTest(bad=bad):
+                self.log.write_bytes(bad)
+                self.blocked()
+
+    def test_123_new_shards_same_session_force_all_and_final_refresh(self):
+        # Mirrors #123: growth across restarts, same-session force-all + new-app write
+        # creating a new shard (5 -> 6 files, 7 -> 8 -> 10 apps), and a final force-all
+        # writing more shards (3) than downloaded updates (2).
+        steps = (
+            ("start", 0), ("write", 5, 5, 7),
+            ("start", 20, 7), ("write", 25, 1, 3, 1),
+            ("start", 40, 8), ("force", 45, 8, 1, 3, 4), ("write", 50, 2, 3, 2),
+            ("start", 70, 10), ("force", 75, 10, 2, 3, 5),
+        )
+        layout_spec = ((0, 3, 75), (1, 2, 45), (2, 1, 75), (3, 1, 45), (4, 2, 50), (5, 1, 75))
+        expected, data = self.write_shards(layout_spec, steps)
+        self.sp.main(["setup", "--check"])
+        self.assertEqual(set(self.sp.app_cache()), expected)
+
+        # Missing a shard on disk (preserving dir mtime) must stay blocked.
+        folder_mtime = self.folder.stat().st_mtime
+        victim = self.folder / "appinfo_01.vdf"
+        saved, victim_mtime = victim.read_bytes(), victim.stat().st_mtime
+        victim.unlink()
+        os.utime(self.folder, (folder_mtime, folder_mtime))
+        self.blocked()
+        victim.write_bytes(saved)
+        os.utime(victim, (victim_mtime, victim_mtime))
+        os.utime(self.folder, (folder_mtime, folder_mtime))
+        self.sp.main(["setup", "--check"])
+
+        # Final force-all must match total, update > 0 apps, and match its batch.
+        head, sep, tail = data.rpartition(b"Apps changed: force all")
+        for old, new in (
+            (b"Apps changed: force all", b"Apps changed: 1=2,"),
+            (b"Requesting 10 apps", b"Requesting 9 apps"),
+            (b"apps updated 2 (2 KB)", b"apps updated 0 (0 KB)"),
+            (b"writing 3 shards (5 apps)", b"writing 3 shards (6 apps)"),
+        ):
+            with self.subTest(old=old):
+                self.log.write_bytes(head + (sep + tail).replace(old, new, 1))
+                self.blocked()
+
+    def test_123_all_original_shards_rewritten_and_pre_first_read_growth(self):
+        # All original shards rewritten in Session 2: replay must still anchor to Session 1.
+        steps = (("start", 0, 0), ("write", 5, 3, 4), ("start", 20, 4), ("write", 25, 3, 5, 1), ("start", 40, 5))
+        expected, data = self.write_shards(((0, 2, 25), (1, 2, 25), (2, 1, 25)), steps)
+        self.sp.main(["setup", "--check"])
+        self.assertEqual(set(self.sp.app_cache()), expected)
+        lines = data.splitlines(keepends=True)
+        self.log.write_bytes(lines[0] + b"".join(lines[2:]))  # birthtime fallback
+        self.sp.main(["setup", "--check"])
+        self.log.write_bytes(b"".join(lines[4:]))  # truncated before Session 1
+        self.blocked()
+
+        # Pre-first-read rewrite + new shard is accepted only after the first 256-slot read.
+        pre_steps = (("start", 0), ("write", 5, 4, 4), ("write", 10, 2, 3, 2), ("start", 30, 6))
+        expected, data = self.write_shards(((0, 2, 10), (1, 1, 5), (2, 1, 5), (3, 1, 5), (4, 1, 10)), pre_steps)
+        self.sp.main(["setup", "--check"])
+        self.assertEqual(set(self.sp.app_cache()), expected)
+        self.log.write_bytes(b"".join(data.splitlines(keepends=True)[:6]))
+        self.blocked()
+
+        # Unchanged full-coverage rewrite (4 -> 4) stays accepted.
+        same_steps = (("start", 0), ("write", 5, 2, 4), ("write", 10, 2, 4, 1), ("start", 20, 4))
+        self.write_shards(((0, 2, 10), (1, 2, 10)), same_steps)
+        self.sp.main(["setup", "--check"])
+
+    def test_123_rejected_rewrite_histories(self):
+        # Each case isolates a distinct invariant in confirmed_rewrites().
+        cases = (
+            ("min_new_files", ((0, 2, 25), (1, 1, 25)),
+             (("start", 0), ("write", 5, 2, 2), ("write", 10, 1, 1, 1), ("start", 20, 3), ("force", 25, 3, 2, 2, 3))),
+            ("max_new_files", ((0, 2, 25), (1, 1, 25), (2, 1, 25)),
+             (("start", 0), ("write", 5, 2, 3), ("write", 10, 1, 2, 1), ("start", 20, 4), ("force", 25, 4, 2, 3, 4))),
+            ("mismatched_final_total", ((0, 2, 25),),
+             (("start", 0), ("write", 5, 1, 1), ("start", 20, 1), ("force", 25, 2, 2, 1, 2))),
+            ("delta_over_cap", ((0, 2, 25), (1, 2, 25), (2, 2, 25)),
+             (("start", 0), ("write", 5, 2, 4), ("write", 10, 2, 4, 1), ("start", 20, 6), ("force", 25, 6, 2, 3, 6))),
+            ("decreasing_read", ((0, 2, 30), (1, 2, 30), (2, 2, 30)),
+             (("start", 0), ("write", 5, 3, 4), ("write", 10, 2, 4, 2), ("start", 20, 6),
+              ("start", 25, 5), ("write", 30, 3, 6, 2), ("start", 40, 6))),
+            ("two_post_read_writes", ((0, 1, 10), (1, 1, 25), (2, 2, 30), (3, 1, 30)),
+             (("start", 0), ("write", 5, 3, 4), ("write", 10, 2, 3, 3), ("start", 20, 5),
+              ("force", 25, 5, 1, 1, 1), ("force", 30, 5, 1, 2, 3))),
+            ("checkpoint_coexistence", ((0, 2, 5), (1, 2, 10), (2, 2, 30)),
+             (("start", 0), ("write", 5, 3, 4), ("write", 10, 1, 2, 1), ("start", 20, 4),
+              ("write", 25, 1, 2, 1), ("write", 30, 1, 2, 1), ("start", 40, 6))),
+            ("exact_surviving_mismatch", ((0, 1, 5), (1, 2, 10), (2, 3, 30)),
+             (("start", 0), ("write", 5, 2, 3), ("write", 10, 1, 2, 1), ("start", 20, 4),
+              ("write", 25, 1, 1, 1), ("write", 30, 1, 3, 2), ("start", 40, 6))),
+            ("superseded_files_over_max", ((0, 2, 40), (1, 2, 40), (2, 1, 40)),
+             (("start", 0), ("write", 5, 1, 2), ("start", 10, 2), ("write", 15, 2, 3, 3), ("write", 20, 3, 4, 1),
+              ("start", 25, 4), ("write", 30, 1, 1, 1), ("start", 35, 5), ("force", 40, 5, 5, 3, 5))),
+            ("superseded_excess_over_apps", ((0, 2, 25), (1, 2, 25), (2, 2, 25), (3, 2, 25)),
+             (("start", 0), ("write", 5, 4, 4), ("start", 10, 4), ("write", 15, 3, 7, 6),
+              ("start", 20, 7), ("write", 25, 4, 8, 6), ("start", 30, 8))),
+            ("joint_superseded_exceeds_read", ((0, 2, 5), (1, 3, 25)),
+             (("start", 0), ("write", 5, 2, 3), ("write", 10, 1, 3, 2), ("start", 20, 4),
+              ("write", 25, 1, 3, 2), ("start", 40, 5))),
+            ("mid_interval_budget", ((0, 2, 15), (1, 2, 15)),
+             (("start", 0), ("write", 5, 2, 2), ("write", 10, 1, 3, 1), ("write", 15, 2, 4, 1), ("start", 25, 4))),
+            ("joint_full_cover_contradicts_read", ((0, 1, 5), (1, 3, 25)),
+             (("start", 0), ("write", 5, 2, 3), ("write", 10, 1, 2, 1), ("start", 20, 4),
+              ("write", 25, 1, 3, 1), ("start", 40, 4))),
+            ("full_cover_dip_and_reset", ((0, 2, 20), (1, 2, 20)),
+             (("start", 0), ("write", 5, 2, 2), ("write", 10, 2, 4, 2), ("write", 15, 2, 3, 1),
+              ("write", 20, 2, 4, 1), ("start", 30, 4))),
+            ("full_cover_budget_reset", ((0, 3, 15), (1, 3, 15)),
+             (("start", 0), ("write", 5, 2, 3), ("write", 10, 2, 4, 2), ("write", 15, 2, 6, 1), ("start", 25, 6))),
+            ("full_cover_below_partial", ((0, 2, 20), (1, 2, 20)),
+             (("start", 0), ("write", 5, 2, 2), ("write", 10, 1, 3, 2), ("write", 15, 2, 3, 1),
+              ("write", 20, 2, 4, 1), ("start", 30, 4))),
+        )
+        for name, layout_spec, steps in cases:
+            with self.subTest(case=name):
+                self.write_shards(layout_spec, steps)
+                self.blocked()
 
 
 class AppInfo(unittest.TestCase):

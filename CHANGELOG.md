@@ -25,6 +25,11 @@ complete backup for setup, Repair, upgrades and recovery.
 - Protium recognises the stock 0.7.5-beta.3 helper during an upgrade.
   Keep Steam closed until **Status** confirms the helper and both tools.
 
+### Fixed
+
+- Setup and game changes no longer stay permanently blocked waiting for Steam
+  after it adds games across restarts or finishes a full library refresh (#123).
+
 ### Known problems
 
 - Setup can still wait if Steam rewrites files before its first restart or
