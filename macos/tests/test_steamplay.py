@@ -4390,6 +4390,108 @@ class DiagnoseGames(unittest.TestCase):
         self.assertEqual(text, '~/Library L"Z:~\\\\Library" Z:~\\x <id>')
 
 
+class InstallScripts(unittest.TestCase):
+    """A game's install scripts come from its manifest's InstallScripts block and any regular
+    root-level installscript.vdf inside the game's folder."""
+
+    def make_game(self, appid=22380, installdir="Game", manifest_scripts=None, create_dir=True):
+        lib = tempfile.mkdtemp(dir=TEMP)
+        apps = os.path.join(lib, "steamapps")
+        os.makedirs(apps)
+        game = os.path.join(apps, "common", installdir)
+        if create_dir:
+            os.makedirs(game)
+        block = ""
+        if manifest_scripts is not None:
+            entries = "".join('\t\t"%d"\t\t"%s"\n' % (i, rel) for i, rel in enumerate(manifest_scripts, 1))
+            block = '\t"InstallScripts"\n\t{\n%s\t}\n' % entries
+        with open(os.path.join(apps, "appmanifest_%d.acf" % appid), "w") as f:
+            f.write('"AppState"\n{\n\t"appid"\t\t"%d"\n\t"installdir"\t\t"%s"\n%s}\n' % (appid, installdir, block))
+        return lib, os.path.realpath(game)
+
+    def test_discovers_root_installscript_when_manifest_omits_block(self):
+        lib, game = self.make_game(22380, "Fallout New Vegas")
+        script = os.path.join(game, "InstallScript.vdf")
+        with open(script, "w") as f:
+            f.write('"installscript"\n{\n\t"Registry"\n\t{\n'
+                    '\t\t"hkey_local_machine\\\\software\\\\bethesda softworks\\\\falloutnv"\n\t\t{\n'
+                    '\t\t\t"string"\n\t\t\t{\n\t\t\t\t"installed path"\t\t"%INSTALLDIR%\\\\"\n\t\t\t}\n'
+                    '\t\t}\n\t}\n}\n')
+        with mock.patch.object(sp, "libraries", return_value=[lib]):
+            root, scripts = sp.install_scripts(22380)
+            self.assertEqual((root, scripts), (game, [script]))
+            out, status = said(sp.cmd_installscript, 22380, True, False, False)
+        self.assertEqual(status, 0)
+        self.assertIn("22380: 1 step(s) in 1 install script(s)", out)
+        self.assertIn("installed path", out)
+
+    def test_matches_root_installscript_case_insensitively(self):
+        for name in ("installscript.vdf", "InstallScript.vdf", "INSTALLSCRIPT.VDF"):
+            lib, game = self.make_game(101, "Game")
+            script = os.path.join(game, name)
+            open(script, "w").close()
+            open(os.path.join(game, "InstallScript.vdf.bak"), "w").close()
+            os.makedirs(os.path.join(game, "sub"))
+            open(os.path.join(game, "sub", "InstallScript.vdf"), "w").close()
+            with mock.patch.object(sp, "libraries", return_value=[lib]):
+                _, scripts = sp.install_scripts(101)
+            self.assertEqual(scripts, [script])
+
+    def test_deduplicates_manifest_and_root_script(self):
+        for listed in (["InstallScript.vdf", ".\\\\InstallScript.vdf"], ["installscript.vdf"]):
+            lib, game = self.make_game(102, "Game", manifest_scripts=listed)
+            script = os.path.join(game, "InstallScript.vdf")
+            open(script, "w").close()
+            with mock.patch.object(sp, "libraries", return_value=[lib]):
+                _, scripts = sp.install_scripts(102)
+            self.assertEqual(len(scripts), 1)
+            self.assertTrue(os.path.samefile(scripts[0], script))
+
+    def test_keeps_manifest_scripts_alongside_root_fallback(self):
+        lib, game = self.make_game(103, "Game", manifest_scripts=["setup.vdf"])
+        setup = os.path.join(game, "setup.vdf")
+        root_script = os.path.join(game, "InstallScript.vdf")
+        open(setup, "w").close()
+        open(root_script, "w").close()
+        with mock.patch.object(sp, "libraries", return_value=[lib]):
+            _, scripts = sp.install_scripts(103)
+        self.assertEqual(scripts, [setup, root_script])
+
+    def test_ignores_symlinks_non_regular_files_and_path_escapes(self):
+        outside = os.path.join(tempfile.mkdtemp(dir=TEMP), "outside.vdf")
+        open(outside, "w").close()
+
+        # Root symlink pointing outside the game folder.
+        lib, game = self.make_game(201, "Game")
+        os.symlink(outside, os.path.join(game, "InstallScript.vdf"))
+        with mock.patch.object(sp, "libraries", return_value=[lib]):
+            self.assertEqual(sp.install_scripts(201), (game, []))
+
+        # Root directory and FIFO are ignored.
+        lib, game = self.make_game(202, "Game")
+        os.mkdir(os.path.join(game, "InstallScript.vdf"))
+        with mock.patch.object(sp, "libraries", return_value=[lib]):
+            self.assertEqual(sp.install_scripts(202), (game, []))
+        if hasattr(os, "mkfifo"):
+            lib, game = self.make_game(203, "Game")
+            os.mkfifo(os.path.join(game, "InstallScript.vdf"))
+            with mock.patch.object(sp, "libraries", return_value=[lib]):
+                self.assertEqual(sp.install_scripts(203), (game, []))
+
+        # Manifest traversal, symlinked file, and symlinked parent directory escaping root.
+        lib, game = self.make_game(204, "Game", manifest_scripts=["../outside.vdf", "link.vdf", "escape/outside.vdf"])
+        open(os.path.join(os.path.dirname(game), "outside.vdf"), "w").close()
+        os.symlink(outside, os.path.join(game, "link.vdf"))
+        os.symlink(os.path.dirname(outside), os.path.join(game, "escape"))
+        with mock.patch.object(sp, "libraries", return_value=[lib]):
+            self.assertEqual(sp.install_scripts(204), (game, []))
+
+        # Missing game folder does not fail.
+        lib, game = self.make_game(205, "Missing", create_dir=False)
+        with mock.patch.object(sp, "libraries", return_value=[lib]):
+            self.assertEqual(sp.install_scripts(205), (game, []))
+
+
 class SharedInstallScripts(unittest.TestCase):
     """A game's shared depots (Steam's common redistributables, app 228980) give the install
     scripts that their depot manifests name, from the redistributables' folder."""

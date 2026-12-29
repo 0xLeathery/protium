@@ -2312,11 +2312,39 @@ def install_scripts(appid):
             continue
         root = os.path.realpath(os.path.join(lib, "steamapps", "common", installdir))
         scripts = []
+        seen = set()
+
+        def add(path):
+            path = os.path.normpath(path)
+            # a script is a regular file inside the game's folder and nowhere else, whatever a manifest says
+            if not path.startswith(root + os.sep):
+                return
+            try:
+                st = os.lstat(path)
+            except (OSError, ValueError):
+                return
+            if not stat.S_ISREG(st.st_mode):
+                return
+            real = os.path.realpath(path)
+            if not real.startswith(root + os.sep):
+                return
+            key = (st.st_dev, st.st_ino)
+            if key not in seen:
+                seen.add(key)
+                scripts.append(real)
+
         for _, rel in vdf_block(state, ["InstallScripts"]):
-            path = os.path.normpath(os.path.join(root, rel.replace("\\", "/"))) if isinstance(rel, str) else ""
-            # a script is a file inside the game's folder and nowhere else, whatever a manifest says
-            if path.startswith(root + os.sep) and os.path.isfile(path) and path not in scripts:
-                scripts.append(path)
+            if isinstance(rel, str):
+                add(os.path.join(root, rel.replace("\\", "/")))
+        # Mac Steam can omit "InstallScripts" from appmanifest_<appid>.acf even when a game ships a
+        # root InstallScript.vdf (e.g. Fallout: New Vegas, app 22380); also check the game folder.
+        try:
+            names = sorted(os.listdir(root))
+        except (OSError, ValueError):
+            names = []
+        for name in names:
+            if name.lower() == "installscript.vdf":
+                add(os.path.join(root, name))
         return root, scripts
     return None, []
 
