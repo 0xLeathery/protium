@@ -94,7 +94,7 @@ def required(body, name):
         # quantities rather than depending on a particular English sentence.
         unit = r"(?:tests?|checks?|cases?|assertions?)"
         result = rf"^\s+(?:{unit}\s+)?{SUCCESS}\b"
-        total = r"(?:\b(?:from|of|among|across|total|overall|against|in)\b|/)"
+        total = r"(?:\b(?:from|of|among|across|total|overall)\b|/)"
         quantities = list(re.finditer(r"\b\d+\b", summary))
         for first, second in zip(quantities, quantities[1:]):
             if int(first[0]) == int(second[0]):
@@ -105,6 +105,8 @@ def required(body, name):
             second_result = re.match(result, after, re.I)
             if completed:
                 relation = between[completed.end():]
+                if re.match(r"\s*(?:ms|s|sec(?:onds?)?|minutes?|mins?|hours?|workers?|threads?|shards?|suites?)\b", after, re.I):
+                    continue
                 # "12 tests passed and 9 checks passed" reports two suites.
                 if second_result and not re.search(total, relation, re.I):
                     continue

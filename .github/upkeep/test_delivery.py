@@ -94,6 +94,8 @@ class DeliveryTests(unittest.TestCase):
             for result in (f"12 tests with only 9 {outcome}", f"9 {outcome} of 12", f"0 {outcome} in the suite"):
                 with self.assertRaises(ValueError):
                     review.required("Verified: " + result, "Verified")
+        for metric in ("in 4 seconds", "across 3 shards", "in 2 minutes", "on macOS 15.5"):
+            review.required(f"Verified: 12 tests passed {metric}", "Verified")
         for relation in ("from", "of", "of the", "out of", "from a total of", "among", "against", "across"):
             review.required(f"Verified: 12 tests passed {relation} 12 tests", "Verified")
             with self.assertRaises(ValueError):
