@@ -227,3 +227,17 @@ the last seven days and can include names, dates and sizes. These limits
 apply to excerpts and listings, not how long files are kept. The saved file
 stays on the Desktop or in the selected `STEAMPLAY_DIAGNOSE_DIR` until
 removed. Masking does not catch every secret.
+
+## Public pull request review
+
+GitHub Actions reads public PR descriptions, titles, commits, issue links
+and Discussion metadata to validate submissions and identify follow-up.
+A public job name records the review type, number of PRs and a digest of
+the run, attempt, trusted revision and PR revisions. The digest includes
+the PR numbers, head and base commits, titles, descriptions and draft flags
+as inputs. The receipt contains no verbatim contributor text. It can be
+recomputed from the public inputs. Do not include private data in a PR.
+
+The receipt stays with the workflow run. This workflow creates no separate
+archive of the source text. Contact the repository owner about removal of
+a run. Editing a PR does not rewrite earlier run records.

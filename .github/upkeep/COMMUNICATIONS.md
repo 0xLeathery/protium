@@ -1,7 +1,8 @@
 # Communication checks and weekly publication
 
 Choose the [PR communication decision](../CONTRIBUTING.md#keep-projects-and-discussions-current)
-before merging. The PR gate checks the decision and board. A push to
+before merging. Missing or ambiguous decisions produce advice and are excluded from automatic publication.
+The audit still tracks explicit promises. A push to
 `macos-port` runs a separate read-only audit of merged PRs on that branch.
 It reports missing replies immediately. At the next check after 24 hours an
 unfulfilled promise fails the audit. It remains visible on subsequent checks

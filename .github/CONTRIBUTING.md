@@ -9,7 +9,7 @@
 If a game works, share your experience in [Games That Work](https://github.com/0xLeathery/protium/discussions/categories/games-that-work).
 Include the game, your Mac chip, software versions, how far you played and settings that helped.
 For questions or feature suggestions, [choose a discussion category](README.md#community).
-Check the [public projects](README.md#follow-development) to see what others are working on.
+Check the [roadmap](README.md#follow-development) to see what others are working on.
 
 For a bug, check [existing issues](https://github.com/0xLeathery/protium/issues) first. Update to the
 [latest release](https://github.com/0xLeathery/protium/releases/latest), run the game
@@ -157,44 +157,42 @@ in the PR without pasting personal data.
 
 ## Keep projects and Discussions current
 
-Choose one primary item from [Graphics & Performance](https://github.com/users/0xLeathery/projects/6),
-[Compatibility & Testing](https://github.com/users/0xLeathery/projects/7),
-[Application & Privacy](https://github.com/users/0xLeathery/projects/8) or
-[Releases](https://github.com/users/0xLeathery/projects/9). Ask a maintainer to add
-a missing item. Keep the unique key at the start of its title, such as `[G1]`.
-Use that key in commit subjects. Run `.github/upkeep/install-hook` once for
-offline reminders. A custom hooks directory must delegate to the repository's
-commit-msg hook. Check with `git hook run commit-msg -- /path/to/sample-message`.
+Search the roadmap, repository reports and existing PRs first. Use a draft
+roadmap card for internal planning and keep community reports in Issues.
+A PR can pass review even if the roadmap is unavailable. Leave reports open
+for verification after release. Avoid closing keywords and automatic closing
+links in the PR or its commits.
 
-Move work to In Progress when starting. Record the next step, blockers and dated
-evidence when handing over. Use Testing during checks and Awaiting verification
-when public or real-game evidence is outstanding. Mark Done only after verifying
-the acceptance checks. A merge alone cannot establish gameplay.
-
-Keep a short current summary in the card body. Append dated notes with the branch,
-commit, experiments, failures, review findings and next steps. Reuse the working
-branch until the acceptance checks pass. Keep research out of the PR queue.
-
-Open one non-draft PR when the change is ready to ship. Update it for review
-feedback. Split independently deliverable changes into separate cards with
-their own keys. Use Testing for the final review checks after local verification.
-Keep incomplete work in In Progress or Awaiting verification as appropriate.
-
-Keep internal work on [project-only cards](upkeep/CONVERSION.md). Repository
-Issues are for player reports, bugs and feature requests. Paste the URL from
-`python3 -IB .github/upkeep/review.py --task KEY` into the Task field.
-Reference related reports without automatic closing directives. Maintainers
-must check the evidence against the card before merging.
+Use one non-draft PR per verified change. Supply exactly one Issue line with
+a reference such as #121 or its full Protium URL, or a Justification line
+explaining why standalone work is needed. Problem, Solution, Acceptance and Verified are required on
+both paths. Give the actual test and observed result. Prefer PASS - after successful verification.
+A clear success statement also works. If including counts, prefer a prefix such as
+`Verified: PASS - 12/12 passed -` and describe the observed outcome in words.
+Put detailed numeric output in the testing section. The automated check validates structure. The reviewer compares
+the change, test results and acceptance criteria against the stated need.
 
 ```text
-Project: G1
+Justification: The release check must handle both supported URL formats
+Problem: The correct check was being rejected
+Solution: Verify both URL formats against the same run identity
+Acceptance: Stale attempts fail and legitimate URLs pass
 Status: Testing
-Task: <paste the live project item URL>
-Verified: Matched session fixtures passed with complete and missing samples.
-Discussions: None - Only the internal test fixtures changed
+Verified: PASS - Both URL fixtures passed and a stale attempt was rejected
+Discussions: None - Internal validation changes only
 ```
 
-Choose one Discussions decision. Check the public PR title before merging.
+Status, Discussions follow-up and formatting are advisory. Keep any promised replies.
+Use the same issue in the title and body. Check the title and final merge message
+for closing keywords. A standalone change must not claim an issue in the title.
+For an issue-backed change, the Issue field and explicit reference lines
+declare ownership. An unsupported title reference must be fixed on that PR.
+It only raises advice on another PR that correctly claims the issue. A comparison to another bug in explanatory prose is contextual.
+For a standalone change, keep local issue references out of the rationale, title and explicit reference lines. External repositories have
+their own numbering. The reviewer checks the meaning of all references.
+
+Choose one Discussions decision. The audit counts each qualifying reply only once
+when checking distinct promises on a PR. Verify their content by hand.
 
 - `Discussions: Roundup` includes the title and PR link in the weekly General post.
 - A full Protium Discussion URL also requires a new maintainer reply in that thread.
@@ -212,53 +210,36 @@ threads first. Use Announcements for releases, General for useful tips, Games Th
 for verified gameplay, Q&A for questions and Ideas for suggestions. Follow up in the
 original thread where possible. Keep private diagnostics out of public updates.
 
-The project-review check reads the live board and PR on opening, reopening, editing,
-pushing or marking ready. After correcting a board entry, rerun the workflow.
-It checks the decision and linked thread. Maintainers review the substance.
+Run `python3 -IB .github/upkeep/review.py --prepare BODY_FILE --title "Proposed title"`
+with the actual title and description. Without --title, preparation checks only the body. Run with `--pr NUMBER` immediately before merging.
+The check reads live PRs, linked issues, commits and Discussions. Check
+for overlapping changes even when two authors describe the same work
+differently. Keep the original PR and preserve outstanding review links.
 
 For each pull request, the trusted base workflow publishes a commit status
 and a native check named `project-review` on the same head commit. Check
-both results before merging. Confirm that GitHub Actions owns the check
-and that its link opens the current review attempt. A failed or interrupted
+both results before merging. Confirm that GitHub Actions owns the check.
+The status links to the current review attempt. The check can link to that
+attempt or to its own GitHub check page. A failed or interrupted
 run can leave a pending result. Fix the cause and rerun the PR workflow.
-Only rerun a PR review if its body, head and base still match the event.
+Only rerun a PR review if its title, body, head and base still match the event.
 After an edit, use the review triggered by the latest PR event.
+The workflow publishes its receipt in the job name. The separate rollout
+verifier recomputes the digest from the live inputs and checks the GitHub run,
+attempt, jobs and linked evidence before activation. A job name alone cannot
+authorise rollout.
+
+Draft PRs remain in the weekly inventory. A draft cannot supply completed
+delivery evidence or count as a successful live example. The full audit
+reports unfinished submissions and withholds readiness until they qualify.
 Manual rehearsals and weekly audits run on `macos-port` without publishing either result.
 The first PR that changes this workflow still runs the old base version.
 Verify both results on the next eligible PR after the change merges.
 
-GitHub rejected the workflow at `9b67b396` before it could run. Only the
-owner's `ci/r11-review-expression` correction against that exact base uses
-a separate read-only Actions job for `project-review`. It runs the base tests
-and live review from the pinned commit. No pull request code runs in that job.
-Once the base changes, this route stays inactive.
-
-Run `python3 .github/upkeep/review.py --pr NUMBER` with an authenticated GitHub CLI
-to check locally, or omit the arguments for the weekly report.
-
-Every Monday at 09:17 Brisbane time, [Protium upkeep](https://github.com/0xLeathery/protium/actions/workflows/upkeep.yml)
-reviews open work and Discussions. Review the run summary for recent releases and
-promised replies. A failed run flags outstanding verification, unmet dependencies,
-unanswered questions, community posts without replies, stale work or an API error.
-Review active work after seven days and Ready or Awaiting verification after fourteen.
-The report never posts replies or moves cards. Renew the read:project token in
-PROTIUM_PROJECTS_READ before expiry and update TOKEN_EXPIRY in the workflow.
-
-### Keeping one task across sessions
-
-| When | Action |
-| --- | --- |
-| Starting or resuming | Search active and closed work by key. Reuse the draft card throughout. Never convert it to a repository issue. |
-| Experiment or interrupted run | Commit on the working branch and add dated evidence to the card body. Keep the current conclusion above older entries. |
-| Before opening | Run `python3 -IB .github/upkeep/review.py --prepare BODY_FILE` on the exact PR description using the latest macos-port tools. This reads GitHub without publishing anything. |
-| Existing PR or changed board | Update the existing PR. Recheck with `--pr NUMBER` immediately before merge. An earlier green check may predate the change. |
-| Closed without merge | Keep the task active and link the branch, commit and unresolved reviews. Resume on the card. |
-| Weekly review | Investigate internal work published to Issues and PRs that no longer match delivery requirements. The report makes no changes. |
-
-GitHub checks run after PR creation. The local check catches mistakes earlier.
-The card body holds the evidence. A reviewer still checks the results.
-
-After linking, read the card again. Project automation can move Testing back to
-In Progress. Confirm the evidence before restoring Testing, then rerun the failed
-review on the existing PR. After merging, verify the integrated result. Mark the
-card Done only after verification. Record outstanding work on the same card.
+The weekly audit reviews open PRs, Discussions, release follow-up and
+promised replies. Advice alone does not fail the audit. A full scan records
+a digest of the PR inventory bound to the checked-out revision and run attempt.
+A single-PR rehearsal cannot supply that evidence. Run the tool without arguments for a read-only audit.
+Verify the integrated result separately from a shipped build. Keep dated
+evidence, blockers, branch and next step in the working record. Do not
+install the retired converter or restore archived draft tasks.

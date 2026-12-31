@@ -16,7 +16,7 @@ CHECK = dict(id=123, app=dict(id=15368, slug="github-actions"), name="project-re
              head_sha=HEAD, external_id="project-review:42:90:2", status="in_progress", conclusion=None,
              details_url="https://github.com/0xLeathery/protium/actions/runs/90/attempts/2")
 BASE = dict(ref="macos-port", sha="b" * 40, repo=dict(full_name=pc.REPO))
-PR = dict(number=42, state="open", draft=False, body="trusted review input", head=dict(sha=HEAD), base=BASE)
+PR = dict(number=42, state="open", draft=False, title="Review evidence", body="trusted review input", head=dict(sha=HEAD), base=BASE)
 STATUS = dict(context="project-review", state="success", target_url=CHECK["details_url"])
 DONE = dict(CHECK, status="completed", conclusion="success")
 
@@ -38,6 +38,46 @@ class ProjectCheck(unittest.TestCase):
         self.assertEqual(json.loads(calls[0].kwargs["input"])["head_sha"], HEAD)
         self.assertEqual(json.loads(calls[3].kwargs["input"]), STATUS)
         self.assertEqual(json.loads(calls[4].kwargs["input"]), dict(status="completed", conclusion="success"))
+
+    def test_native_check_url_keeps_attempt_bound_status(self):
+        url = "https://github.com/0xLeathery/protium/runs/123"
+        native = dict(CHECK, details_url=url, html_url=url)
+        done = dict(native, status="completed", conclusion="success")
+        with patch.object(pc, "api", side_effect=[native, native, PR, STATUS, done, done]) as gh, \
+                patch("builtins.open", mock_open(read_data=json.dumps(dict(pull_request=PR)))):
+            pc.publish("start", ENV)
+            pc.publish("finish", ENV)
+        self.assertEqual(gh.call_args_list[0].kwargs["details_url"], CHECK["details_url"])
+        self.assertEqual(gh.call_args_list[3].kwargs, STATUS)
+        self.assertEqual(gh.call_count, 6)
+
+    def test_native_url_does_not_replace_identity_checks(self):
+        url = "https://github.com/0xLeathery/protium/runs/123"
+        native = dict(CHECK, details_url=url, html_url=url)
+        wrong = [url + "4", url + "?x", url.replace("0xLeathery", "fork"),
+                 url.replace("github.com", "github.com.invalid"), CHECK["details_url"][:-1] + "1"]
+        changes = [dict(details_url=u, html_url=u) for u in wrong] + [
+            dict(html_url=None), dict(html_url=url + "4"), dict(head_sha="b" * 40),
+            dict(external_id="project-review:42:90:1"), dict(app=dict(id=99, slug="github-actions"))]
+        for change in changes:
+            for action in ("start", "finish"):
+                with self.subTest(change=change, action=action), patch.object(
+                        pc, "api", return_value=dict(native, **change)) as gh, \
+                        patch("builtins.open") as output, self.assertRaises(ValueError):
+                    pc.publish(action, ENV)
+                self.assertEqual(gh.call_count, 1)
+                output.assert_not_called()
+
+    def test_native_failure_and_final_readback(self):
+        url = "https://github.com/0xLeathery/protium/runs/123"
+        native = dict(CHECK, details_url=url, html_url=url)
+        failed = dict(native, status="completed", conclusion="failure")
+        with patch.object(pc, "api", side_effect=[native, failed, failed]) as gh:
+            pc.publish("finish", dict(ENV, RESULT="failure"))
+        self.assertEqual([call.args[0] for call in gh.call_args_list], ["GET", "PATCH", "GET"])
+        with patch.object(pc, "api", side_effect=[native, failed, dict(failed, html_url=url + "4")]), \
+                self.assertRaises(ValueError):
+            pc.publish("finish", dict(ENV, RESULT="failure"))
 
     def test_only_verified_id_is_exported(self):
         with patch.object(pc, "api", return_value=CHECK), patch("builtins.open", mock_open()) as f:
@@ -69,7 +109,7 @@ class ProjectCheck(unittest.TestCase):
     def test_no_success_on_stale_or_closed_pr(self):
         for change in [dict(head=dict(sha="b"*40)), dict(state="closed"), dict(draft=True),
                        dict(base=dict(BASE, ref="elsewhere")), dict(base=dict(BASE, sha="c"*40)),
-                       dict(body="edited"), dict(number=43), dict(base=dict(BASE, repo=dict(full_name="fork/protium")))]:
+                       dict(body="edited"), dict(title="Fixes #121"), dict(number=43), dict(base=dict(BASE, repo=dict(full_name="fork/protium")))]:
             with patch.object(pc, "api", side_effect=[CHECK, dict(PR, **change)]) as gh, \
                     patch("builtins.open", mock_open(read_data=json.dumps(dict(pull_request=PR)))), \
                     self.assertRaises(ValueError):
@@ -103,7 +143,7 @@ class ProjectCheck(unittest.TestCase):
                 patch.dict("os.environ", dict(ENV, VERIFY_PR_EVENT="1", EXPECTED_HEAD=HEAD, GH_TOKEN="fixture")), \
                 patch("builtins.open", mock_open(read_data=json.dumps(dict(pull_request=PR)))), \
                 patch.object(review, "check") as check, patch("subprocess.check_output") as read:
-            for change in [dict(body="edited"), dict(base=dict(BASE, sha="c"*40))]:
+            for change in [dict(body="edited"), dict(title="Fixes #121"), dict(base=dict(BASE, sha="c"*40))]:
                 read.return_value = json.dumps(dict(PR, **change))
                 with self.assertRaisesRegex(ValueError, "PR changed"):
                     review.main()
@@ -129,6 +169,7 @@ class ProjectCheck(unittest.TestCase):
         self.assertIn("steps.delivery.outcome != 'success' || cancelled()", review)
         self.assertIn("if: always() && (job.status != 'success'", review)
         self.assertIn("-f state=failure", review)
+        self.assertEqual(review.count('/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --silent'), 2)
         steps = ["-f state=pending", "actions/checkout", "project_check.py start", "unittest discover",
                  'review.py --pr "$PR"', "project_check.py finish", "-f state=failure"]
         self.assertEqual([review.index(s) for s in steps], sorted(review.index(s) for s in steps))
@@ -138,29 +179,10 @@ class ProjectCheck(unittest.TestCase):
         self.assertNotIn("project_check.py", others)
         self.assertIn("github.ref == 'refs/heads/macos-port'", others.split("  communication-check:")[0])
 
-    def test_correction_is_scoped_and_base_only(self):
-        text = (Path(__file__).parents[1] / "workflows/protium-checks.yml").read_text()
-        scope, job = text.split("  r11-scope:")[1].split("  steamplay:")[0].split("  r11-review:")
-        base = "9b67b3966e3128337ed2b2804f9b672801396007"
-        for field, value in (("event_name", "pull_request"), ("repository", pc.REPO),
-                             ("event.pull_request.head.repo.full_name", pc.REPO),
-                             ("event.pull_request.base.ref", "macos-port"),
-                             ("event.pull_request.base.sha", base),
-                             ("event.pull_request.head.ref", "ci/r11-review-expression"),
-                             ("event.pull_request.user.login", "0xLeathery"),
-                             ("actor", "0xLeathery"), ("triggering_actor", "0xLeathery")):
-            self.assertIn(f"github.{field} == '{value}'", scope)
-        self.assertIn("permissions: {}", scope)
-        self.assertNotIn("secrets.", scope)
-        self.assertIn("needs.r11-scope.result == 'success' && 'project-review' || 'Inactive R11 review'", job)
-        self.assertIn("if: always() && needs.r11-scope.result == 'success'", job)
-        self.assertEqual(job.count("actions/checkout@"), 1)
-        self.assertIn("ref: " + base, job)
-        self.assertIn("persist-credentials: false", job)
-        self.assertNotIn(": write", job)
-        self.assertNotIn("project_check.py", job)
-        self.assertEqual(job.count("secrets."), 1)
-        self.assertLess(job.index("unittest discover"), job.index("secrets."))
-        self.assertIn("EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}", job)
-        self.assertIn("VERIFY_PR_EVENT: '1'", job)
-        self.assertIn('review.py --pr "$PR"', job)
+    def test_retired_recovery_and_project_credential_absent(self):
+        folder = Path(__file__).parents[1] / "workflows"
+        for name in ("upkeep.yml", "protium-checks.yml"):
+            text = (folder / name).read_text()
+            self.assertNotIn("PROTIUM_PROJECTS_READ", text)
+            self.assertNotIn("r11-scope:", text)
+            self.assertNotIn("r11-review:", text)

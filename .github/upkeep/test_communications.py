@@ -58,13 +58,44 @@ class CommunicationTests(unittest.TestCase):
         with patch.object(c, "pages", return_value=[dict(THREAD, body=c.ROOT + "/pull/65")]):
             self.assertFalse(list(c.audit([pr], [thread], NOW)))
 
+    def test_each_missing_promise_is_reported_once_per_pr(self):
+        other = c.ROOT + "/discussions/55"
+        pr = choice(LINK + "\nDiscussions: " + other + "\nDiscussions: " + LINK)
+        with patch("builtins.print") as log:
+            self.assertEqual(list(c.audit([pr], [], NOW)), [pr])
+        missing = [str(call) for call in log.call_args_list if "missing commitment" in str(call)]
+        self.assertEqual(len(missing), 2)
+        self.assertIn(LINK, missing[0])
+        self.assertIn(other, missing[1])
+
+    def test_each_distinct_promise_needs_distinct_evidence(self):
+        other = dict(THREAD, url=c.ROOT + "/discussions/55", number=55)
+        for first in ("Planned - Explain setup", LINK):
+            pr = choice(first + "\nDiscussions: Planned - Describe migration")
+            self.assertEqual(list(c.audit([pr], [THREAD], NOW)), [pr])
+            self.assertEqual(list(c.audit([pr], [THREAD, THREAD], NOW)), [pr])
+            self.assertFalse(list(c.audit([pr], [THREAD, other], NOW)))
+
     def test_roundup_cannot_replace_a_promised_reply(self):
+        for value in ("Planned - Reply", LINK):
+            ambiguous = choice("Roundup\nDiscussions: " + value)
+            self.assertIsNone(c.roundup([ambiguous], NOW))
+            self.assertEqual(list(c.audit([ambiguous], [], NOW)), [ambiguous])
+            self.assertFalse(list(c.audit([ambiguous], [THREAD], NOW)))
+        short = choice("Planned - Reply")
+        self.assertEqual(list(c.audit([short], [], NOW)), [short])
         promised = choice("Planned - Post in General")
         self.assertEqual(list(c.audit([promised, PR], [BOT], NOW)), [promised])
         self.assertEqual(list(c.audit([PR], [THREAD], NOW)), [PR])
         self.assertFalse(list(c.audit([PR], [], NOW - dt.timedelta(days=1))))
-        with self.assertRaises(ValueError):
-            list(c.audit([choice("Roundup\nDiscussions: Roundup")], [], NOW))
+
+    def test_missing_or_ambiguous_decision_is_advice_only(self):
+        for row in (dict(PR, body=""), choice("Roundup\nDiscussions: Roundup"),
+                    choice("Planned - "), choice(c.ROOT + "/discussions/bad")):
+            with patch("builtins.print") as output:
+                self.assertEqual(list(c.audit([row, PR], [], NOW)), [PR])
+                self.assertIn("Advice", output.call_args_list[0].args[0])
+            self.assertIsNone(c.roundup([row], NOW))
 
     def test_publish_once_and_check_the_result(self):
         repo = dict(repository=dict(id="r", isPrivate=False, discussionCategories=dict(
@@ -125,5 +156,6 @@ class CommunicationTests(unittest.TestCase):
             publish.assert_called_once_with(PLAN, [])
 
     def test_roundup_choice_passes_project_review(self):
-        with patch.object(review, "projects", return_value={"R7": ("Testing", "", "")}):
-            review.check("Project: R7\nStatus: Testing\nDiscussions: Roundup")
+        from test_review import BODY
+        with patch.object(review, "open_pulls", return_value=[]):
+            review.check(BODY.split("Discussions:")[0] + "Discussions: Roundup")

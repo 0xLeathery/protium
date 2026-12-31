@@ -21,22 +21,26 @@
 - [ ] A line in CHANGELOG.md under Unreleased, if players will notice it
 - [ ] Reviewed data handling and updated .github/PRIVACY.md in this PR for any expansion, including temporary processing, local records and exports
 
-### Project and community review
+### Evidence and community review
 
-<!-- Open only when acceptance checks pass. Reuse the existing PR for this
-task. Paste the URL from python3 -IB .github/upkeep/review.py --task KEY.
-Keep investigations on the project card. Do not auto-close player reports.
-Fill all fields. Use the live item key and current board status.
-Use "Roundup" for the weekly General post alone. A thread link or "Planned - "
-with a category and action also requires a maintainer update mentioning the PR
-number after merge. Use "None - " with a reason to opt out of both.
-Check that the public PR title reads well in General. See CONTRIBUTING.md. -->
+<!-- Use one line per field. Keep exactly one of Issue (#number) or Justification
+(for standalone work). Reference reports without closing them. Use Roundup, a
+Protium Discussion URL, Planned - reason or None - reason. After successful testing use
+Verified: PASS - followed by the actual test and observed result.
+Status, Discussions and the PASS prefix are advisory. Counts are optional. Use PASS - 12/12 passed - followed by the result in words.
+Put detailed numbers in How you tested it. See CONTRIBUTING.md. -->
 
-Project:
+Issue:
+
+Justification:
+
+Problem:
+
+Solution:
+
+Acceptance:
 
 Status: Testing
-
-Task:
 
 Verified:
 
