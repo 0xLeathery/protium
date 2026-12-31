@@ -22,6 +22,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Fixed
 
+- Steam setup now explains when the Steam data folder is a symbolic link and stops
+  before installing tools, instead of reporting a helper verification error.
 - Fixed Steam setup getting stuck on “Waiting for Steam to finish updating its game library”
   for some libraries even after Steam had finished updating.
 - Fixed a hang that could leave a 32-bit Windows program running after you closed it.
