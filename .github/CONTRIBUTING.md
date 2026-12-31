@@ -208,8 +208,8 @@ threads first. Use Announcements for releases, General for useful tips, Games Th
 for verified gameplay, Q&A for questions and Ideas for suggestions. Follow up in the
 original thread where possible. Keep private diagnostics out of public updates.
 
-Run `python3 -IB .github/upkeep/review.py --prepare BODY_FILE` on
-the proposed PR text. Run with `--pr NUMBER` immediately before merging.
+Run `python3 -IB .github/upkeep/review.py --prepare BODY_FILE --title "Proposed title"`
+with the actual title and description. Without --title, preparation checks only the body. Run with `--pr NUMBER` immediately before merging.
 The check reads live PRs, linked issues, commits and Discussions. Check
 for overlapping changes even when two authors describe the same work
 differently. Keep the original PR and preserve outstanding review links.

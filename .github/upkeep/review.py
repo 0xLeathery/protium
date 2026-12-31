@@ -101,7 +101,7 @@ def required(body, name):
         # outcomes independently, in either order, including the PASS prefix.
         # Never pair counts by proximity to other numbers such as timings.
         unit = r"(?:tests?|checks?|cases?|assertions?|specs?|suites?)"
-        auxiliary = r"(?:were|was|are|is|have|has|had|been|all|also|only|actually|fully|reported|marked|as)"
+        auxiliary = r"(?:completed|finished|ran|executed|were|was|are|is|have|has|had|been|all|also|only|actually|fully|reported|marked|as)"
         summary = re.sub(rf"(?i)\b(?:{auxiliary}\s+)+(?={SUCCESS}\b)", "", summary)
         amounts = [int(counts[1])] if counts else []
         independent = not counts
@@ -112,6 +112,12 @@ def required(body, name):
                 rf"(?i)(?:\b(?:{unit}(?:\s+(?:run|executed|total))?|run|ran|executed|total|"
                 rf"passed|succeeded|successful|of|from|among)(?:\s+the)?\s*[:=]?\s*|/)$", before)
             subject = re.match(rf"(?i)\s+(?:{unit}|total|executed|run|{SUCCESS})\b", after)
+            # A bare verb followed by a measured value describes the test
+            # timing, not another successful test. Explicit result labels and
+            # counts still participate in the consistency check.
+            if (not subject and label and label[0].strip().lower() in ("passed", "succeeded", "successful")
+                    and re.match(r"(?i)^\s*(?:[µμum]?s|(?:nano|micro|milli)?sec(?:ond)?s?|min(?:ute)?s?|hours?)\b", after)):
+                continue
             if (re.search(r"(?i)\b(?:across|in|over)\s+$", before)
                     and re.match(r"(?i)\s+suites?\b", after)):
                 continue
@@ -173,15 +179,17 @@ def read_api(path):
         ["gh", "api", f"repos/{REPO}/{path}"], timeout=60))
 
 
-def check(body, pr=None, pulls=None):
+def check(body, pr=None, pulls=None, *, title=""):
     body = visible(body)
     if pr and (pr["state"] != "open" or pr["draft"]):
         raise ValueError("Submit a verified, open non-draft PR")
-    if DIRECTIVE.search(body) or (pr and DIRECTIVE.search(pr["title"])) or re.search(
+    if pr:
+        title = pr["title"]
+    if DIRECTIVE.search(body) or DIRECTIVE.search(title) or re.search(
             r"(?im)^\s*(?:hold (?:merge|for verification)|keep this PR open pending)\b", body):
         raise ValueError("Remove closing directives and resolve outstanding holds")
     key = reference(body)
-    title_refs = {int(n) for n in re.findall(LOCAL_ISSUE, pr["title"], re.I)} if pr else set()
+    title_refs = {int(n) for n in re.findall(LOCAL_ISSUE, title, re.I)}
     if title_refs and (not key.startswith("#") or title_refs != {int(key[1:])}):
         raise ValueError("Match the title reference to the Issue field or remove the title reference")
     for name in ("Problem", "Solution", "Acceptance", "Verified"):
@@ -396,13 +404,16 @@ def main():
     mode.add_argument("--pr", type=int)
     mode.add_argument("--prepare", type=argparse.FileType("r", encoding="utf-8"),
                       help="Check a proposed PR body against open PRs before opening it")
+    parser.add_argument("--title", help="Check the proposed PR title with --prepare")
     args = parser.parse_args()
+    if args.title is not None and args.prepare is None:
+        parser.error("--title requires --prepare")
     if os.getenv("GITHUB_ACTIONS") and not os.getenv("GH_TOKEN"):
         raise ValueError("Missing GitHub read access")
     if args.prepare is not None:
         with args.prepare as stream:
             body = stream.read()
-        check(body)
+        check(body, title=args.title or "")
         return
     if args.pr is not None:
         if args.pr < 1:

@@ -42,6 +42,15 @@ class DeliveryTests(unittest.TestCase):
                 patch.object(review, "open_pulls", return_value=[]):
             review.main()
 
+    @patch.dict("os.environ", {}, clear=True)
+    def test_prepare_checks_title_without_loading_contributor_code(self):
+        for title, message in (("Closes #121", "closing directives"), ("Work (#121)", "title reference")):
+            with patch("sys.argv", ["review.py", "--prepare", "-", "--title", title]), \
+                    patch("sys.stdin", io.StringIO(BODY)), self.assertRaisesRegex(ValueError, message):
+                review.main()
+        with patch.object(review, "read_api", return_value=TARGET):
+            review.check(ISSUE, pulls=[], title="Improve setup (#121)")
+
     def test_duplicate_on_later_page(self):
         for text in (ISSUE, ISSUE.replace("#121", TARGET["html_url"]), "Related to #121."):
             with patch.object(review, "read_api", return_value=TARGET), \
@@ -227,6 +236,12 @@ class DeliveryTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 review.required("Verified: PASS - " + text, "Verified")
+        for metric in ("400 milliseconds", "2 seconds", "50 ms"):
+            review.required(f"Verified: 12 tests passed {metric} after startup", "Verified")
+        for wording in ("completed successfully", "finished successfully", "ran successfully"):
+            review.required(f"Verified: 12 tests run, 12 {wording}", "Verified")
+            with self.assertRaises(ValueError):
+                review.required(f"Verified: 12 tests run, only 9 {wording}", "Verified")
         review.required("Verified: 12 tests passed across 5 suites", "Verified")
         for declaration in ("Run: 12, passed: {}", "Run: 12, {} passed", "Tests run: 12, {} passed", "12/12 passed - Only {} passed",
                             "Ran 12 tests, {} were successful", "{} passed, Tests run: 12",
