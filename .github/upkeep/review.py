@@ -60,6 +60,9 @@ INVALID = re.compile(
     r"not applicable|placeholder|later|unknown)\b|^<", re.I)
 
 
+SUCCESS = r"(?:pass(?:ed|ing)|succeed(?:ed|ing)|successful(?:ly)?|verified|matched|reached)"
+
+
 def required(body, name):
     value = field(body, name)
     if len(re.findall(r"\w", value)) < 8 or INVALID.search(value):
@@ -71,7 +74,7 @@ def required(body, name):
     # Check the declared outcome. Substantive evidence is judged by a reviewer.
     if name == "Verified":
         if not value.startswith("PASS - ") and not re.search(
-                r"(?i)\b(?:passed|succeeded|verified|matched|successfully|reached)\b", value):
+                rf"(?i)\b{SUCCESS}\b", value):
             raise ValueError("Describe the test and its successful result")
         # A human compares the test and its observed result against the change.
         evidence = value.removeprefix("PASS - ")
@@ -95,15 +98,15 @@ def required(body, name):
             between = summary[first.end():second.start()]
             after = summary[second.end():]
             if (re.match(r"\s+" + unit + r"\b", between, re.I)
-                    and not re.search(r"\b(?:pass(?:ing|ed)|succeeded|successful)\b", between, re.I)
-                    and re.match(r"\s+(?:" + unit + r"\s+)?pass(?:ing|ed)\b", after, re.I)
+                    and not re.search(rf"\b{SUCCESS}\b", between, re.I)
+                    and re.match(r"\s+(?:" + unit + rf"\s+)?{SUCCESS}\b", after, re.I)
                     and int(first[0]) != int(second[0])):
                 raise ValueError("Report the complete successful run")
-        for passed, total in re.findall(r"(?i)\b(\d+)\s+(?:(?:tests?|checks?|cases?)\s+)?passed\s+(?:out\s+)?of\s+(\d+)\b", summary):
+        for passed, total in re.findall(rf"(?i)\b(\d+)\s+(?:{unit}\s+)?{SUCCESS}\s+(?:out\s+)?of\s+(\d+)\b", summary):
             if int(total) != int(passed):
                 raise ValueError("Report the complete successful run")
         if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)
-                or re.search(r"(?i)\b(?:tests? run\s*:\s*0|passed\s+0|0\s+(?:tests?|checks?|pass(?:ed|ing)))\b", summary)):
+                or re.search(rf"(?i)\b(?:tests? run\s*:\s*0|passed\s+0|0\s+(?:{unit}|{SUCCESS}))\b", summary)):
             raise ValueError("Describe the complete successful result")
         if re.search(r"(?i)\b(?:(?:tests?|suite|runner|checks?|verification) (?:all )?(?:crash(?:es|ed)?|broke|hangs?|hung|stalled|terminated|died)|"
                      r"(?:only|just|less than|fewer than|all but) (?:a )?(?:half|some|part|one|two|three|a few|most|several)|"
@@ -222,6 +225,36 @@ def closing_targets(other):
     return reference_inventory(other["number"], other["head"]["sha"])
 
 
+def complete_links(number, sha, first):
+    # Resolve the remaining pages separately, without re-reading commit pages.
+    query = """query($n:Int!, $cursor:String!){repository(owner:"0xLeathery", name:"protium"){
+      pullRequest(number:$n){headRefOid closingIssuesReferences(first:100,after:$cursor){
+        totalCount pageInfo{hasNextPage endCursor} nodes{number repository{nameWithOwner}}
+      }}
+    }}"""
+    page, total = first, first["totalCount"]
+    nodes, seen = [], set()
+    while True:
+        if page["totalCount"] != total:
+            raise ValueError("Changed closing references")
+        nodes.extend(page["nodes"])
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        cursor = page["pageInfo"].get("endCursor")
+        if not cursor or cursor in seen or not page["nodes"] or len(nodes) >= total:
+            raise ValueError("Incomplete closing references")
+        seen.add(cursor)
+        args = ["gh", "api", "graphql", "-f", "query=" + query, "-F", f"n={number}", "-f", "cursor=" + cursor]
+        result = json.loads(subprocess.check_output(args, timeout=60))
+        row = result["data"]["repository"]["pullRequest"]
+        if result.get("errors") or row["headRefOid"] != sha:
+            raise ValueError("Changed closing references")
+        page = row["closingIssuesReferences"]
+    if len(nodes) != total or len({(x["repository"]["nameWithOwner"], x["number"]) for x in nodes}) != total:
+        raise ValueError("Incomplete closing references")
+    return nodes
+
+
 def commit_evidence(number, sha):
     # The PR commits REST endpoint stops at 250. Bind every page to the same head.
     query = """query($n:Int!, $cursor:String){repository(owner:"0xLeathery", name:"protium"){
@@ -231,7 +264,7 @@ def commit_evidence(number, sha):
           totalCount pageInfo{hasNextPage endCursor} nodes{commit{oid message}}
         }
         closingIssuesReferences(first:100){
-          totalCount pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}
+          totalCount pageInfo{hasNextPage endCursor} nodes{number repository{nameWithOwner}}
         }
       }
     }}"""
@@ -246,8 +279,6 @@ def commit_evidence(number, sha):
         if result.get("errors") or row["headRefOid"] != sha:
             raise ValueError("PR changed or incomplete commit evidence")
         links, page = row["closingIssuesReferences"], row["commits"]
-        if links["pageInfo"]["hasNextPage"] or len(links["nodes"]) != links["totalCount"]:
-            raise ValueError("Incomplete closing references")
         snapshot = (page["totalCount"], links)
         if expected is not None and snapshot != expected:
             raise ValueError("PR evidence changed during pagination")
@@ -265,7 +296,7 @@ def commit_evidence(number, sha):
         seen.add(cursor)
     if not commits or len(commits) != page["totalCount"] or next(reversed(commits)) != sha:
         raise ValueError("Incomplete commit evidence")
-    return links["nodes"], tuple(commits.values())
+    return complete_links(number, sha, links), tuple(commits.values())
 
 
 @lru_cache(maxsize=None)

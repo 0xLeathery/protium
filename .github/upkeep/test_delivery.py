@@ -89,6 +89,11 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(review.reference(BODY + "\nSee other/repo#42"), review.reference(BODY))
         review.required("Verified: 12 passed of 12 tests", "Verified")
         review.required("Verified: 12 tests passed and 9 checks passed", "Verified")
+        for outcome in ("passed", "succeeded", "successful", "verified", "matched"):
+            review.required(f"Verified: 12 tests with 12 {outcome}", "Verified")
+            for result in (f"12 tests with only 9 {outcome}", f"9 {outcome} of 12", f"0 {outcome} in the suite"):
+                with self.assertRaises(ValueError):
+                    review.required("Verified: " + result, "Verified")
         for sep in (" ran and ", " completed but only ", " were performed, of which ", ", ", "; ", ": ", " run, ", " — ", " total, "):
             for prefix in ("", "PASS - "):
                 review.required(f"Verified: {prefix}12 tests{sep}12 passed", "Verified")
@@ -133,6 +138,18 @@ class DeliveryTests(unittest.TestCase):
             self.assertIn("cursor=b", read.call_args_list[2].args[0])
 
     def test_partial_or_inconsistent_commit_pages(self):
+        data = json.loads(self.page(["abc"], 1, links=list(range(100))))
+        first_links = data["data"]["repository"]["pullRequest"]["closingIssuesReferences"]
+        first_links.update(totalCount=101, pageInfo=dict(hasNextPage=True, endCursor="links"))
+        for n in (100, 99):
+            more = json.loads(self.page(["abc"], 1, links=[n]))
+            more["data"]["repository"]["pullRequest"]["closingIssuesReferences"]["totalCount"] = 101
+            with patch("subprocess.check_output", side_effect=[json.dumps(data), json.dumps(more)]):
+                if n == 100:
+                    self.assertEqual(len(review.commit_evidence(1, "abc")[0]), 101)
+                else:
+                    with self.assertRaisesRegex(ValueError, "closing references"):
+                        review.commit_evidence(1, "abc")
         first = self.page(["one"], 2, "next")
         for last in (self.page(["abc"], 2, head="changed"), self.page(["abc"], 3),
                      self.page(["abc"], 2, "next"), self.page(["one"], 2),
