@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import review
 
-PR = dict(number=1, title="Setup", body="Body", head=dict(sha="a"*40), base=dict(sha="b"*40))
+PR = dict(draft=False, number=1, title="Setup", body="Body", head=dict(sha="a"*40), base=dict(sha="b"*40))
 
 
 class ReceiptTests(unittest.TestCase):
@@ -45,7 +45,7 @@ class ReceiptTests(unittest.TestCase):
                 patch.object(review, "recent_work", return_value=[]), patch.object(review, "check"), \
                 patch.object(review, "read_api", return_value=PR), patch("sys.stdout", new_callable=io.StringIO), \
                 patch("subprocess.check_output", return_value="b"*40), \
-                patch.object(review, "open_pulls", side_effect=[[PR], [], [PR], [PR]]):
+                patch.object(review, "open_pulls", side_effect=[[PR], [dict(PR, draft=True)], [PR], [PR]]):
             with self.assertRaisesRegex(ValueError, "inventory changed"):
                 review.main()
             self.assertFalse(self.output.exists())

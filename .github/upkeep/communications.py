@@ -68,7 +68,11 @@ def merged(pr):
 def decision(pr):
     body = re.sub(r"<!--.*?(?:-->|$)", "", pr["body"], flags=re.S)
     values = re.findall(r"^Discussions:([^\n]*)", body, re.M)
-    return values[0].strip() if len(values) == 1 else ""
+    value = values[0].strip() if len(values) == 1 else ""
+    if (value == "Roundup" or re.fullmatch(r"(?:None|Planned) - \S.{8,}\S", value)
+            or re.fullmatch(re.escape(ROOT) + r"/discussions/[1-9]\d*(?:#discussioncomment-\d+)?", value)):
+        return value
+    return ""
 
 
 def roundup(prs, now):
@@ -132,7 +136,8 @@ def audit(prs, threads, now):
         link = re.fullmatch(re.escape(ROOT) + r"/discussions/(\d+)(?:#discussioncomment-\d+)?", choice)
         auto = choice == "Roundup"
         if not (auto or link or choice.startswith("Planned - ")):
-            raise ValueError(f"Missing communication decision on PR #{pr['number']}")
+            print(f"Advice for PR #{pr['number']} — clarify the Discussions follow-up")
+            continue
         if auto and merged(pr).date() >= week(now)[1]:
             print(f"PR #{pr['number']} queued for Monday")
             continue

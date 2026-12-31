@@ -85,6 +85,16 @@ class DeliveryTests(unittest.TestCase):
         row = dict(headRefOid=head, commits=commits, closingIssuesReferences=references)
         return json.dumps(dict(data=dict(repository=dict(pullRequest=row))))
 
+    def test_extra_title_positions_and_success_phrases(self):
+        for title in ("#121 Improve startup", "Improve startup (#121)"):
+            with self.assertRaisesRegex(ValueError, "title reference"):
+                review.check(BODY, dict(PR, title=title), [])
+        for prefix in ("", "PASS - "):
+            review.required("Verified: " + prefix + "Steam launched successfully and reached the main menu", "Verified")
+            for result in ("0 passed in unit suite", "12 tests run, only 9 passed"):
+                with self.assertRaises(ValueError):
+                    review.required("Verified: " + prefix + result, "Verified")
+
     def test_title_only_claim_is_not_ownership(self):
         invalid = dict(PR, number=222, title="Refs: #121", body=BODY)
         valid = dict(PR, title="Issues: #121")
@@ -140,6 +150,8 @@ class DeliveryTests(unittest.TestCase):
             'Tests not executed',
             '12 tests run with only 11 passing',
             'Tests run: 0',
+            '0 passed in unit suite',
+            '12 tests run, only 9 passed',
             '10 tests with only 9 passed',
             'Login test fails',
             'The tests were never run',

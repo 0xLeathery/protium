@@ -71,7 +71,7 @@ def required(body, name):
     # Check the declared outcome. Substantive evidence is judged by a reviewer.
     if name == "Verified":
         if not value.startswith("PASS - ") and not re.search(
-                r"(?i)\b(?:passed|succeeded|verified|matched|completed successfully)\b", value):
+                r"(?i)\b(?:passed|succeeded|verified|matched|successfully|reached)\b", value):
             raise ValueError("Describe the test and its successful result")
         # A human compares the test and its observed result against the change.
         evidence = value.removeprefix("PASS - ")
@@ -88,14 +88,14 @@ def required(body, name):
             if not int(done) or int(done) != int(total):
                 raise ValueError("Report the complete successful run")
         for total, passed in re.findall(
-                r"(?i)\b(\d+)\s+(?:tests?|checks?)\s+(?:run\s+)?with\s+(?:only\s+)?(\d+)\s+pass(?:ing|ed)\b", summary):
+                r"(?i)\b(\d+)\s+(?:tests?|checks?)\s+(?:run\b)?\s*[,;]?\s*(?:with\s+)?(?:only\s+)?(\d+)\s+pass(?:ing|ed)\b", summary):
             if int(total) != int(passed):
                 raise ValueError("Report the complete successful run")
         for passed, total in re.findall(r"(?i)\b(\d+)\s+(?:tests?\s+)?passed\s+out\s+of\s+(\d+)\b", summary):
             if int(total) != int(passed):
                 raise ValueError("Report the complete successful run")
         if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)
-                or re.search(r"(?i)\b(?:tests? run\s*:\s*0|passed\s+0|0\s+(?:tests?|checks?))\b", summary)):
+                or re.search(r"(?i)\b(?:tests? run\s*:\s*0|passed\s+0|0\s+(?:tests?|checks?|pass(?:ed|ing)))\b", summary)):
             raise ValueError("Describe the complete successful result")
         if re.search(r"(?i)\b(?:(?:tests?|suite|runner|checks?|verification) (?:all )?(?:crash(?:es|ed)?|broke|hangs?|hung|stalled|terminated|died)|"
                      r"(?:only|just|less than|fewer than|all but) (?:a )?(?:half|some|part|one|two|three|a few|most|several)|"
@@ -151,7 +151,7 @@ def check(body, pr=None, pulls=None):
             r"(?im)^\s*(?:hold (?:merge|for verification)|keep this PR open pending)\b", body):
         raise ValueError("Remove closing directives and resolve outstanding holds")
     key = reference(body)
-    title_refs = mentioned_issues(pr["title"]) if pr else set()
+    title_refs = {int(n) for n in re.findall(LOCAL_ISSUE, pr["title"], re.I)} if pr else set()
     if title_refs and (not key.startswith("#") or title_refs != {int(key[1:])}):
         raise ValueError("Match the title reference to the Issue field or remove the title reference")
     for name in ("Problem", "Solution", "Acceptance", "Verified"):
@@ -311,7 +311,7 @@ def recent_work(now):
 
 
 def revision(pr):
-    return [pr["number"], pr["head"]["sha"], pr["base"]["sha"], pr["title"], pr["body"] or ""]
+    return [pr["number"], pr["head"]["sha"], pr["base"]["sha"], pr["title"], pr["body"] or "", pr["draft"]]
 
 
 def receipt(kind, rows, env):

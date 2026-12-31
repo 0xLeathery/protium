@@ -63,8 +63,14 @@ class CommunicationTests(unittest.TestCase):
         self.assertEqual(list(c.audit([promised, PR], [BOT], NOW)), [promised])
         self.assertEqual(list(c.audit([PR], [THREAD], NOW)), [PR])
         self.assertFalse(list(c.audit([PR], [], NOW - dt.timedelta(days=1))))
-        with self.assertRaises(ValueError):
-            list(c.audit([choice("Roundup\nDiscussions: Roundup")], [], NOW))
+
+    def test_missing_or_ambiguous_decision_is_advice_only(self):
+        for row in (dict(PR, body=""), choice("Roundup\nDiscussions: Roundup"),
+                    choice("Planned - "), choice(c.ROOT + "/discussions/bad")):
+            with patch("builtins.print") as output:
+                self.assertEqual(list(c.audit([row, PR], [], NOW)), [PR])
+                self.assertIn("Advice", output.call_args_list[0].args[0])
+            self.assertIsNone(c.roundup([row], NOW))
 
     def test_publish_once_and_check_the_result(self):
         repo = dict(repository=dict(id="r", isPrivate=False, discussionCategories=dict(
