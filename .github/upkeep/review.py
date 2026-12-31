@@ -78,6 +78,12 @@ def required(body, name):
             raise ValueError("Describe the test and its successful result")
         # A human compares the test and its observed result against the change.
         evidence = value.removeprefix("PASS - ")
+        # PASS cannot turn a plan for a future run into an observation.
+        if re.search(r"(?i)\b(?:will (?:be |have )?(?:test|verify|run|execute|check|pass)\w*|"
+                     r"(?:testing|verification|validation|tests?|checks?|run|suite) "
+                     r"(?:(?:is|are|was|were|has been|have been) )?(?:scheduled|planned|deferred|postponed|awaiting|tomorrow|due|to (?:come|follow))|"
+                     r"(?:scheduled|planned|deferred|postponed|awaiting) (?:testing|verification|validation|tests?|checks?))\b", evidence):
+            raise ValueError("Report an observed result, not a future test")
         counts = re.match(r"([1-9]\d*)/([1-9]\d*) passed - ", evidence)
         if counts:
             if counts[1] != counts[2]:
@@ -108,7 +114,12 @@ def required(body, name):
         unit = r"(?:tests?|checks?|cases?|assertions?|specs?|suites?)"
         auxiliary = r"(?:completed|finished|ran|executed|were|was|are|is|have|has|had|been|all|also|only|actually|fully|reported|marked|as)"
         summary = re.sub(rf"(?i)\b(?:{auxiliary}\s+)+(?={SUCCESS}\b)", "", summary)
-        amounts = [int(counts[1])] if counts else []
+        # A test can contain several assertions. Compare labels within
+        # their unit and associate an unqualified result with the run.
+        amounts = {}
+        primary = None
+        if counts:
+            amounts[None] = {int(counts[1])}
         independent = not counts
         for match in re.finditer(r"\b\d+\b", summary):
             before, after = summary[:match.start()], summary[match.end():]
@@ -122,11 +133,21 @@ def required(body, name):
                 continue
             if not (label or subject):
                 continue
-            amounts.append(int(match[0]))
+            named = re.match(rf"(?i)\s+({unit})\b", after)
+            if not named and label:
+                named = re.match(rf"(?i)({unit})\b", label[0])
+            kind = named[1].lower().removesuffix("s") if named else None
+            if kind in ("test", "case", "spec", "check"):
+                kind = "test"
+            if kind and not primary:
+                primary = kind
+            amounts.setdefault(kind, set()).add(int(match[0]))
             # Distinct totals need distinct, explicitly successful suites,
             # e.g. "12 tests passed and 9 checks succeeded".
             independent &= bool(not label and re.match(rf"(?i)\s+{unit}\s+{SUCCESS}\b", after))
-        if 0 in amounts or (len(set(amounts)) > 1 and not independent):
+        if primary and None in amounts:
+            amounts[primary].update(amounts.pop(None))
+        if any(0 in values or (len(values) > 1 and not independent) for values in amounts.values()):
             raise ValueError("Report consistent totals, or describe separate runs in the testing section")
         if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)
                 or re.search(rf"(?i)\b(?:tests? run\s*:\s*0|passed\s+0|0\s+(?:{unit}|{SUCCESS}))\b", summary)):
@@ -488,6 +509,17 @@ def main():
         print("Follow-up required. See the items above.")
         sys.exit(1)
     if os.getenv("PROTIUM_PROOF") == "audit":
+        refreshed = list(open_pulls())
+        if sorted(scanned) != sorted(revision(p) for p in refreshed):
+            raise ValueError("PR inventory changed during the audit")
+        # Re-read mutable links and issues after the community lookups.
+        # Neither an issue closure nor a manual link needs a new SHA.
+        reference_inventory.cache_clear()
+        for pull in refreshed:
+            current = read_api(f"pulls/{pull['number']}")
+            if revision(current) != revision(pull):
+                raise ValueError("PR changed during the audit")
+            check(current["body"], current, refreshed, report=False)
         if sorted(scanned) != sorted(revision(p) for p in open_pulls()):
             raise ValueError("PR inventory changed during the audit")
         receipt("audit", scanned, os.environ)

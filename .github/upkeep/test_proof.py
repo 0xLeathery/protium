@@ -91,6 +91,18 @@ class ReceiptTests(unittest.TestCase):
             review.main()
         self.assertFalse(self.output.exists())
 
+    def test_closed_issue_during_audit_prevents_receipt(self):
+        from test_delivery import ISSUE, TARGET
+        pr = dict(PR, body=ISSUE, state="open", commits=1)
+        with patch.dict(os.environ, dict(self.env, PROTIUM_PROOF="audit"), clear=True), \
+                patch("sys.argv", ["review.py"]), patch.object(review, "pages", return_value=[]), \
+                patch.object(review, "recent_work", return_value=[]), patch.object(review, "check_links"), \
+                patch.object(review, "read_api", side_effect=[pr, TARGET, pr, dict(TARGET, state="closed")]), \
+                patch.object(review, "open_pulls", return_value=[pr]), patch.object(review, "receipt") as emit:
+            with self.assertRaisesRegex(ValueError, "live open Protium issue"):
+                review.main()
+            emit.assert_not_called()
+
     def test_audit_with_advice_and_inventory_drift(self):
         with patch.dict(os.environ, dict(self.env, PROTIUM_PROOF="audit"), clear=True), \
                 patch("sys.argv", ["review.py"]), patch.object(review, "pages", return_value=[]), \
@@ -98,7 +110,7 @@ class ReceiptTests(unittest.TestCase):
                 patch.object(review, "recent_work", return_value=[]), patch.object(review, "check"), \
                 patch.object(review, "read_api", return_value=PR), patch("sys.stdout", new_callable=io.StringIO), \
                 patch("subprocess.check_output", return_value="b"*40), \
-                patch.object(review, "open_pulls", side_effect=[[PR], [dict(PR, draft=True)], [PR], [PR]]):
+                patch.object(review, "open_pulls", side_effect=[[PR], [dict(PR, draft=True)], [PR], [PR], [PR]]):
             with self.assertRaisesRegex(ValueError, "inventory changed"):
                 review.main()
             self.assertFalse(self.output.exists())

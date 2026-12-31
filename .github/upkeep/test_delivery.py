@@ -36,6 +36,15 @@ class DeliveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 review.required(f"Verified: 12 tests run, 8 passed in {duration}", "Verified")
 
+    def test_mixed_units_and_deferred_verification(self):
+        for text in ("12 tests passed with 120 assertions", "12 tests passed, 120 assertions passed",
+                     "12/12 passed - 12 tests completed with 120 assertions"):
+            review.required("Verified: PASS - " + text, "Verified")
+        for text in ("Testing is scheduled for tomorrow", "Verification deferred", "Will run tests",
+                     "12 tests run, 10 passed with 120 assertions", "12 tests passed, 120 assertions, 80 assertions passed"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                review.required("Verified: PASS - " + text, "Verified")
+
     def test_ready(self):
         with patch.object(review, "read_api", return_value=TARGET):
             for body in (ISSUE, ISSUE.replace("#121", TARGET["html_url"]), BODY):
