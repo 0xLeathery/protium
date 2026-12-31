@@ -97,55 +97,29 @@ def required(body, name):
         for done, total in re.findall(r"(?i)\b(\d+)\s*(?:/|(?:out )?of)\s*(\d+)\b", summary):
             if not int(done) or int(done) != int(total):
                 raise ValueError("Report the complete successful run")
-        # Bind a declared result to its total in either order. Compare adjacent
-        # quantities rather than depending on a particular English sentence.
-        unit = r"(?:tests?|checks?|cases?|assertions?)"
-        # Extract labelled quantities first. A timing, version or port cannot
-        # replace a test total. Recognise result labels in either direction.
-        labelled = re.findall(
-            rf"(?i)\b(?:{unit}\s+(?:run|executed|total)|(?:run|ran|executed|total)(?:\s+{unit})?)"
-            rf"\s*[:=]?\s*(\d+)\b|\b(\d+)\s+{unit}\s+(?:run|ran|executed|total)\b", summary)
-        totals = [int(left or right) for left, right in labelled]
-        successes = [int(n) for n in re.findall(
-            rf"(?i)\b(?:passed|succeeded|successful)\s*[:=]?\s*(\d+)\b(?!\.\d)", summary)]
-        if totals and successes and totals != successes:
-            raise ValueError("Report the complete successful run")
-        # Turn verb-first counters into count-first counters, without altering
-        # a separate completed suite followed by a comma or conjunction.
-        summary = re.sub(r"(?i)\b(passed|succeeded|successful)\s*[:=]?\s*(\d+)\b(?!\.\d)",
-                         r"\2 \1", summary)
-        # Normalise passive constructions before interpreting quantities.
-        # "9 were successful" and "9 tests have passed" are the same count.
+        # One declared run has one consistent count. Collect totals and
+        # outcomes independently, in either order, including the PASS prefix.
+        # Never pair counts by proximity to other numbers such as timings.
+        unit = r"(?:tests?|checks?|cases?|assertions?|specs?|suites?)"
         auxiliary = r"(?:were|was|are|is|have|has|had|been|all|also|only|actually|fully|reported|marked|as)"
         summary = re.sub(rf"(?i)\b(?:{auxiliary}\s+)+(?={SUCCESS}\b)", "", summary)
-        result = rf"^\s+(?:{unit}\s+)?{SUCCESS}\b"
-        total = r"(?:\b(?:from|of|among|across|total|overall)\b|/)"
-        # Select counts by their grammatical role. Other measurements (time,
-        # throughput, hardware, parallelism) do not break a total/result pair.
-        quantities = []
+        amounts = [int(counts[1])] if counts else []
+        independent = not counts
         for match in re.finditer(r"\b\d+\b", summary):
             before, after = summary[:match.start()], summary[match.end():]
-            if (re.match(rf"\s+(?:{unit}|total|executed|run|{SUCCESS})\b", after, re.I)
-                    or re.search(rf"(?:\b(?:of|from|among|total|{unit})(?:\s+the)?\s*:?\s*|/)$", before, re.I)):
-                quantities.append(match)
-        for first, second in zip(quantities, quantities[1:]):
-            if int(first[0]) == int(second[0]):
+            # Identify the role of this quantity, not the conjunction used.
+            label = re.search(
+                rf"(?i)(?:\b(?:{unit}(?:\s+(?:run|executed|total))?|ran|executed|total|"
+                rf"passed|succeeded|successful|of|from|among)(?:\s+the)?\s*[:=]?\s*|/)$", before)
+            subject = re.match(rf"(?i)\s+(?:{unit}|total|executed|run|{SUCCESS})\b", after)
+            if not (label or subject):
                 continue
-            between = summary[first.end():second.start()]
-            after = summary[second.end():]
-            completed = re.match(result, between, re.I)
-            second_result = re.match(result, after, re.I)
-            if completed:
-                relation = between[completed.end():]
-                # "12 tests passed and 9 checks passed" reports two suites.
-                if second_result and not re.search(total, relation, re.I):
-                    continue
-                if (re.search(total, relation, re.I)
-                        or re.match(rf"\s+(?:{unit}|total)\b", after, re.I)):
-                    raise ValueError("Report the complete successful run")
-            elif second_result and (re.match(rf"\s+{unit}\b", between, re.I)
-                                    or re.search(r"\b(?:total|run|executed)\b", between, re.I)):
-                raise ValueError("Report the complete successful run")
+            amounts.append(int(match[0]))
+            # Distinct totals need distinct, explicitly successful suites,
+            # e.g. "12 tests passed and 9 checks succeeded".
+            independent &= bool(not label and re.match(rf"(?i)\s+{unit}\s+{SUCCESS}\b", after))
+        if 0 in amounts or (len(set(amounts)) > 1 and not independent):
+            raise ValueError("Report consistent totals, or describe separate runs in the testing section")
         if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)
                 or re.search(rf"(?i)\b(?:tests? run\s*:\s*0|passed\s+0|0\s+(?:{unit}|{SUCCESS}))\b", summary)):
             raise ValueError("Describe the complete successful result")
