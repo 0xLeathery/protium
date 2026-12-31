@@ -131,7 +131,9 @@ class DeliveryTests(unittest.TestCase):
         with patch.object(review, "check_links"), patch.object(review, "read_api", return_value=TARGET), \
                 patch.object(review, "closing_targets", return_value=set()):
             for pulls in ([invalid, valid], [valid, invalid]):
-                review.check(ISSUE, valid, pulls)
+                with patch("sys.stdout", new_callable=io.StringIO) as out:
+                    review.check(ISSUE, valid, pulls)
+                    self.assertIn("unconfirmed title reference", out.getvalue())
                 with self.assertRaisesRegex(ValueError, "title reference"):
                     review.check(BODY, invalid, pulls)
                 with self.assertRaisesRegex(ValueError, "title reference"):
@@ -225,6 +227,11 @@ class DeliveryTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 review.required("Verified: PASS - " + text, "Verified")
+        for text in ("12 tests executed, passed {}", "Tests run: 12, passed: {}",
+                     "Ran 12 tests in 400 ms, succeeded: {}", "12 tests, passed {}"):
+            review.required("Verified: " + text.format(12), "Verified")
+            with self.assertRaises(ValueError):
+                review.required("Verified: " + text.format(9), "Verified")
         for metric in ("400 milliseconds", "0.2 seconds", "3 VMs", "98 microseconds", "2.5 minutes"):
             review.required(f"Verified: 12 tests ran in {metric} with 12 passing", "Verified")
             with self.assertRaises(ValueError):

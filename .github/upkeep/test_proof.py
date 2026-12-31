@@ -1,4 +1,5 @@
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -32,6 +33,23 @@ class ReceiptTests(unittest.TestCase):
         git.return_value = "a"*40
         with self.assertRaises(ValueError):
             review.receipt("review", [row], self.env)
+
+    def test_refresh_before_pr_receipt(self):
+        event = self.output.with_name("event")
+        pr = dict(PR, state="open")
+        event.write_text(json.dumps(dict(pull_request=pr)))
+        env = dict(self.env, VERIFY_PR_EVENT="1", GITHUB_EVENT_PATH=str(event))
+        with patch.dict(os.environ, env, clear=True), patch("sys.argv", ["review.py", "--pr", "1"]), \
+                patch.object(review, "check"), patch("subprocess.check_output", return_value=json.dumps(pr)):
+            for delta in (dict(title="Edit"), dict(body="Edit"), dict(draft=True), dict(state="closed"),
+                          dict(base=dict(sha="c"*40)), dict(head=dict(sha="d"*40))):
+                with patch.object(review, "read_api", return_value=dict(pr, **delta)), \
+                        self.assertRaisesRegex(ValueError, "changed before"):
+                    review.main()
+                self.assertFalse(self.output.exists())
+            with patch.object(review, "read_api", return_value=pr), patch.object(review, "receipt") as emit:
+                review.main()
+                emit.assert_called_once()
 
     def test_rehearsal_does_not_emit_receipt(self):
         with patch.dict(os.environ, dict(self.env, PROTIUM_PROOF="audit"), clear=True), \

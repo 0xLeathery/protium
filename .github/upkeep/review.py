@@ -100,6 +100,20 @@ def required(body, name):
         # Bind a declared result to its total in either order. Compare adjacent
         # quantities rather than depending on a particular English sentence.
         unit = r"(?:tests?|checks?|cases?|assertions?)"
+        # Extract labelled quantities first. A timing, version or port cannot
+        # replace a test total. Recognise result labels in either direction.
+        labelled = re.findall(
+            rf"(?i)\b(?:{unit}\s+(?:run|executed|total)|(?:run|ran|executed|total)(?:\s+{unit})?)"
+            rf"\s*[:=]?\s*(\d+)\b|\b(\d+)\s+{unit}\s+(?:run|ran|executed|total)\b", summary)
+        totals = [int(left or right) for left, right in labelled]
+        successes = [int(n) for n in re.findall(
+            rf"(?i)\b(?:passed|succeeded|successful)\s*[:=]?\s*(\d+)\b(?!\.\d)", summary)]
+        if totals and successes and totals != successes:
+            raise ValueError("Report the complete successful run")
+        # Turn verb-first counters into count-first counters, without altering
+        # a separate completed suite followed by a comma or conjunction.
+        summary = re.sub(r"(?i)\b(passed|succeeded|successful)\s*[:=]?\s*(\d+)\b(?!\.\d)",
+                         r"\2 \1", summary)
         # Normalise passive constructions before interpreting quantities.
         # "9 were successful" and "9 tests have passed" are the same count.
         auxiliary = r"(?:were|was|are|is|have|has|had|been|all|also|only|actually|fully|reported|marked|as)"
@@ -233,6 +247,8 @@ def check(body, pr=None, pulls=None):
             )
         if key.startswith("#"):
             all_text = (other.get("title") or "") + "\n" + text
+            if not same and key[1:] in re.findall(LOCAL_ISSUE, other.get("title") or "", re.I):
+                advice.append(f"Review an unconfirmed title reference on PR #{other['number']}")
             if int(key[1:]) in mentioned_issues(text) or key[1:] in CLOSE_LOCAL.findall(all_text):
                 same = True
         if same:
@@ -427,7 +443,10 @@ def main():
                 raise ValueError("PR changed since the triggering event")
         check(pr["body"], pr)
         if os.getenv("VERIFY_PR_EVENT") == "1" and os.getenv("PROTIUM_PROOF") == "review":
-            receipt("review", [revision(pr)], os.environ)
+            current = read_api(f"pulls/{args.pr}")
+            if current["state"] != "open" or revision(current) != revision(pr):
+                raise ValueError("PR changed before the review receipt")
+            receipt("review", [revision(current)], os.environ)
         return
     pulls = list(open_pulls())
     threads = list(pages(THREADS, ("repository", "discussions")))
