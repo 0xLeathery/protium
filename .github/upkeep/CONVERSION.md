@@ -1,20 +1,8 @@
-# Keeping internal work in GitHub Projects
+# Keep community issues separate from internal planning
 
-Keep internal tasks as draft items for their entire lifecycle. Draft describes
-the GitHub item type. The Status field tracks progress through Done. The four
-boards are public, so exclude private data. Repository Issues remain available
-for community feedback.
-
-Search by the unique task key before adding a card. Keep the current conclusion,
-acceptance checks and next step at the top. Append dated findings, branches,
-commits and review links in the body. Preserve older evidence. Read back edits
-before handing over. The original repository issues remain closed as history
-after migration. Follow the project link for current work.
-
-Use `python3 -IB .github/upkeep/review.py --task G7` to obtain the exact URL for
-a card. Check the proposed PR description with `--prepare BODY_FILE` before
-opening it and use `--pr NUMBER` before merging. Verify the integrated change
-before marking the card Done.
+Track new internal work as public-safe draft items. Never convert them
+into repository issues. A card is optional for PR validation. Follow
+[the PR evidence instructions](../CONTRIBUTING.md#keep-projects-and-discussions-current).
 
 ## Legacy installations
 

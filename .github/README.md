@@ -111,16 +111,12 @@ Discussions and issues are public. [Check what you share](PRIVACY.md#what-to-che
 
 ## Follow development
 
-Our public GitHub Projects show what’s planned, in progress and waiting for verification.
+Follow [the roadmap](https://github.com/0xLeathery/protium/projects),
+[open reports](https://github.com/0xLeathery/protium/issues) and
+[pull requests](https://github.com/0xLeathery/protium/pulls).
+Proposals are ideas. Planned work has been accepted but has no promised release date.
 
-| Project | What to follow |
-| --- | --- |
-| [Graphics & Performance](https://github.com/users/0xLeathery/projects/6) | Shader compilation, memory use and frame timing |
-| [Compatibility & Testing](https://github.com/users/0xLeathery/projects/7) | Game tests, Mac configurations and regressions |
-| [Application & Privacy](https://github.com/users/0xLeathery/projects/8) | App settings, diagnostics and privacy controls |
-| [Releases](https://github.com/users/0xLeathery/projects/9) | Release checks, blockers and rollback plans |
-
-A task marked **Awaiting verification** still needs evidence. Check the
+A proposed fix still needs evidence. Check the
 [release notes](https://github.com/0xLeathery/protium/releases) to see what has shipped.
 
 ## Report a game
