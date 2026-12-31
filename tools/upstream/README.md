@@ -16,8 +16,9 @@ and JSON snapshots and a folder of Markdown evidence notes per run. Preserve tha
 directory for history. A note has one stable component name within a review.
 Each new snapshot keeps its own copy so earlier assessments remain readable.
 
-Use the existing project card for each component. Issue links are historical. Check its current status and
-the latest pins before adding dated results. Older snapshots can suggest work
+Check the [Protium roadmap](https://github.com/0xLeathery/protium/projects)
+for related work and verify current pins before adding dated results to a matching
+item. Issue links preserve earlier evidence. Older snapshots can suggest work
 already integrated. Keep historical reports unchanged and render copies in a
 separate directory. No issue or PR is created by this tool.
 

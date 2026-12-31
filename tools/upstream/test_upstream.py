@@ -114,6 +114,10 @@ class PreviewTests(unittest.TestCase):
                 self.assertNotIn("<script>bad()", html)
                 self.assertIn("&lt;script&gt;", html)
                 self.assertEqual(html.count("<article>"), 1)
+                for output in (html, Path(d, t, "fex.md").read_text()):
+                    self.assertNotIn("/projects/6", output)
+                    self.assertIn(render.ROADMAP, output)
+                    self.assertIn(render.task_url("fex"), output)
                 self.assertEqual(list(Path(d, t).glob("*.md")), [Path(d, t, "fex.md")])
                 self.assertIn("4f5a5c6dfa", Path(d, t, "fex.md").read_text())
             self.assertIn('data-change="Unchanged"', html)
@@ -202,8 +206,7 @@ class PreviewTests(unittest.TestCase):
 
 
 class ProjectLinks(unittest.TestCase):
-    def test_active_destinations_are_board_cards(self):
-        for component, key in (("fex", "G6"), ("wine", "G6"), ("dxmt", "G4"),
-                               ("vkd3d-proton", "G5"), ("mesa", "G3")):
-            self.assertEqual(render.card_url(component),
-                             "https://github.com/users/0xLeathery/projects/6?query=" + key)
+    def test_unified_roadmap_preserves_history(self):
+        self.assertEqual(render.ROADMAP, "https://github.com/0xLeathery/protium/projects")
+        for name in ("fex", "wine", "mesa", "vkd3d-proton", "dxmt"):
+            self.assertIn(name, render.TASKS)
