@@ -227,7 +227,8 @@ class DeliveryTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 review.required("Verified: PASS - " + text, "Verified")
-        for declaration in ("Tests run: 12, {} passed", "12/12 passed - Only {} passed",
+        review.required("Verified: 12 tests passed across 5 suites", "Verified")
+        for declaration in ("Run: 12, passed: {}", "Run: 12, {} passed", "Tests run: 12, {} passed", "12/12 passed - Only {} passed",
                             "Ran 12 tests, {} were successful", "{} passed, Tests run: 12",
                             "Tests executed = 12, succeeded = {}", "12/12 passed - {} of 12 passed"):
             review.required("Verified: PASS - " + declaration.format(12), "Verified")

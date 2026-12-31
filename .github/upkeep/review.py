@@ -109,9 +109,12 @@ def required(body, name):
             before, after = summary[:match.start()], summary[match.end():]
             # Identify the role of this quantity, not the conjunction used.
             label = re.search(
-                rf"(?i)(?:\b(?:{unit}(?:\s+(?:run|executed|total))?|ran|executed|total|"
+                rf"(?i)(?:\b(?:{unit}(?:\s+(?:run|executed|total))?|run|ran|executed|total|"
                 rf"passed|succeeded|successful|of|from|among)(?:\s+the)?\s*[:=]?\s*|/)$", before)
             subject = re.match(rf"(?i)\s+(?:{unit}|total|executed|run|{SUCCESS})\b", after)
+            if (re.search(r"(?i)\b(?:across|in|over)\s+$", before)
+                    and re.match(r"(?i)\s+suites?\b", after)):
+                continue
             if not (label or subject):
                 continue
             amounts.append(int(match[0]))
