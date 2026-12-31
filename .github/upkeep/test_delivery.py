@@ -225,6 +225,12 @@ class DeliveryTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 review.required("Verified: PASS - " + text, "Verified")
+        for metric in ("400 milliseconds", "0.2 seconds", "3 VMs", "98 microseconds", "2.5 minutes"):
+            review.required(f"Verified: 12 tests ran in {metric} with 12 passing", "Verified")
+            with self.assertRaises(ValueError):
+                review.required(f"Verified: 12 tests ran in {metric} with 9 passing", "Verified")
+        for prefix in ("Refs other/repo#2", "Issues https://github.com/ext/repo/issues/2"):
+            self.assertEqual(review.mentioned_issues(prefix + ", #121"), {121})
         for failure in ("Failure regression persists", "Tests passed but failure state persists",
                         "Tests passed but the error state is still present", "12 tests run in 4 seconds with only 9 passing"):
             with self.assertRaises(ValueError):

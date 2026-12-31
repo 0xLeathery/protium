@@ -106,9 +106,14 @@ def required(body, name):
         summary = re.sub(rf"(?i)\b(?:{auxiliary}\s+)+(?={SUCCESS}\b)", "", summary)
         result = rf"^\s+(?:{unit}\s+)?{SUCCESS}\b"
         total = r"(?:\b(?:from|of|among|across|total|overall)\b|/)"
-        # Durations and concurrency metrics cannot be total or success counts.
-        summary = re.sub(r"(?i)\b\d+(?:\.\d+)?\s*(?:ms|s|sec(?:onds?)?|minutes?|mins?|hours?|workers?|threads?|shards?)\b", "metric", summary)
-        quantities = list(re.finditer(r"\b\d+\b", summary))
+        # Select counts by their grammatical role. Other measurements (time,
+        # throughput, hardware, parallelism) do not break a total/result pair.
+        quantities = []
+        for match in re.finditer(r"\b\d+\b", summary):
+            before, after = summary[:match.start()], summary[match.end():]
+            if (re.match(rf"\s+(?:{unit}|total|executed|run|{SUCCESS})\b", after, re.I)
+                    or re.search(rf"(?:\b(?:of|from|among|total|{unit})(?:\s+the)?\s*:?\s*|/)$", before, re.I)):
+                quantities.append(match)
         for first, second in zip(quantities, quantities[1:]):
             if int(first[0]) == int(second[0]):
                 continue
@@ -118,8 +123,6 @@ def required(body, name):
             second_result = re.match(result, after, re.I)
             if completed:
                 relation = between[completed.end():]
-                if re.match(r"\s*(?:ms|s|sec(?:onds?)?|minutes?|mins?|hours?|workers?|threads?|shards?|suites?)\b", after, re.I):
-                    continue
                 # "12 tests passed and 9 checks passed" reports two suites.
                 if second_result and not re.search(total, relation, re.I):
                     continue
@@ -145,7 +148,7 @@ def required(body, name):
 
 LOCAL_ISSUE = r"(?:(?<![\w/])#|(?<![\w./-])0xLeathery/protium#|https://github\.com/0xLeathery/protium/issues/)(\d+)\b"
 REFERENCE_LINE = re.compile(
-    rf"^\s*(?:[-*]\s*)?(?:related(?: to)?|refs?|issues?|references?)\b(?:\s*:|\s+(?={LOCAL_ISSUE}))", re.I)
+    rf"^\s*(?:[-*]\s*)?(?:related(?: to)?|refs?|issues?|references?)\b(?:\s*:|\s+(?={LOCAL_ISSUE}|[\w.-]+/[\w.-]+#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\d+))", re.I)
 CLOSE_LOCAL = re.compile(
     r"\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))\s*:?\s*"
     r"(?:(?:0xLeathery/protium)?#|https://github\.com/0xLeathery/protium/issues/)(\d+)\b", re.I)
