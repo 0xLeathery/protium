@@ -51,6 +51,39 @@ class ReceiptTests(unittest.TestCase):
                 review.main()
                 emit.assert_called_once()
 
+    def test_mutable_evidence_rechecked_before_receipt(self):
+        event = self.output.with_name("event")
+        pr = dict(PR, state="open")
+        event.write_text(json.dumps(dict(pull_request=pr)))
+        env = dict(self.env, VERIFY_PR_EVENT="1", GITHUB_EVENT_PATH=str(event))
+        with patch.dict(os.environ, env, clear=True), patch("sys.argv", ["review.py", "--pr", "1"]), \
+                patch("subprocess.check_output", return_value=json.dumps(pr)), \
+                patch.object(review, "read_api", return_value=pr), patch.object(review, "receipt") as emit:
+            for reason in ("closed issue", "new duplicate", "new closing link"):
+                with patch.object(review, "check", side_effect=[[], ValueError(reason)]), \
+                        self.assertRaisesRegex(ValueError, reason):
+                    review.main()
+            emit.assert_not_called()
+
+    def test_refresh_competing_closing_reference_on_unchanged_head(self):
+        from test_delivery import ISSUE, TARGET, BODY
+        self.addCleanup(review.reference_inventory.cache_clear)
+        event = self.output.with_name("event")
+        pr = dict(PR, body=ISSUE, state="open", commits=1)
+        other = dict(PR, number=888, body=BODY)
+        event.write_text(json.dumps(dict(pull_request=pr)))
+        env = dict(self.env, VERIFY_PR_EVENT="1", GITHUB_EVENT_PATH=str(event))
+        linked = [dict(number=121, repository=dict(nameWithOwner=review.REPO))]
+        results = [([], ("First",)), ([], ("Own",)), (linked, ("First",))]
+        with patch.dict(os.environ, env, clear=True), patch("sys.argv", ["review.py", "--pr", "1"]), \
+                patch("subprocess.check_output", return_value=json.dumps(pr)), \
+                patch.object(review, "open_pulls", return_value=[pr, other]), \
+                patch.object(review, "read_api", side_effect=lambda path: TARGET if path == "issues/121" else pr), \
+                patch.object(review, "commit_evidence", side_effect=results), patch.object(review, "receipt") as emit:
+            with self.assertRaisesRegex(ValueError, "duplicate work with PR #888"):
+                review.main()
+            emit.assert_not_called()
+
     def test_rehearsal_does_not_emit_receipt(self):
         with patch.dict(os.environ, dict(self.env, PROTIUM_PROOF="audit"), clear=True), \
                 patch("sys.argv", ["review.py", "--pr", "1"]), patch.object(review, "check"), \

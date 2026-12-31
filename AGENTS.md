@@ -10,7 +10,7 @@ issues or import retired cards. Keep sensitive material private.
 Verify the acceptance criteria through the intended entry point. Do not open
 checkpoint or draft PRs. Reuse an existing PR for the same work, preserving
 review links and authorship. Split independently deliverable work.
-Check the exact description with `python3 -IB .github/upkeep/review.py --prepare BODY_FILE`
+Check the exact description with `python3 -IB .github/upkeep/review.py --prepare BODY_FILE --title "Proposed title"`
 and use `--pr NUMBER` before merging. A board outage cannot decide PR review.
 Stop on a failed check. Only the owner merges. Obtain permission for external
 writes and pushes. Never auto-close player reports.

@@ -24,6 +24,18 @@ class DeliveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 review.reference(ISSUE + "\n" + links)
 
+    def test_negated_outcomes_and_decimal_timings(self):
+        for term in ("passed", "passing", "succeeded", "succeeding", "successful",
+                     "successfully", "verified", "matched", "reached"):
+            for prefix in ("", "PASS - "):
+                for negative in ("have not", "never", "haven't yet", "have not been"):
+                    with self.subTest(term=term, negative=negative, prefix=prefix), self.assertRaises(ValueError):
+                        review.required(f"Verified: {prefix}Tests {negative} {term}", "Verified")
+        for duration in ("0.2 seconds", "0.05s", "1.25 ms", "0 milliseconds"):
+            review.required(f"Verified: 12 tests passed {duration} after startup", "Verified")
+            with self.assertRaises(ValueError):
+                review.required(f"Verified: 12 tests run, 8 passed in {duration}", "Verified")
+
     def test_ready(self):
         with patch.object(review, "read_api", return_value=TARGET):
             for body in (ISSUE, ISSUE.replace("#121", TARGET["html_url"]), BODY):
@@ -300,14 +312,18 @@ class DeliveryTests(unittest.TestCase):
 
     @patch.dict("os.environ", {}, clear=True)
     def test_audit_reports_pr_findings_before_followup_timeout(self):
-        with patch("sys.argv", ["review.py"]), patch.object(review, "open_pulls", return_value=[PR]), \
-                patch.object(review, "read_api", return_value=dict(PR, body="")), \
-                patch.object(review, "pages", return_value=[]), \
-                patch.object(review, "recent_work", side_effect=review.subprocess.TimeoutExpired("gh", 1)), \
-                patch("sys.stdout", new_callable=io.StringIO) as output, \
-                self.assertRaises(review.subprocess.TimeoutExpired):
-            review.main()
-        self.assertIn("PR #125 needs review", output.getvalue())
+        for failed, reason in (("pages", "Discussions"), ("recent_work", "recent work")):
+            with patch("sys.argv", ["review.py"]), patch.object(review, "open_pulls", return_value=[PR]), \
+                    patch.object(review, "read_api", return_value=dict(PR, body="")), \
+                    patch.object(review, "pages", return_value=[]) as threads, \
+                    patch.object(review, "recent_work", return_value=[]) as recent, \
+                    patch("sys.stdout", new_callable=io.StringIO) as output, \
+                    self.assertRaisesRegex(ValueError, "Incomplete audit coverage: " + reason):
+                (threads if failed == "pages" else recent).side_effect = review.subprocess.TimeoutExpired("gh", 1)
+                review.main()
+            self.assertIn("PR #125 needs review", output.getvalue())
+            threads.assert_called_once()
+            recent.assert_called_once()
 
     def test_wrong_target(self):
         for row in (dict(TARGET,state="closed"),dict(TARGET,pull_request={}),dict(TARGET,html_url="other")):

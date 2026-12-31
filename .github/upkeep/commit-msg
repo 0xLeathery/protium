@@ -2,4 +2,4 @@
 # Advisory only. Never run code from the current branch or contact GitHub.
 set -eu
 echo 'Protium: check evidence, existing PRs and Discussions. Reference reports without closing them.' >&2
-echo 'Before opening a PR run review.py --prepare BODY_FILE from the latest trusted upkeep tools.' >&2
+echo 'Before opening a PR run review.py --prepare BODY_FILE --title "Proposed title" from the latest trusted upkeep tools.' >&2

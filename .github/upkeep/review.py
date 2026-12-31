@@ -94,6 +94,11 @@ def required(body, name):
         if re.search(r"(?i)\bexit code\s+(?!0\b)", evidence):
             raise ValueError("Verification must finish successfully")
         summary = re.sub(r"(?i)\b(?:HTTP(?: status)?|macOS|exit code|port)\s+\d+\b", "value", evidence)
+        # Consume durations as complete measurements before interpreting
+        # integer counts, including zeroes and decimal fractions.
+        summary = re.sub(r"(?i)(?<![\w/])(?:\d+(?:\.\d+)?|\.\d+)\s*"
+                         r"(?:[µμunm]?s|(?:nano|micro|milli)?sec(?:ond)?s?|min(?:ute)?s?|hours?)\b",
+                         "duration", summary)
         for done, total in re.findall(r"(?i)\b(\d+)\s*(?:/|(?:out )?of)\s*(\d+)\b", summary):
             if not int(done) or int(done) != int(total):
                 raise ValueError("Report the complete successful run")
@@ -112,12 +117,6 @@ def required(body, name):
                 rf"(?i)(?:\b(?:{unit}(?:\s+(?:run|executed|total))?|run|ran|executed|total|"
                 rf"passed|succeeded|successful|of|from|among)(?:\s+the)?\s*[:=]?\s*|/)$", before)
             subject = re.match(rf"(?i)\s+(?:{unit}|total|executed|run|{SUCCESS})\b", after)
-            # A bare verb followed by a measured value describes the test
-            # timing, not another successful test. Explicit result labels and
-            # counts still participate in the consistency check.
-            if (not subject and label and label[0].strip().lower() in ("passed", "succeeded", "successful")
-                    and re.match(r"(?i)^\s*(?:[µμum]?s|(?:nano|micro|milli)?sec(?:ond)?s?|min(?:ute)?s?|hours?)\b", after)):
-                continue
             if (re.search(r"(?i)\b(?:across|in|over)\s+$", before)
                     and re.match(r"(?i)\s+suites?\b", after)):
                 continue
@@ -132,6 +131,10 @@ def required(body, name):
         if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)
                 or re.search(rf"(?i)\b(?:tests? run\s*:\s*0|passed\s+0|0\s+(?:{unit}|{SUCCESS}))\b", summary)):
             raise ValueError("Describe the complete successful result")
+        # Derive the negative check from the same outcome vocabulary.
+        if re.search(rf"(?i)\b(?:not|never|no|\w+n['’]t)\s+"
+                     rf"(?:(?:{auxiliary}|yet|really|quite)\s+)*{SUCCESS}\b", evidence):
+            raise ValueError("Resolve failed or pending verification")
         if re.search(r"(?i)\b(?:(?:tests?|suite|runner|checks?|verification) (?:all )?(?:crash(?:es|ed)?|broke|hangs?|hung|stalled|terminated|died)|"
                      r"(?:only|just|less than|fewer than|all but) (?:a )?(?:half|some|part|one|two|three|a few|most|several)|"
                      r"partial(?:ly)?|not all|not (?:completed|finished|started|run|executed|performed|tested|verified|successful|pass(?:ed)?)|"
@@ -179,7 +182,7 @@ def read_api(path):
         ["gh", "api", f"repos/{REPO}/{path}"], timeout=60))
 
 
-def check(body, pr=None, pulls=None, *, title=""):
+def check(body, pr=None, pulls=None, *, title="", report=True):
     body = visible(body)
     if pr and (pr["state"] != "open" or pr["draft"]):
         raise ValueError("Submit a verified, open non-draft PR")
@@ -245,8 +248,9 @@ def check(body, pr=None, pulls=None, *, title=""):
                 raise ValueError(f"Check duplicate work with PR #{other['number']}")
     if pr:
         check_links(pr)
-    for note in advice:
-        print(f"- Advice for PR #{pr['number']}: {note}" if pr else f"- Advice: {note}")
+    if report:
+        for note in advice:
+            print(f"- Advice for PR #{pr['number']}: {note}" if pr else f"- Advice: {note}")
     return advice
 
 
@@ -434,14 +438,17 @@ def main():
             current = read_api(f"pulls/{args.pr}")
             if current["state"] != "open" or revision(current) != revision(pr):
                 raise ValueError("PR changed before the review receipt")
-            receipt("review", [revision(current)], os.environ)
+            # Issue state, competing claims and closing links can change
+            # without a new commit. Refresh them before signing off, then
+            # bind the result to the same live metadata. Launch also rechecks.
+            reference_inventory.cache_clear()
+            check(current["body"], current, report=False)
+            final = read_api(f"pulls/{args.pr}")
+            if final["state"] != "open" or revision(final) != revision(current):
+                raise ValueError("PR changed before the review receipt")
+            receipt("review", [revision(final)], os.environ)
         return
     pulls = list(open_pulls())
-    threads = list(pages(THREADS, ("repository", "discussions")))
-    print(f"Reviewed {len(pulls)} PRs and {len(threads)} discussions.")
-    now = dt.datetime.now(dt.timezone.utc)
-    for note in review(threads):
-        print("- Advice: " + note)
     findings, scanned = [], []
     for pull in pulls:
         number = pull["number"]
@@ -458,8 +465,24 @@ def main():
             findings.append(f"PR #{number} needs review: {error}")
     for finding in findings:
         print("- " + finding)
-    for note in recent_work(now):
-        print("- " + note)
+    # Finish and display delivery findings even if a community API is down.
+    # Missing coverage is distinct from an advisory reminder. An incomplete
+    # scan cannot supply the full audit proof needed for launch.
+    incomplete = []
+    try:
+        threads = list(pages(THREADS, ("repository", "discussions")))
+        print(f"Reviewed {len(pulls)} PRs and {len(threads)} discussions.")
+        for note in review(threads):
+            print("- Advice: " + note)
+    except (subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        incomplete.append("Discussions")
+    try:
+        for note in recent_work(dt.datetime.now(dt.timezone.utc)):
+            print("- Advice: " + note)
+    except (subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        incomplete.append("recent work")
+    if incomplete:
+        raise ValueError("Incomplete audit coverage: " + ", ".join(incomplete))
     print("Review recent releases, game reports and implemented Ideas for follow-up.")
     if findings:
         print("Follow-up required. See the items above.")
