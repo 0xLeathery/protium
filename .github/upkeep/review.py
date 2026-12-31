@@ -84,6 +84,10 @@ def required(body, name):
                 raise ValueError("Report the complete successful run")
             evidence = evidence[counts.end():]
         evidence = re.sub(r"(?i)\b(?:zero|no|0|without)\s+(?:(?:tests?|checks?)\s+)?(?:errors?|failures?|failed|skipped)\b", "clean", evidence)
+        # A scenario name is not an adverse outcome. Keep any separate
+        # failure, error count, timeout or negative claim in the same field.
+        evidence = re.sub(r"(?i)\b(?:timeout|error|failure)[ -](?:handling|recovery|reporting|simulation|injection|path|message|dialog|state|case|scenario|regression|fallback)\b",
+                          "scenario", evidence)
         if re.search(r"(?i)\bexit code\s+(?!0\b)", evidence):
             raise ValueError("Verification must finish successfully")
         summary = re.sub(r"(?i)\b(?:HTTP(?: status)?|macOS|exit code|port)\s+\d+\b", "value", evidence)
@@ -93,6 +97,10 @@ def required(body, name):
         # Bind a declared result to its total in either order. Compare adjacent
         # quantities rather than depending on a particular English sentence.
         unit = r"(?:tests?|checks?|cases?|assertions?)"
+        # Normalise passive constructions before interpreting quantities.
+        # "9 were successful" and "9 tests have passed" are the same count.
+        auxiliary = r"(?:were|was|are|is|have|has|had|been|all|also|only|actually|fully|reported|marked|as)"
+        summary = re.sub(rf"(?i)\b(?:{auxiliary}\s+)+(?={SUCCESS}\b)", "", summary)
         result = rf"^\s+(?:{unit}\s+)?{SUCCESS}\b"
         total = r"(?:\b(?:from|of|among|across|total|overall)\b|/)"
         quantities = list(re.finditer(r"\b\d+\b", summary))
@@ -122,7 +130,7 @@ def required(body, name):
         if re.search(r"(?i)\b(?:(?:tests?|suite|runner|checks?|verification) (?:all )?(?:crash(?:es|ed)?|broke|hangs?|hung|stalled|terminated|died)|"
                      r"(?:only|just|less than|fewer than|all but) (?:a )?(?:half|some|part|one|two|three|a few|most|several)|"
                      r"partial(?:ly)?|not all|not (?:completed|finished|started|run|executed|performed|tested|verified|successful|pass(?:ed)?)|"
-                     r"(?:did not|didn.t|could not|couldn.t) (?:pass|run|succeed|complete|execute|start|finish)|never (?:passed|succeeded|finished|completed|ran|executed|performed|started|run|tested)|(?:no|zero) (?:tests?|checks?|assertions?|cases?|suites?)|zero of|none of|timed out|timeouts?|"
+                     r"(?:did not|didn.t|could not|couldn.t) (?:pass|run|succeed|complete|execute|start|finish)|never (?:successful|passed|succeeded|finished|completed|ran|executed|performed|started|run|tested)|(?:no|zero) (?:tests?|checks?|assertions?|cases?|suites?)|zero of|none of|timed out|timeouts?|"
                      r"(?:regression|problem|defect|failure|bug|crash) (?:still )?(?:persists?|present)|still broken|regressed|aborted|cancell?ed|"
                      r"errors?|fail(?:s|ed|ing|ures?)?|untested|skipped|unsuccessful|unverified|"
                      r"pending|incomplete|inconclusive)\b", evidence):
@@ -148,7 +156,7 @@ def reference(body):
         raise ValueError("Supply one Issue or Justification")
     if choices[0] == "Justification":
         reason = required(body, "Justification")
-        if re.search(LOCAL_ISSUE, body, re.I):
+        if re.search(LOCAL_ISSUE, reason, re.I) or mentioned_issues(body):
             raise ValueError("Use Issue for linked work or describe a standalone rationale")
         return " ".join(re.findall(r"\w+", reason.casefold()))
     link = field(body, "Issue")

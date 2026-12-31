@@ -96,6 +96,11 @@ class DeliveryTests(unittest.TestCase):
                     review.required("Verified: " + result, "Verified")
         for metric in ("in 4 seconds", "across 3 shards", "in 2 minutes", "on macOS 15.5"):
             review.required(f"Verified: 12 tests passed {metric}", "Verified")
+        for outcome in ("were successful", "have passed", "tests were marked as successful", "actually succeeded"):
+            for prefix in ("", "PASS - "):
+                review.required(f"Verified: {prefix}12 tests ran, 12 {outcome}", "Verified")
+                with self.assertRaises(ValueError):
+                    review.required(f"Verified: {prefix}12 tests ran, 9 {outcome}", "Verified")
         for relation in ("from", "of", "of the", "out of", "from a total of", "among", "against", "across"):
             review.required(f"Verified: 12 tests passed {relation} 12 tests", "Verified")
             with self.assertRaises(ValueError):
@@ -220,6 +225,12 @@ class DeliveryTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 review.required("Verified: PASS - " + text, "Verified")
+        for subject in ("timeout handling", "error recovery", "failure injection"):
+            review.required(f"Verified: {subject} tests passed", "Verified")
+            for adverse in ("timed out", "reported 2 errors", "failed", "were never successful"):
+                with self.assertRaises(ValueError):
+                    review.required(f"Verified: PASS - {subject} tests {adverse}", "Verified")
+        self.assertEqual(review.reference(BODY + "\nUnlike #123 this affects the updater."), review.reference(BODY))
         review.required("Verified: PASS - All tests passed without errors", "Verified")
         review.required("Verified: PASS - Response returned HTTP 200", "Verified")
         review.required("Verified: PASS - Setup succeeded, no tests failed", "Verified")

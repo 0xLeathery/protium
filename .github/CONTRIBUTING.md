@@ -187,7 +187,7 @@ Use the same issue in the title and body. Check the title and final merge messag
 for closing keywords. A standalone change must not claim an issue in the title.
 For an issue-backed change, the Issue field, title and explicit reference lines
 declare ownership. A comparison to another bug in explanatory prose is contextual.
-A standalone rationale must not claim a local issue. External repositories have
+For a standalone change, keep local issue references out of the rationale, title and explicit reference lines. External repositories have
 their own numbering. The reviewer checks the meaning of all references.
 
 Choose one Discussions decision.
