@@ -92,7 +92,7 @@ def required(body, name):
         # A passing test harness cannot override an observed product crash.
         # Scenario names such as "app crash recovery" are not outcomes.
         if re.search(r"(?i)\b(?:app(?:lication)?|game|launcher|Protium)\s+"
-                     r"(?:(?:also|still|then|has|had|itself)\s+)*(?:crashed|crashes)\b", evidence):
+                     r"(?:(?:also|still|then|has|had|itself|[a-z]+ly)\s+)*(?:crashed|crashes)\b", evidence):
             raise ValueError("Resolve the observed application crash")
         counts = re.match(r"([1-9]\d*)/([1-9]\d*) passed - ", evidence)
         if counts:
@@ -129,6 +129,7 @@ def required(body, name):
         amounts = {}
         if counts:
             amounts["test"] = {int(counts[1])}
+        named_totals = {}
         independent = not counts
         for match in re.finditer(r"\b\d+\b", summary):
             before, after = summary[:match.start()], summary[match.end():]
@@ -146,6 +147,10 @@ def required(body, name):
             if not named and label:
                 named = re.match(rf"(?i)({unit})\b", label[0])
             kind = named[1].lower().removesuffix("s") if named else None
+            # Only different labels can establish independent successful groups.
+            # Two claims about the same group still need one consistent total.
+            if kind:
+                named_totals.setdefault(kind, set()).add(int(match[0]))
             if kind in ("test", "case", "spec", "check"):
                 kind = "test"
             amounts.setdefault(kind, set()).add(int(match[0]))
@@ -157,6 +162,7 @@ def required(body, name):
         primary = "test" if "test" in amounts else next((k for k in amounts if k), None)
         if primary and None in amounts:
             amounts[primary].update(amounts.pop(None))
+        independent &= all(len(values) == 1 for values in named_totals.values())
         if any(0 in values or (len(values) > 1 and not independent) for values in amounts.values()):
             raise ValueError("Report consistent totals, or describe separate runs in the testing section")
         if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)

@@ -70,7 +70,19 @@ class DeliveryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     review.required(f"Verified: {counts} with {n} passing", "Verified")
 
+    def test_conflicting_pass_counts_within_one_unit(self):
+        for unit in ("tests", "assertions", "checks"):
+            for prefix in ("", "PASS - "):
+                with self.subTest(unit=unit, prefix=prefix), self.assertRaises(ValueError):
+                    review.required(f"Verified: {prefix}12 {unit} passed but only 9 {unit} passed", "Verified")
+        review.required("Verified: 12 tests passed and 9 checks passed", "Verified")
+        review.required("Verified: 12 tests passed and 120 assertions passed", "Verified")
+
     def test_application_crash_overrides_success(self):
+        for prefix in ("", "PASS - "):
+            with self.subTest(prefix=prefix), self.assertRaises(ValueError):
+                review.required(f"Verified: {prefix}12 tests passed but the application unexpectedly crashed", "Verified")
+            review.required(f"Verified: {prefix}12 tests passed and the game never crashed", "Verified")
         for observation in ("12 tests passed but the application crashed",
                             "Tests passed, the app still crashes", "Game crashed after tests passed"):
             with self.assertRaises(ValueError):
