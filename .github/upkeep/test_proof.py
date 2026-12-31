@@ -25,6 +25,8 @@ class ReceiptTests(unittest.TestCase):
             review.receipt("review", [review.revision(pr)], self.env)
         review.receipt("review", [row], dict(self.env, GITHUB_RUN_ATTEMPT="2"))
         self.assertEqual(len(set(self.output.read_text().splitlines())), 5)
+        for line in self.output.read_text().splitlines():
+            self.assertRegex(line, r"^receipt=review-1-[a-f0-9]{64}$")
         with self.assertRaises(ValueError):
             review.receipt("review", [row], dict(self.env, GITHUB_WORKFLOW_SHA="d"*40))
         git.return_value = "a"*40

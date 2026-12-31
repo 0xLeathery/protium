@@ -84,9 +84,12 @@ def required(body, name):
                 raise ValueError("Report the complete successful run")
             evidence = evidence[counts.end():]
         evidence = re.sub(r"(?i)\b(?:zero|no|0|without)\s+(?:(?:tests?|checks?)\s+)?(?:errors?|failures?|failed|skipped)\b", "clean", evidence)
+        if re.search(r"(?i)\b(?:error|failure|timeout|regression|defect|bug|crash)\b[^.;\n]*\b(?:persists?|still present|unresolved)\b", evidence):
+            raise ValueError("Resolve outstanding verification failures")
         # A scenario name is not an adverse outcome. Keep any separate
         # failure, error count, timeout or negative claim in the same field.
-        evidence = re.sub(r"(?i)\b(?:timeout|error|failure)[ -](?:handling|recovery|reporting|simulation|injection|path|message|dialog|state|case|scenario|regression|fallback)\b",
+        evidence = re.sub(r"(?i)\b(?:timeout|error|failure)[ -](?:handling|recovery|reporting|simulation|injection|path|message|dialog|state|case|scenario|regression|fallback)\b"
+                          rf"(?=\s+(?:(?:tests?|checks?|cases?|scenarios?|suite)\b|{SUCCESS}\b))",
                           "scenario", evidence)
         if re.search(r"(?i)\bexit code\s+(?!0\b)", evidence):
             raise ValueError("Verification must finish successfully")
@@ -103,6 +106,8 @@ def required(body, name):
         summary = re.sub(rf"(?i)\b(?:{auxiliary}\s+)+(?={SUCCESS}\b)", "", summary)
         result = rf"^\s+(?:{unit}\s+)?{SUCCESS}\b"
         total = r"(?:\b(?:from|of|among|across|total|overall)\b|/)"
+        # Durations and concurrency metrics cannot be total or success counts.
+        summary = re.sub(r"(?i)\b\d+(?:\.\d+)?\s*(?:ms|s|sec(?:onds?)?|minutes?|mins?|hours?|workers?|threads?|shards?)\b", "metric", summary)
         quantities = list(re.finditer(r"\b\d+\b", summary))
         for first, second in zip(quantities, quantities[1:]):
             if int(first[0]) == int(second[0]):
@@ -138,8 +143,9 @@ def required(body, name):
     return value
 
 
-REFERENCE_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:related(?: to)?|refs?|issues?|references?)\b", re.I)
 LOCAL_ISSUE = r"(?:(?<![\w/])#|(?<![\w./-])0xLeathery/protium#|https://github\.com/0xLeathery/protium/issues/)(\d+)\b"
+REFERENCE_LINE = re.compile(
+    rf"^\s*(?:[-*]\s*)?(?:related(?: to)?|refs?|issues?|references?)\b(?:\s*:|\s+(?={LOCAL_ISSUE}))", re.I)
 CLOSE_LOCAL = re.compile(
     r"\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))\s*:?\s*"
     r"(?:(?:0xLeathery/protium)?#|https://github\.com/0xLeathery/protium/issues/)(\d+)\b", re.I)

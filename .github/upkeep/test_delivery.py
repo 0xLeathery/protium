@@ -225,6 +225,13 @@ class DeliveryTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 review.required("Verified: PASS - " + text, "Verified")
+        for failure in ("Failure regression persists", "Tests passed but failure state persists",
+                        "Tests passed but the error state is still present", "12 tests run in 4 seconds with only 9 passing"):
+            with self.assertRaises(ValueError):
+                review.required("Verified: PASS - " + failure, "Verified")
+        review.required("Verified: 12 tests run in 4 seconds with all 12 passing", "Verified")
+        for comparison in ("Issue tracking differs from #123", "Related history is available on #123"):
+            self.assertEqual(review.reference(BODY + "\n" + comparison), review.reference(BODY))
         for subject in ("timeout handling", "error recovery", "failure injection"):
             review.required(f"Verified: {subject} tests passed", "Verified")
             for adverse in ("timed out", "reported 2 errors", "failed", "were never successful"):
