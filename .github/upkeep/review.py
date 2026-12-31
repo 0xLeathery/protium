@@ -90,20 +90,29 @@ def required(body, name):
         for done, total in re.findall(r"(?i)\b(\d+)\s*(?:/|(?:out )?of)\s*(\d+)\b", summary):
             if not int(done) or int(done) != int(total):
                 raise ValueError("Report the complete successful run")
-        # Compare neighbouring counts, irrespective of the connecting prose.
-        # A completed outcome ends the clause, so separate suites may differ.
-        quantities = list(re.finditer(r"\b\d+\b", summary))
+        # Bind a declared result to its total in either order. Compare adjacent
+        # quantities rather than depending on a particular English sentence.
         unit = r"(?:tests?|checks?|cases?|assertions?)"
+        result = rf"^\s+(?:{unit}\s+)?{SUCCESS}\b"
+        total = r"(?:\b(?:from|of|among|across|total|overall|against|in)\b|/)"
+        quantities = list(re.finditer(r"\b\d+\b", summary))
         for first, second in zip(quantities, quantities[1:]):
+            if int(first[0]) == int(second[0]):
+                continue
             between = summary[first.end():second.start()]
             after = summary[second.end():]
-            if (re.match(r"\s+" + unit + r"\b", between, re.I)
-                    and not re.search(rf"\b{SUCCESS}\b", between, re.I)
-                    and re.match(r"\s+(?:" + unit + rf"\s+)?{SUCCESS}\b", after, re.I)
-                    and int(first[0]) != int(second[0])):
-                raise ValueError("Report the complete successful run")
-        for passed, total in re.findall(rf"(?i)\b(\d+)\s+(?:{unit}\s+)?{SUCCESS}\s+(?:out\s+)?of\s+(\d+)\b", summary):
-            if int(total) != int(passed):
+            completed = re.match(result, between, re.I)
+            second_result = re.match(result, after, re.I)
+            if completed:
+                relation = between[completed.end():]
+                # "12 tests passed and 9 checks passed" reports two suites.
+                if second_result and not re.search(total, relation, re.I):
+                    continue
+                if (re.search(total, relation, re.I)
+                        or re.match(rf"\s+(?:{unit}|total)\b", after, re.I)):
+                    raise ValueError("Report the complete successful run")
+            elif second_result and (re.match(rf"\s+{unit}\b", between, re.I)
+                                    or re.search(r"\b(?:total|run|executed)\b", between, re.I)):
                 raise ValueError("Report the complete successful run")
         if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)
                 or re.search(rf"(?i)\b(?:tests? run\s*:\s*0|passed\s+0|0\s+(?:{unit}|{SUCCESS}))\b", summary)):

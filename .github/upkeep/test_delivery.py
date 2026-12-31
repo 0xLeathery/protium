@@ -94,6 +94,11 @@ class DeliveryTests(unittest.TestCase):
             for result in (f"12 tests with only 9 {outcome}", f"9 {outcome} of 12", f"0 {outcome} in the suite"):
                 with self.assertRaises(ValueError):
                     review.required("Verified: " + result, "Verified")
+        for relation in ("from", "of", "of the", "out of", "from a total of", "among", "against", "across"):
+            review.required(f"Verified: 12 tests passed {relation} 12 tests", "Verified")
+            with self.assertRaises(ValueError):
+                review.required(f"Verified: 9 tests passed {relation} 12 tests", "Verified")
+        review.required("Verified: 12 tests passed and 9 checks succeeded", "Verified")
         for sep in (" ran and ", " completed but only ", " were performed, of which ", ", ", "; ", ": ", " run, ", " — ", " total, "):
             for prefix in ("", "PASS - "):
                 review.required(f"Verified: {prefix}12 tests{sep}12 passed", "Verified")

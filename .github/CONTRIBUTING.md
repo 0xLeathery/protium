@@ -185,6 +185,11 @@ Discussions: None - Internal validation changes only
 Status, Discussions follow-up and formatting are advisory. Keep any promised replies.
 Use the same issue in the title and body. Check the title and final merge message
 for closing keywords. A standalone change must not claim an issue in the title.
+For an issue-backed change, the Issue field, title and explicit reference lines
+declare ownership. A comparison to another bug in explanatory prose is contextual.
+A standalone rationale must not claim a local issue. External repositories have
+their own numbering. The reviewer checks the meaning of all references.
+
 Choose one Discussions decision.
 
 - `Discussions: Roundup` includes the title and PR link in the weekly General post.
@@ -217,6 +222,11 @@ attempt or to its own GitHub check page. A failed or interrupted
 run can leave a pending result. Fix the cause and rerun the PR workflow.
 Only rerun a PR review if its title, body, head and base still match the event.
 After an edit, use the review triggered by the latest PR event.
+The workflow publishes its receipt in the job name. The separate rollout
+verifier recomputes the digest from the live inputs and checks the GitHub run,
+attempt, jobs and linked evidence before activation. A job name alone cannot
+authorise rollout.
+
 Draft PRs remain in the weekly inventory. A draft cannot supply completed
 delivery evidence or count as a successful live example. The full audit
 reports unfinished submissions and withholds readiness until they qualify.
