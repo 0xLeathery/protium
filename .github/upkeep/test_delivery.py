@@ -86,12 +86,14 @@ class DeliveryTests(unittest.TestCase):
         return json.dumps(dict(data=dict(repository=dict(pullRequest=row))))
 
     def test_extra_title_positions_and_success_phrases(self):
+        self.assertEqual(review.reference(BODY + "\nSee other/repo#42"), review.reference(BODY))
+        review.required("Verified: 12 passed of 12 tests", "Verified")
         for title in ("#121 Improve startup", "Improve startup (#121)"):
             with self.assertRaisesRegex(ValueError, "title reference"):
                 review.check(BODY, dict(PR, title=title), [])
         for prefix in ("", "PASS - "):
             review.required("Verified: " + prefix + "Steam launched successfully and reached the main menu", "Verified")
-            for result in ("0 passed in unit suite", "12 tests run, only 9 passed"):
+            for result in ("0 passed in unit suite", "12 tests run, only 9 passed", "9 passed of 12 tests"):
                 with self.assertRaises(ValueError):
                     review.required("Verified: " + prefix + result, "Verified")
 

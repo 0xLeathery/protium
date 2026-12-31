@@ -91,7 +91,7 @@ def required(body, name):
                 r"(?i)\b(\d+)\s+(?:tests?|checks?)\s+(?:run\b)?\s*[,;]?\s*(?:with\s+)?(?:only\s+)?(\d+)\s+pass(?:ing|ed)\b", summary):
             if int(total) != int(passed):
                 raise ValueError("Report the complete successful run")
-        for passed, total in re.findall(r"(?i)\b(\d+)\s+(?:tests?\s+)?passed\s+out\s+of\s+(\d+)\b", summary):
+        for passed, total in re.findall(r"(?i)\b(\d+)\s+(?:tests?\s+)?passed\s+(?:out\s+)?of\s+(\d+)\b", summary):
             if int(total) != int(passed):
                 raise ValueError("Report the complete successful run")
         if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)
@@ -126,7 +126,7 @@ def reference(body):
         raise ValueError("Supply one Issue or Justification")
     if choices[0] == "Justification":
         reason = required(body, "Justification")
-        if re.search(r"(?i)(?:https://github\.com/0xLeathery/protium/issues/\d+|#\d+)", body):
+        if re.search(LOCAL_ISSUE, body, re.I):
             raise ValueError("Use Issue for linked work or describe a standalone rationale")
         return " ".join(re.findall(r"\w+", reason.casefold()))
     link = field(body, "Issue")

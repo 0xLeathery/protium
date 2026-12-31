@@ -69,7 +69,7 @@ def decision(pr):
     body = re.sub(r"<!--.*?(?:-->|$)", "", pr["body"], flags=re.S)
     values = re.findall(r"^Discussions:([^\n]*)", body, re.M)
     value = values[0].strip() if len(values) == 1 else ""
-    if (value == "Roundup" or re.fullmatch(r"(?:None|Planned) - \S.{8,}\S", value)
+    if (value == "Roundup" or re.fullmatch(r"(?:None - \S.{8,}\S|Planned - \S.*)", value)
             or re.fullmatch(re.escape(ROOT) + r"/discussions/[1-9]\d*(?:#discussioncomment-\d+)?", value)):
         return value
     return ""

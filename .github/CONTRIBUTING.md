@@ -211,8 +211,9 @@ differently. Keep the original PR and preserve outstanding review links.
 
 For each pull request, the trusted base workflow publishes a commit status
 and a native check named `project-review` on the same head commit. Check
-both results before merging. Confirm that GitHub Actions owns the check
-and that its link opens the current review attempt. A failed or interrupted
+both results before merging. Confirm that GitHub Actions owns the check.
+The status links to the current review attempt. The check can link to that
+attempt or to its own GitHub check page. A failed or interrupted
 run can leave a pending result. Fix the cause and rerun the PR workflow.
 Only rerun a PR review if its title, body, head and base still match the event.
 After an edit, use the review triggered by the latest PR event.
