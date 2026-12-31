@@ -88,10 +88,10 @@ def required(body, name):
             if not int(done) or int(done) != int(total):
                 raise ValueError("Report the complete successful run")
         for total, passed in re.findall(
-                r"(?i)\b(\d+)\s+(?:tests?|checks?)\s+(?:run\b)?\s*[,;]?\s*(?:with\s+)?(?:only\s+)?(\d+)\s+pass(?:ing|ed)\b", summary):
+                r"(?i)\b(\d+)\s+(?:tests?|checks?|cases?)\b(?:\s+(?:run|ran|executed|total))?[\s,;:–—-]+(?:with\s+)?(?:only\s+)?(\d+)\s+(?:(?:tests?|checks?|cases?)\s+)?pass(?:ing|ed)\b", summary):
             if int(total) != int(passed):
                 raise ValueError("Report the complete successful run")
-        for passed, total in re.findall(r"(?i)\b(\d+)\s+(?:tests?\s+)?passed\s+(?:out\s+)?of\s+(\d+)\b", summary):
+        for passed, total in re.findall(r"(?i)\b(\d+)\s+(?:(?:tests?|checks?|cases?)\s+)?passed\s+(?:out\s+)?of\s+(\d+)\b", summary):
             if int(total) != int(passed):
                 raise ValueError("Report the complete successful run")
         if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)
@@ -109,7 +109,7 @@ def required(body, name):
 
 
 REFERENCE_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:related(?: to)?|refs?|issues?|references?)\b", re.I)
-LOCAL_ISSUE = r"(?:(?<![\w/])#|0xLeathery/protium#|https://github\.com/0xLeathery/protium/issues/)(\d+)\b"
+LOCAL_ISSUE = r"(?:(?<![\w/])#|(?<![\w./-])0xLeathery/protium#|https://github\.com/0xLeathery/protium/issues/)(\d+)\b"
 CLOSE_LOCAL = re.compile(
     r"\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))\s*:?\s*"
     r"(?:(?:0xLeathery/protium)?#|https://github\.com/0xLeathery/protium/issues/)(\d+)\b", re.I)

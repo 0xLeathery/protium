@@ -88,6 +88,16 @@ class DeliveryTests(unittest.TestCase):
     def test_extra_title_positions_and_success_phrases(self):
         self.assertEqual(review.reference(BODY + "\nSee other/repo#42"), review.reference(BODY))
         review.required("Verified: 12 passed of 12 tests", "Verified")
+        for sep in (", ", "; ", ": ", " run, ", " — ", " total, "):
+            for prefix in ("", "PASS - "):
+                review.required(f"Verified: {prefix}12 tests{sep}12 passed", "Verified")
+                with self.assertRaises(ValueError):
+                    review.required(f"Verified: {prefix}12 tests{sep}9 passed", "Verified")
+        for external in ("not0xLeathery/protium#121", "not-0xLeathery/protium#121"):
+            self.assertEqual(review.reference(BODY + "\nRefs: " + external), review.reference(BODY))
+            self.assertFalse(review.mentioned_issues("Refs: " + external))
+            with patch.object(review, "check_links"):
+                review.check(BODY, dict(PR, title=external), [])
         for title in ("#121 Improve startup", "Improve startup (#121)"):
             with self.assertRaisesRegex(ValueError, "title reference"):
                 review.check(BODY, dict(PR, title=title), [])

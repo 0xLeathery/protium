@@ -217,6 +217,9 @@ attempt or to its own GitHub check page. A failed or interrupted
 run can leave a pending result. Fix the cause and rerun the PR workflow.
 Only rerun a PR review if its title, body, head and base still match the event.
 After an edit, use the review triggered by the latest PR event.
+Draft PRs remain in the weekly inventory. A draft cannot supply completed
+delivery evidence or count as a successful live example. The full audit
+reports unfinished submissions and withholds readiness until they qualify.
 Manual rehearsals and weekly audits run on `macos-port` without publishing either result.
 The first PR that changes this workflow still runs the old base version.
 Verify both results on the next eligible PR after the change merges.

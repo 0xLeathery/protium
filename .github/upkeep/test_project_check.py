@@ -169,6 +169,7 @@ class ProjectCheck(unittest.TestCase):
         self.assertIn("steps.delivery.outcome != 'success' || cancelled()", review)
         self.assertIn("if: always() && (job.status != 'success'", review)
         self.assertIn("-f state=failure", review)
+        self.assertEqual(review.count('/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --silent'), 2)
         steps = ["-f state=pending", "actions/checkout", "project_check.py start", "unittest discover",
                  'review.py --pr "$PR"', "project_check.py finish", "-f state=failure"]
         self.assertEqual([review.index(s) for s in steps], sorted(review.index(s) for s in steps))
