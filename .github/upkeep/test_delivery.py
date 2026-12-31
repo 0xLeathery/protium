@@ -29,6 +29,14 @@ class DeliveryTests(unittest.TestCase):
             for body in (ISSUE, ISSUE.replace("#121", TARGET["html_url"]), BODY):
                 review.check(body.replace("\n", "\r\n"), pulls=[])
 
+    @patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}, clear=True)
+    def test_actions_requires_read_access_before_api_calls(self):
+        with patch("sys.argv", ["review.py"]), patch("subprocess.check_output") as gh:
+            with self.assertRaisesRegex(ValueError, "Missing GitHub read access"):
+                review.main()
+            gh.assert_not_called()
+
+    @patch.dict("os.environ", {}, clear=True)
     def test_preflight(self):
         with patch("sys.argv", ["review.py", "--prepare", "-"]), patch("sys.stdin", io.StringIO(BODY)), \
                 patch.object(review, "open_pulls", return_value=[]):
@@ -133,6 +141,7 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.reference(BODY + "\nRelated to #121")
 
+    @patch.dict("os.environ", {"GITHUB_ACTIONS": "true", "GH_TOKEN": "fixture"}, clear=True)
     def test_audit_continues_after_failure(self):
         with patch("sys.argv", ["review.py"]), patch.object(review, "open_pulls", return_value=[PR,dict(PR,number=126)]), \
                 patch.object(review,"read_api",side_effect=[review.subprocess.TimeoutExpired("gh",1),dict(PR,body="")]), \
@@ -176,6 +185,7 @@ class DeliveryTests(unittest.TestCase):
                 patch("subprocess.check_output",return_value=json.dumps(PR)),self.assertRaisesRegex(ValueError,"head changed"):
             review.main()
 
+    @patch.dict("os.environ", {"GITHUB_ACTIONS": "true", "GH_TOKEN": "fixture"}, clear=True)
     def test_weekly_reports_bad_body(self):
         with patch("sys.argv",["review.py"]),patch.object(review,"open_pulls",return_value=[PR]), \
                 patch.object(review,"read_api",return_value=dict(PR,body="")),patch.object(review,"pages",return_value=[]), \
