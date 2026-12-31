@@ -50,7 +50,7 @@ same scene. Leave options that don't help at their defaults.
 
 | Option | Effect |
 | --- | --- |
-| **Write a detailed log at its next start** | Adds exception and process details to one launch. Use **Show its log** afterward. |
+| **Game log** | **Normal** is the default. **Debug — next attempt** adds exception and process details once, even if startup fails. **Debug — until turned off** repeats this for this game until you choose **Normal**. Debug can slow play and write larger logs. |
 | **Have its threads wait for each other the older, slower way** | Disables fast synchronization for this game. Try it for hangs. |
 | **Translate its code afresh at every start** | Stops reusing FEX's translated code. Loading may take longer. |
 | **Do its older kind of maths the quicker, less exact way** | Uses lower precision for x87 calculations. *The Red Solstice* loaded faster with this and the newer OpenGL option. Undo it if visuals or gameplay change. |

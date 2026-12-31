@@ -72,7 +72,7 @@
     macos/steamplay game <app id> [set <name> <value> | reset | --json | --env]
                                       one game's own settings, which the app's Games page
                                       writes: overlay, hud, opengl, controller, fsync, fexcache,
-                                      tso, x87, debuglog, and extra (NAME=value lines); "default" as the
+                                      tso, x87, debuglog (once or always), and extra (NAME=value lines); "default" as the
                                       value takes one out. --env is what steamplay-run.sh reads
     macos/steamplay game <app id> fresh
                                       a new Windows folder (prefix) at the game's next start;
@@ -4056,7 +4056,7 @@ GAME_CHOICES = {
     # "none" is steamplay-run.sh's default since 2026-12-02, kept so that a game set to it stays valid
     "tso": {v: [("FEX_HARDWARE_TSO_OFF", v)] for v in ("all", "syscall", "unix", "none")},
     "x87": {"fast": [("FEX_X87REDUCEDPRECISION", "1")]},
-    "debuglog": {"once": [("WINEDEBUG", DETAILED_LOG)]},
+    "debuglog": {mode: [("WINEDEBUG", DETAILED_LOG)] for mode in ("once", "always")},
 }
 GAME_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)")
 
@@ -4139,27 +4139,54 @@ def game_exports(appid, settings=None):
     return out + [tuple(line.split("=", 1)) for line in mine.get("extra", [])]
 
 
+@contextlib.contextmanager
+def game_settings_lock():
+    # The settings file itself is replaced on each write. Keep the lock on a
+    # stable sibling so edits and launches for different games serialize too.
+    os.makedirs(os.path.dirname(GAME_SETTINGS), exist_ok=True)
+    with open(GAME_SETTINGS + '.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def launch_options(appid, recovery):
+    _, mine = launch_settings(appid)
+    if mine.get('debuglog') != 'once':
+        return mine
+    if recovery:
+        return {k: v for k, v in mine.items() if k != 'debuglog'}
+    # Only a pending one-shot needs the writer lock. Recheck after waiting,
+    # and commit the claim before emitting any detailed settings.
+    with game_settings_lock():
+        saved, mine = launch_settings(appid)
+        if mine.get('debuglog') == 'once':
+            saved[str(appid)] = {k: v for k, v in mine.items() if k != 'debuglog'}
+            if not saved[str(appid)]:
+                del saved[str(appid)]
+            write_file(GAME_SETTINGS, json.dumps(saved, indent=1, sort_keys=True) + '\n')
+        return mine
+
+
 def cmd_game(appid, args):
+    if args[:1] in (['set'], ['reset']):
+        with game_settings_lock():
+            return game_command(appid, args)
+    return game_command(appid, args)
+
+
+def game_command(appid, args):
     """One game's settings: shows them, sets one, takes them all out (reset), or prints them for
     steamplay-run.sh (--env, which also uses up a "detailed log for the next start") and for the
     app (--json). Full resolution is not among them: it is one setting for every game (see
     cmd_hires), and --env only passes it on."""
     if args in (["--env"], ["--peek-env"]):
         try:
-            saved, mine = launch_settings(appid)
+            mine = launch_options(appid, recovery=args == ["--peek-env"])
         except (OSError, ValueError):
             stop("Could not read game settings safely. Check game-settings.json before launching.")
-        if args == ["--peek-env"]:
-            # Leave a requested detailed log for the next ordinary launch.
-            mine = {k: v for k, v in mine.items() if k != "debuglog"}
         for name, value in game_exports(appid, {appid: mine}):
             print("export %s=%s" % (name, shlex.quote(value)))
         print('export WINE_MAC_RETINA="${WINE_MAC_RETINA:-%s}"' % HIRES_STATES[hires_setting()])
-        if args == ["--env"] and "debuglog" in mine:
-            del mine["debuglog"]
-            if not mine:
-                del saved[str(appid)]
-            write_file(GAME_SETTINGS, json.dumps(saved, indent=1, sort_keys=True) + "\n")
         return 0
     settings = game_settings()
     mine = settings.get(appid, {})
@@ -4267,6 +4294,8 @@ def report_settings(lines):
     """Describe known switches using their menu choices. Never copy a custom name or value."""
     choices = {pair: (key, value) for key, values in GAME_CHOICES.items()
                for value, pairs in values.items() for pair in pairs}
+    # One-shot, persistent and custom channels can have identical exports.
+    choices["WINEDEBUG", DETAILED_LOG] = ("debuglog", "detailed")
     selected = {}
     for line in lines:
         key, _, value = line.partition("=")

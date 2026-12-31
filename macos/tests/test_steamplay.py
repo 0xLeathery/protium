@@ -4039,6 +4039,31 @@ exec /usr/bin/stat -c "$format" "$@"
         with open(self.log) as f:
             return r.returncode, f.read()
 
+    def test_debug_once_counts_an_early_failure(self):
+        settings = Path(self.dir, 'home/game-settings.json')
+        settings.write_text('{"123":{"debuglog":"once"},"456":{"debuglog":"always"}}')
+        status, log = self.start(GAME_EXE='missing.exe')
+        self.assertEqual(status, 1)
+        self.assertIn('executable is missing', log)
+        self.assertEqual(json.loads(settings.read_text()), {'456': {'debuglog': 'always'}})
+
+    def test_debug_at_game_exec_after_crash(self):
+        for dll in ('steamclient.dll', 'steamclient64.dll', 'GameOverlayRenderer.dll', 'GameOverlayRenderer64.dll'):
+            Path(self.dir, 'dlls', dll).touch()
+        Path(self.dir, 'wine/bin/wine').write_text('''#!/bin/sh
+case "$1" in
+  *steam.exe) echo "$WINEDEBUG" >> "$STEAMPLAY_HOME/channels"; kill -KILL $$ ;;
+esac
+exit 0
+''')
+        settings = Path(self.dir, 'home/game-settings.json')
+        settings.write_text('{"123":{"debuglog":"once"}}')
+        for _ in range(2):
+            status, log = self.start(PROTIUM_NO_UPDATE_CHECK='1')
+            self.assertEqual(status, -9, log)
+        self.assertEqual(Path(self.dir, 'home/channels').read_text().splitlines(),
+                         [sp.DETAILED_LOG, '+loaddll,+msgbox'])
+
     def test_an_error_before_the_game_goes_into_its_log(self):
         status, log = self.start(wine="nowine")
         self.assertEqual(status, 1)
@@ -4991,6 +5016,31 @@ class GameSettings(unittest.TestCase):
         said(sp.cmd_game, 10, ["set", "overlay", "on"])
         said(sp.cmd_game, 10, ["set", "extra", "PROTIUM_OVERLAY=all"])
         self.assertEqual(self.env(10)["PROTIUM_OVERLAY"], "all")
+
+    def test_overlapping_launch_cannot_claim_the_same_debug_request(self):
+        said(sp.cmd_game, 10, ['set', 'debuglog', 'once'])
+        read = sp.launch_settings
+        first = True
+
+        def overlapping(appid):
+            nonlocal first
+            snapshot = read(appid)
+            if first:
+                first = False
+                self.assertEqual(self.env(10)['WINEDEBUG'], sp.DETAILED_LOG)
+                said(sp.cmd_game, 20, ['set', 'hud', 'on'])
+            return snapshot
+
+        with mock.patch.object(sp, 'launch_settings', overlapping):
+            self.assertNotIn('WINEDEBUG', self.env(10))
+        self.assertEqual(sp.game_settings(), {20: {'hud': 'on'}})
+
+    def test_report_does_not_infer_debug_duration_from_channels(self):
+        for settings in ({'debuglog': 'once'}, {'debuglog': 'always'},
+                         {'extra': ['WINEDEBUG=' + sp.DETAILED_LOG]}):
+            lines = ['%s=%s' % pair for pair in sp.game_exports(10, {10: settings})]
+            self.assertEqual(sp.report_settings(lines + ['PRIVATE=sentinel']),
+                             'debuglog: detailed, custom settings omitted')
 
     def test_a_detailed_log_is_for_one_start(self):
         said(sp.cmd_game, 10, ["set", "debuglog", "once"])
