@@ -1,0 +1,53 @@
+import io
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import review
+
+PR = dict(number=1, title="Setup", body="Body", head=dict(sha="a"*40), base=dict(sha="b"*40))
+
+
+class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.output = Path(tmp.name) / "out"
+        self.env = dict(GITHUB_OUTPUT=str(self.output), GITHUB_SHA="b"*40, GITHUB_WORKFLOW_SHA="b"*40,
+                        GITHUB_RUN_ID="22", GITHUB_RUN_ATTEMPT="1", PROTIUM_PROOF="review")
+
+    @patch("subprocess.check_output", return_value="b"*40)
+    def test_binds_inputs(self, git):
+        row = review.revision(PR)
+        for pr in (PR, dict(PR, title="Changed"), dict(PR, body="Edited"), dict(PR, head=dict(sha="c"*40))):
+            review.receipt("review", [review.revision(pr)], self.env)
+        review.receipt("review", [row], dict(self.env, GITHUB_RUN_ATTEMPT="2"))
+        self.assertEqual(len(set(self.output.read_text().splitlines())), 5)
+        with self.assertRaises(ValueError):
+            review.receipt("review", [row], dict(self.env, GITHUB_WORKFLOW_SHA="d"*40))
+        git.return_value = "a"*40
+        with self.assertRaises(ValueError):
+            review.receipt("review", [row], self.env)
+
+    def test_rehearsal_does_not_emit_receipt(self):
+        with patch.dict(os.environ, dict(self.env, PROTIUM_PROOF="audit"), clear=True), \
+                patch("sys.argv", ["review.py", "--pr", "1"]), patch.object(review, "check"), \
+                patch("subprocess.check_output", return_value='{"body":"sample"}'):
+            review.main()
+        self.assertFalse(self.output.exists())
+
+    def test_audit_with_advice_and_inventory_drift(self):
+        with patch.dict(os.environ, dict(self.env, PROTIUM_PROOF="audit"), clear=True), \
+                patch("sys.argv", ["review.py"]), patch.object(review, "pages", return_value=[]), \
+                patch.object(review, "review", return_value=["Discussion follow-up"]), \
+                patch.object(review, "recent_work", return_value=[]), patch.object(review, "check"), \
+                patch.object(review, "read_api", return_value=PR), patch("sys.stdout", new_callable=io.StringIO), \
+                patch("subprocess.check_output", return_value="b"*40), \
+                patch.object(review, "open_pulls", side_effect=[[PR], [], [PR], [PR]]):
+            with self.assertRaisesRegex(ValueError, "inventory changed"):
+                review.main()
+            self.assertFalse(self.output.exists())
+            review.main()
+        self.assertRegex(self.output.read_text(), r"^receipt=audit-1-[a-f0-9]{64}\n$")

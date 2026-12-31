@@ -21,20 +21,23 @@ class ReviewTests(unittest.TestCase):
         with patch.object(review, "open_pulls", return_value=[]):
             review.check(BODY)
             review.check(BODY.replace("None", "Planned"))
-            for body in ("", "<!--" + BODY + "-->", BODY.replace("Justification:", "Project:"),
-                         BODY.replace("Testing", "Done"), BODY.replace("Testing", "In Progress"),
-                         BODY + "\nStatus: Testing", BODY.split("Discussions")[0],
-                         BODY.split("None")[0] + "None - TBD"):
+            for body in ("", "<!--" + BODY + "-->", BODY.replace("Justification:", "Project:")):
                 with self.subTest(body=body), self.assertRaises(ValueError):
                     review.check(body)
+            for body in (BODY.replace("Testing", "Done"), BODY.replace("Testing", "In Progress"),
+                         BODY + "\nStatus: Testing", BODY.split("Discussions:")[0],
+                         BODY.split("None")[0] + "None - TBD", BODY.replace("PASS - ", "")):
+                with self.subTest(body=body):
+                    self.assertTrue(review.check(body))
+                    with self.assertRaises(ValueError):
+                        review.check(body.replace("tests passed", "tests failed"))
 
     def test_discussion_link(self):
         with patch.object(review, "open_pulls", return_value=[]), \
              patch.object(review, "pages", return_value=[{"number": 49}]):
             body = BODY.split("None")[0] + review.DISCUSSION
             review.check(body + "49")
-            with self.assertRaises(ValueError):
-                review.check(body + "42")
+            self.assertIn("Check the Discussion link", review.check(body + "42"))
 
     def test_questions_and_unanswered_posts(self):
         thread = dict(number=1, authorAssociation="NONE", isAnswered=False, closed=False,

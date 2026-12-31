@@ -1,6 +1,7 @@
 """Review public Protium work. Read GitHub through gh, never run PR code."""
 from functools import lru_cache
 import argparse
+import hashlib
 import datetime as dt
 import json
 import os
@@ -69,11 +70,11 @@ def required(body, name):
         raise ValueError(f"Provide substantive {name} evidence")
     # Check the declared outcome. Substantive evidence is judged by a reviewer.
     if name == "Verified":
-        if not value.startswith("PASS - ") or len(re.findall(r"\w", value[7:])) < 8 or INVALID.search(value[7:]):
-            raise ValueError("Use Verified: PASS - test and observed result after verification")
+        if not value.startswith("PASS - ") and not re.search(
+                r"(?i)\b(?:passed|succeeded|verified|matched|completed successfully)\b", value):
+            raise ValueError("Describe the test and its successful result")
         # A human compares the test and its observed result against the change.
-        # Use a single machine-readable format if the summary includes counts.
-        evidence = value[7:]
+        evidence = value.removeprefix("PASS - ")
         counts = re.match(r"([1-9]\d*)/([1-9]\d*) passed - ", evidence)
         if counts:
             if counts[1] != counts[2]:
@@ -83,9 +84,19 @@ def required(body, name):
         if re.search(r"(?i)\bexit code\s+(?!0\b)", evidence):
             raise ValueError("Verification must finish successfully")
         summary = re.sub(r"(?i)\b(?:HTTP(?: status)?|macOS|exit code|port)\s+\d+\b", "value", evidence)
+        for done, total in re.findall(r"(?i)\b(\d+)\s*(?:/|(?:out )?of)\s*(\d+)\b", summary):
+            if not int(done) or int(done) != int(total):
+                raise ValueError("Report the complete successful run")
+        for total, passed in re.findall(
+                r"(?i)\b(\d+)\s+(?:tests?|checks?)\s+(?:run\s+)?with\s+(?:only\s+)?(\d+)\s+pass(?:ing|ed)\b", summary):
+            if int(total) != int(passed):
+                raise ValueError("Report the complete successful run")
+        for passed, total in re.findall(r"(?i)\b(\d+)\s+(?:tests?\s+)?passed\s+out\s+of\s+(\d+)\b", summary):
+            if int(total) != int(passed):
+                raise ValueError("Report the complete successful run")
         if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)
-                or re.search(r"(?<![\w.])\d+(?![\w.])", summary)):
-            raise ValueError("Describe the observed result. Give totals as PASS - N/N passed - result")
+                or re.search(r"(?i)\b(?:tests? run\s*:\s*0|passed\s+0|0\s+(?:tests?|checks?))\b", summary)):
+            raise ValueError("Describe the complete successful result")
         if re.search(r"(?i)\b(?:(?:tests?|suite|runner|checks?|verification) (?:all )?(?:crash(?:es|ed)?|broke|hangs?|hung|stalled|terminated|died)|"
                      r"(?:only|just|less than|fewer than|all but) (?:a )?(?:half|some|part|one|two|three|a few|most|several)|"
                      r"partial(?:ly)?|not all|not (?:completed|finished|started|run|executed|performed|tested|verified|successful|pass(?:ed)?)|"
@@ -139,9 +150,10 @@ def check(body, pr=None, pulls=None):
     if DIRECTIVE.search(body) or (pr and DIRECTIVE.search(pr["title"])) or re.search(
             r"(?im)^\s*(?:hold (?:merge|for verification)|keep this PR open pending)\b", body):
         raise ValueError("Remove closing directives and resolve outstanding holds")
-    if field(body, "Status") != "Testing":
-        raise ValueError("Submit for Testing after local verification")
     key = reference(body)
+    title_refs = mentioned_issues(pr["title"]) if pr else set()
+    if title_refs and (not key.startswith("#") or title_refs != {int(key[1:])}):
+        raise ValueError("Match the title reference to the Issue field or remove the title reference")
     for name in ("Problem", "Solution", "Acceptance", "Verified"):
         required(body, name)
     if key.startswith("#"):
@@ -149,13 +161,25 @@ def check(body, pr=None, pulls=None):
         if ("pull_request" in issue or issue["state"] != "open" or
                 issue["html_url"] != f"https://github.com/{REPO}/issues/{key[1:]}"):
             raise ValueError("Expected a live open Protium issue")
-    decision = field(body, "Discussions")
+    # Advice is visible in the job summary but cannot block an otherwise valid PR.
+    advice = []
+    if re.findall(r"(?m)^Status: (.*)$", body.replace("\r\n", "\n")) != ["Testing"]:
+        advice.append("Update the testing status")
+    if not field(body, "Verified").startswith("PASS - "):
+        advice.append("Prefer the standard PASS prefix")
+    try:
+        decision = field(body, "Discussions")
+    except ValueError:
+        decision = ""
     if re.fullmatch(re.escape(DISCUSSION) + r"[1-9][0-9]*(?:#discussioncomment-\d+)?", decision):
         number = decision.split("#")[0].split("/")[-1]
-        if not any(str(t["number"]) == number for t in pages(THREADS, ("repository", "discussions"))):
-            raise ValueError("Discussion was not found")
+        try:
+            if not any(str(t["number"]) == number for t in pages(THREADS, ("repository", "discussions"))):
+                advice.append("Check the Discussion link")
+        except (subprocess.SubprocessError, KeyError, TypeError, ValueError):
+            advice.append("Discussion lookup unavailable")
     elif decision != "Roundup" and not re.fullmatch(r"(?:None|Planned) - \S.{8,}\S", decision):
-        raise ValueError("Use Roundup, link a Protium discussion or give a reason after 'None - ' or 'Planned - '")
+        advice.append("Clarify the Discussions follow-up")
     for other in open_pulls() if pulls is None else pulls:
         if pr and other["number"] == pr["number"]:
             continue
@@ -170,7 +194,7 @@ def check(body, pr=None, pulls=None):
             )
         if key.startswith("#"):
             all_text = (other.get("title") or "") + "\n" + text
-            if int(key[1:]) in mentioned_issues(all_text) or key[1:] in CLOSE_LOCAL.findall(all_text):
+            if int(key[1:]) in mentioned_issues(text) or key[1:] in CLOSE_LOCAL.findall(all_text):
                 same = True
         if same:
             raise ValueError(f"Check duplicate work with PR #{other['number']}")
@@ -181,6 +205,9 @@ def check(body, pr=None, pulls=None):
                 raise ValueError(f"Check duplicate work with PR #{other['number']}")
     if pr:
         check_links(pr)
+    for note in advice:
+        print(f"- Advice for PR #{pr['number']}: {note}" if pr else f"- Advice: {note}")
+    return advice
 
 
 def closing_targets(other):
@@ -283,6 +310,26 @@ def recent_work(now):
                     yield f"Check promised Discussions follow-up for PR #{item['number']}"
 
 
+def revision(pr):
+    return [pr["number"], pr["head"]["sha"], pr["base"]["sha"], pr["title"], pr["body"] or ""]
+
+
+def receipt(kind, rows, env):
+    # Emit a digest only. No contributor text reaches workflow expressions.
+    if env.get("PROTIUM_PROOF") != kind:
+        return
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=10).strip()
+    expected = env["GITHUB_SHA"] if kind == "audit" else rows[0][2]
+    if base != expected or base != env["GITHUB_WORKFLOW_SHA"]:
+        raise ValueError("Trusted checkout differs from the workflow revision")
+    if len(rows) != len({x[0] for x in rows}):
+        raise ValueError("Repeated PR in inventory")
+    payload = [kind, env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"], base, sorted(rows)]
+    stamp = hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
+    with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+        print(f"receipt={kind}-{len(rows)}-{stamp}", file=stream)
+
+
 def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
@@ -312,17 +359,25 @@ def main():
                     or event["base"]["sha"] != pr["base"]["sha"]):
                 raise ValueError("PR changed since the triggering event")
         check(pr["body"], pr)
+        if os.getenv("VERIFY_PR_EVENT") == "1" and os.getenv("PROTIUM_PROOF") == "review":
+            receipt("review", [revision(pr)], os.environ)
         return
     pulls = list(open_pulls())
     threads = list(pages(THREADS, ("repository", "discussions")))
     print(f"Reviewed {len(pulls)} PRs and {len(threads)} discussions.")
     now = dt.datetime.now(dt.timezone.utc)
-    findings = list(review(threads))
+    for note in review(threads):
+        print("- Advice: " + note)
+    findings, scanned = [], []
     for pull in pulls:
         number = pull["number"]
         try:
             pr = read_api(f"pulls/{number}")
             check(pr["body"], pr, pulls)
+            if os.getenv("PROTIUM_PROOF") == "audit":
+                if revision(pull) != revision(pr):
+                    raise ValueError("PR changed during the audit")
+                scanned.append(revision(pr))
         except (subprocess.SubprocessError, KeyError, TypeError, json.JSONDecodeError):
             findings.append(f"PR #{number} needs review: GitHub evidence incomplete")
         except ValueError as error:
@@ -335,6 +390,10 @@ def main():
     if findings:
         print("Follow-up required. See the items above.")
         sys.exit(1)
+    if os.getenv("PROTIUM_PROOF") == "audit":
+        if sorted(scanned) != sorted(revision(p) for p in open_pulls()):
+            raise ValueError("PR inventory changed during the audit")
+        receipt("audit", scanned, os.environ)
 
 
 if __name__ == "__main__":

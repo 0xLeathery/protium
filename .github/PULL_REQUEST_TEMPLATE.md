@@ -27,7 +27,7 @@
 (for standalone work). Reference reports without closing them. Use Roundup, a
 Protium Discussion URL, Planned - reason or None - reason. After successful testing use
 Verified: PASS - followed by the actual test and observed result.
-Counts are optional. Use PASS - 12/12 passed - followed by the result in words.
+Status, Discussions and the PASS prefix are advisory. Counts are optional. Use PASS - 12/12 passed - followed by the result in words.
 Put detailed numbers in How you tested it. See CONTRIBUTING.md. -->
 
 Issue:

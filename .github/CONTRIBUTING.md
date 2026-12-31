@@ -165,8 +165,9 @@ links in the PR or its commits.
 
 Use one non-draft PR per verified change. Supply exactly one Issue line with
 a reference such as #121 or its full Protium URL, or a Justification line
-explaining why standalone work is needed. The other fields are required on
-both paths. Begin the Verified value with PASS - only after successful verification, then give the actual test and result. If including counts, use a prefix such as
+explaining why standalone work is needed. Problem, Solution, Acceptance and Verified are required on
+both paths. Give the actual test and observed result. Prefer PASS - after successful verification.
+A clear success statement also works. If including counts, prefer a prefix such as
 `Verified: PASS - 12/12 passed -` and describe the observed outcome in words.
 Put detailed numeric output in the testing section. The automated check validates structure. The reviewer compares
 the change, test results and acceptance criteria against the stated need.
@@ -181,7 +182,10 @@ Verified: PASS - Both URL fixtures passed and a stale attempt was rejected
 Discussions: None - Internal validation changes only
 ```
 
-Choose one Discussions decision. Check the public PR title before merging.
+Status, Discussions follow-up and formatting are advisory. Keep any promised replies.
+Use the same issue in the title and body. Check the title and final merge message
+for closing keywords. A standalone change must not claim an issue in the title.
+Choose one Discussions decision.
 
 - `Discussions: Roundup` includes the title and PR link in the weekly General post.
 - A full Protium Discussion URL also requires a new maintainer reply in that thread.
@@ -210,14 +214,16 @@ and a native check named `project-review` on the same head commit. Check
 both results before merging. Confirm that GitHub Actions owns the check
 and that its link opens the current review attempt. A failed or interrupted
 run can leave a pending result. Fix the cause and rerun the PR workflow.
-Only rerun a PR review if its body, head and base still match the event.
+Only rerun a PR review if its title, body, head and base still match the event.
 After an edit, use the review triggered by the latest PR event.
 Manual rehearsals and weekly audits run on `macos-port` without publishing either result.
 The first PR that changes this workflow still runs the old base version.
 Verify both results on the next eligible PR after the change merges.
 
 The weekly audit reviews open PRs, Discussions, release follow-up and
-promised replies. Run the tool without arguments for a read-only audit.
+promised replies. Advice alone does not fail the audit. A full scan records
+a digest of the PR inventory bound to the checked-out revision and run attempt.
+A single-PR rehearsal cannot supply that evidence. Run the tool without arguments for a read-only audit.
 Verify the integrated result separately from a shipped build. Keep dated
 evidence, blockers, branch and next step in the working record. Do not
 install the retired converter or restore archived draft tasks.

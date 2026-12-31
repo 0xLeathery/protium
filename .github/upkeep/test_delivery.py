@@ -85,6 +85,21 @@ class DeliveryTests(unittest.TestCase):
         row = dict(headRefOid=head, commits=commits, closingIssuesReferences=references)
         return json.dumps(dict(data=dict(repository=dict(pullRequest=row))))
 
+    def test_title_only_claim_is_not_ownership(self):
+        invalid = dict(PR, number=222, title="Refs: #121", body=BODY)
+        valid = dict(PR, title="Issues: #121")
+        with patch.object(review, "check_links"), patch.object(review, "read_api", return_value=TARGET), \
+                patch.object(review, "closing_targets", return_value=set()):
+            for pulls in ([invalid, valid], [valid, invalid]):
+                review.check(ISSUE, valid, pulls)
+                with self.assertRaisesRegex(ValueError, "title reference"):
+                    review.check(BODY, invalid, pulls)
+                with self.assertRaisesRegex(ValueError, "title reference"):
+                    review.check(ISSUE, dict(valid, title="Refs #123"), pulls)
+                with self.assertRaisesRegex(ValueError, "duplicate"):
+                    review.check(ISSUE, valid, [dict(valid, number=3)])
+            review.check(BODY, dict(invalid, title="Improve diagnostics"), [])
+
     def test_large_pr_reads_every_page(self):
         pages = [self.page(list(range(100)), 251, "a"),
                  self.page(list(range(100, 200)), 251, "b", message="Fixes #987"),
