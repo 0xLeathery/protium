@@ -87,9 +87,17 @@ def required(body, name):
         for done, total in re.findall(r"(?i)\b(\d+)\s*(?:/|(?:out )?of)\s*(\d+)\b", summary):
             if not int(done) or int(done) != int(total):
                 raise ValueError("Report the complete successful run")
-        for total, passed in re.findall(
-                r"(?i)\b(\d+)\s+(?:tests?|checks?|cases?)\b(?:\s+(?:run|ran|executed|total))?[\s,;:–—-]+(?:with\s+)?(?:only\s+)?(\d+)\s+(?:(?:tests?|checks?|cases?)\s+)?pass(?:ing|ed)\b", summary):
-            if int(total) != int(passed):
+        # Compare neighbouring counts, irrespective of the connecting prose.
+        # A completed outcome ends the clause, so separate suites may differ.
+        quantities = list(re.finditer(r"\b\d+\b", summary))
+        unit = r"(?:tests?|checks?|cases?|assertions?)"
+        for first, second in zip(quantities, quantities[1:]):
+            between = summary[first.end():second.start()]
+            after = summary[second.end():]
+            if (re.match(r"\s+" + unit + r"\b", between, re.I)
+                    and not re.search(r"\b(?:pass(?:ing|ed)|succeeded|successful)\b", between, re.I)
+                    and re.match(r"\s+(?:" + unit + r"\s+)?pass(?:ing|ed)\b", after, re.I)
+                    and int(first[0]) != int(second[0])):
                 raise ValueError("Report the complete successful run")
         for passed, total in re.findall(r"(?i)\b(\d+)\s+(?:(?:tests?|checks?|cases?)\s+)?passed\s+(?:out\s+)?of\s+(\d+)\b", summary):
             if int(total) != int(passed):

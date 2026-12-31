@@ -88,7 +88,8 @@ class DeliveryTests(unittest.TestCase):
     def test_extra_title_positions_and_success_phrases(self):
         self.assertEqual(review.reference(BODY + "\nSee other/repo#42"), review.reference(BODY))
         review.required("Verified: 12 passed of 12 tests", "Verified")
-        for sep in (", ", "; ", ": ", " run, ", " — ", " total, "):
+        review.required("Verified: 12 tests passed and 9 checks passed", "Verified")
+        for sep in (" ran and ", " completed but only ", " were performed, of which ", ", ", "; ", ": ", " run, ", " — ", " total, "):
             for prefix in ("", "PASS - "):
                 review.required(f"Verified: {prefix}12 tests{sep}12 passed", "Verified")
                 with self.assertRaises(ValueError):

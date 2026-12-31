@@ -65,9 +65,13 @@ def merged(pr):
     return dt.datetime.fromisoformat(pr["mergedAt"].replace("Z", "+00:00")).astimezone(BRISBANE)
 
 
-def decision(pr):
+def decisions(pr):
     body = re.sub(r"<!--.*?(?:-->|$)", "", pr["body"], flags=re.S)
-    values = re.findall(r"^Discussions:([^\n]*)", body, re.M)
+    return [s.strip() for s in re.findall(r"^Discussions:([^\n]*)", body, re.M)]
+
+
+def decision(pr):
+    values = decisions(pr)
     value = values[0].strip() if len(values) == 1 else ""
     if (value == "Roundup" or re.fullmatch(r"(?:None - \S.{8,}\S|Planned - \S.*)", value)
             or re.fullmatch(re.escape(ROOT) + r"/discussions/[1-9]\d*(?:#discussioncomment-\d+)?", value)):
@@ -137,6 +141,15 @@ def audit(prs, threads, now):
         auto = choice == "Roundup"
         if not (auto or link or choice.startswith("Planned - ")):
             print(f"Advice for PR #{pr['number']} — clarify the Discussions follow-up")
+            # Ambiguity never authorises publication. Preserve any identifiable
+            # direct commitments for the separate read-only follow-up audit.
+            promises = {s for s in decisions(pr) if re.fullmatch(r"Planned - \S.*", s)
+                        or re.fullmatch(re.escape(ROOT) + r"/discussions/[1-9]\d*(?:#discussioncomment-\d+)?", s)}
+            for promise in sorted(promises):
+                explicit = dict(pr, body="Discussions: " + promise)
+                if any(audit([explicit], threads, now)):
+                    yield pr
+                    break
             continue
         if auto and merged(pr).date() >= week(now)[1]:
             print(f"PR #{pr['number']} queued for Monday")

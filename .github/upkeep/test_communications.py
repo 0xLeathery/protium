@@ -59,6 +59,11 @@ class CommunicationTests(unittest.TestCase):
             self.assertFalse(list(c.audit([pr], [thread], NOW)))
 
     def test_roundup_cannot_replace_a_promised_reply(self):
+        for value in ("Planned - Reply", LINK):
+            ambiguous = choice("Roundup\nDiscussions: " + value)
+            self.assertIsNone(c.roundup([ambiguous], NOW))
+            self.assertEqual(list(c.audit([ambiguous], [], NOW)), [ambiguous])
+            self.assertFalse(list(c.audit([ambiguous], [THREAD], NOW)))
         short = choice("Planned - Reply")
         self.assertEqual(list(c.audit([short], [], NOW)), [short])
         promised = choice("Planned - Post in General")
