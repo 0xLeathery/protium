@@ -1,4 +1,5 @@
 """Review public Protium work. Read GitHub through gh, never run PR code."""
+from functools import lru_cache
 import argparse
 import datetime as dt
 import json
@@ -8,22 +9,7 @@ import subprocess
 import sys
 
 REPO = "0xLeathery/protium"
-BOARDS = dict(G=6, C=7, A=8, R=9)
-ACTIVE = ("In Progress", "Testing", "Awaiting verification")
-KEY = r"[GCAR][1-9][0-9]*"
-# Existing delivery links recognised only during the transition. New repository
-# issues cannot satisfy the project check. Archived and closed items are excluded.
-LEGACY = {"G2": 67, "G3": 68, "G4": 69, "G5": 70, "G6": 71, "G7": 72,
-          "G8": 84, "G9": 77, "C2": 85, "A5": 88, "R1": 89, "R7": 64}
 DISCUSSION = f"https://github.com/{REPO}/discussions/"
-ITEMS = """
-user(login:"0xLeathery"){projectV2(number:%d){
- public closed items(first:50,after:$cursor){
- pageInfo{hasNextPage endCursor}
- nodes{isArchived updatedAt databaseId
- status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}
- content{__typename ... on DraftIssue{title body} ... on Issue{title body url state} ... on PullRequest{title body}}}
-}}}"""
 THREADS = """
 repository(owner:"0xLeathery",name:"protium"){discussions(first:50,after:$cursor){
  pageInfo{hasNextPage endCursor}
@@ -43,8 +29,6 @@ def pages(query, path):
             raise ValueError("Incomplete GitHub response")
         data = result["data"]
         for part in path:
-            if part == "items" and (not data["public"] or data["closed"]):
-                raise ValueError("Expected an open public project")
             data = data[part]
         yield from data["nodes"]
         if not data["pageInfo"]["hasNextPage"]:
@@ -53,35 +37,6 @@ def pages(query, path):
         if not new or new == cursor:
             raise ValueError("Incomplete pagination")
         cursor = new
-
-
-def task_url(key, item_id):
-    if type(item_id) is not int or item_id <= 0:
-        raise ValueError("Missing project item ID")
-    return f"https://github.com/users/0xLeathery/projects/{BOARDS[key[0]]}?pane=issue&itemId={item_id}"
-
-
-def projects(only=None, issues=None):
-    rows = {}
-    for prefix, board in BOARDS.items():
-        if only and prefix != only:
-            continue
-        for item in pages(ITEMS % board, ("user", "projectV2", "items")):
-            if item["isArchived"]:
-                continue
-            content = item["content"] or {}
-            match = re.match(r"^\[(" + prefix + r"[1-9][0-9]*)\]", content.get("title", ""))
-            if not match or match[1] in rows:
-                raise ValueError(f"Check missing or duplicate project keys on board {board}")
-            if issues is not None:
-                if content.get("__typename") == "DraftIssue":
-                    issues[match[1]] = task_url(match[1], item["databaseId"])
-                elif content.get("state") == "OPEN":
-                    # Preserve strict validation of pre-migration issue links.
-                    issues[match[1]] = content["url"]
-            rows[match[1]] = ((item["status"] or {}).get("name"), item["updatedAt"],
-                              content["body"] or "")
-    return rows
 
 
 def field(body, name):
@@ -96,14 +51,95 @@ def visible(body):
     return re.sub(r"<!--.*?(?:-->|$)", "", body or "", flags=re.S)
 
 
-def check(body, pr=None):
+DIRECTIVE = re.compile(
+    r"\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))"
+    r"\s*:?\s*(?:#\d|[\w.-]+/[\w.-]+#\d|https://github\.com/[\w.-]+/[\w.-]+/issues/\d)", re.I)
+INVALID = re.compile(
+    r"^(?:pending|todo|tbd|n/a|not (?:verified|tested|run)|awaiting|unverified|none|"
+    r"not applicable|placeholder|later|unknown)\b|^<", re.I)
+
+
+def required(body, name):
+    value = field(body, name)
+    if len(re.findall(r"\w", value)) < 8 or INVALID.search(value):
+        raise ValueError(f"Provide specific {name} evidence")
+    if name in ("Acceptance", "Justification") and re.search(
+            r"(?i)\b(?:unmet|not met|not satisfied|no (?:engineering )?(?:rationale|justification|criteria|reason)|"
+            r"(?:rationale|justification|criteria) (?:is |are )?(?:pending|incomplete|to be determined|missing|absent|unavailable|undefined|unspecified|unknown|not defined|not provided))\b", value):
+        raise ValueError(f"Provide substantive {name} evidence")
+    # Check the declared outcome. Substantive evidence is judged by a reviewer.
+    if name == "Verified":
+        if not value.startswith("PASS - ") or len(re.findall(r"\w", value[7:])) < 8 or INVALID.search(value[7:]):
+            raise ValueError("Use Verified: PASS - test and observed result after verification")
+        # A human compares the test and its observed result against the change.
+        # Use a single machine-readable format if the summary includes counts.
+        evidence = value[7:]
+        counts = re.match(r"([1-9]\d*)/([1-9]\d*) passed - ", evidence)
+        if counts:
+            if counts[1] != counts[2]:
+                raise ValueError("Report the complete successful run")
+            evidence = evidence[counts.end():]
+        evidence = re.sub(r"(?i)\b(?:zero|no|0)\s+(?:(?:tests?|checks?)\s+)?(?:errors?|failures?|failed|skipped)\b", "clean", evidence)
+        if re.search(r"(?i)\bexit code\s+(?!0\b)", evidence):
+            raise ValueError("Verification must finish successfully")
+        summary = re.sub(r"(?i)\b(?:HTTP(?: status)?|macOS|exit code|port)\s+\d+\b", "value", evidence)
+        if (len(re.findall(r"\w", evidence)) < 8 or INVALID.search(evidence)
+                or re.search(r"(?<![\w.])\d+(?![\w.])", summary)):
+            raise ValueError("Describe the observed result. Give totals as PASS - N/N passed - result")
+        if re.search(r"(?i)\b(?:(?:tests?|suite|runner|checks?|verification) (?:all )?(?:crash(?:es|ed)?|broke|hangs?|hung|stalled|terminated|died)|"
+                     r"(?:only|just|less than|fewer than|all but) (?:a )?(?:half|some|part|one|two|three|a few|most|several)|"
+                     r"partial(?:ly)?|not all|not (?:completed|finished|started|run|executed|performed|tested|verified|successful|pass(?:ed)?)|"
+                     r"(?:did not|didn.t|could not|couldn.t) (?:pass|run|succeed|complete|execute|start|finish)|never (?:finished|completed|ran|executed|performed|started|run|tested)|(?:no|zero) (?:tests?|checks?|assertions?|cases?|suites?)|zero of|none of|timed out|timeouts?|"
+                     r"(?:regression|problem|defect|failure|bug|crash) (?:still )?(?:persists?|present)|still broken|regressed|aborted|cancell?ed|"
+                     r"errors?|fail(?:s|ed|ing|ures?)?|untested|skipped|unsuccessful|unverified|"
+                     r"pending|incomplete|inconclusive)\b", evidence):
+            raise ValueError("Resolve failed or pending verification")
+    return value
+
+
+def reference(body):
+    choices = [x for x in ("Issue", "Justification") if re.search("^"+x+":", body, re.M)]
+    if len(choices) != 1:
+        raise ValueError("Supply one Issue or Justification")
+    if choices[0] == "Justification":
+        reason = required(body, "Justification")
+        if re.search(r"(?i)(?:https://github\.com/0xLeathery/protium/issues/\d+|#\d+)", body):
+            raise ValueError("Use Issue for linked work or describe a standalone rationale")
+        return " ".join(re.findall(r"\w+", reason.casefold()))
+    link = field(body, "Issue")
+    match = re.fullmatch(r"(?:#|https://github\.com/0xLeathery/protium/issues/)([1-9]\d*)", link)
+    if not match:
+        raise ValueError("Reference a Protium issue using #NUMBER or its URL")
+    for line in body.splitlines():
+        if re.match(r"(?i)^\s*(?:[-*]\s*)?(?:related to|refs?|issues?|references?)\b", line):
+            links = re.findall(r"(?i)(?:(?<![\w/])#|0xLeathery/protium#|https://github\.com/0xLeathery/protium/issues/)(\d+)", line)
+            if set(links) - {match[1]}:
+                raise ValueError("Specify a single issue for this change")
+    return "#" + match[1]
+
+
+def read_api(path):
+    return json.loads(subprocess.check_output(
+        ["gh", "api", f"repos/{REPO}/{path}"], timeout=60))
+
+
+def check(body, pr=None, pulls=None):
     body = visible(body)
-    key = field(body, "Project")
-    if not re.fullmatch(KEY, key):
-        raise ValueError("Use a project key such as G1")
-    state = field(body, "Status")
-    if state not in ACTIVE:
-        raise ValueError("Use In Progress, Testing or Awaiting verification")
+    if pr and (pr["state"] != "open" or pr["draft"]):
+        raise ValueError("Submit a verified, open non-draft PR")
+    if DIRECTIVE.search(body) or re.search(
+            r"(?im)^\s*(?:hold (?:merge|for verification)|keep this PR open pending)\b", body):
+        raise ValueError("Remove closing directives and resolve outstanding holds")
+    if field(body, "Status") != "Testing":
+        raise ValueError("Submit for Testing after local verification")
+    key = reference(body)
+    for name in ("Problem", "Solution", "Acceptance", "Verified"):
+        required(body, name)
+    if key.startswith("#"):
+        issue = read_api("issues/" + key[1:])
+        if ("pull_request" in issue or issue["state"] != "open" or
+                issue["html_url"] != f"https://github.com/{REPO}/issues/{key[1:]}"):
+            raise ValueError("Expected a live open Protium issue")
     decision = field(body, "Discussions")
     if re.fullmatch(re.escape(DISCUSSION) + r"[1-9][0-9]*(?:#discussioncomment-\d+)?", decision):
         number = decision.split("#")[0].split("/")[-1]
@@ -111,13 +147,86 @@ def check(body, pr=None):
             raise ValueError("Discussion was not found")
     elif decision != "Roundup" and not re.fullmatch(r"(?:None|Planned) - \S.{8,}\S", decision):
         raise ValueError("Use Roundup, link a Protium discussion or give a reason after 'None - ' or 'Planned - '")
-    issues = {}
-    row = projects(key[0], issues).get(key)
-    if not row or row[0] != state:
-        raise ValueError("Project key or status does not match the live board")
-    if pr is not None:
-        delivery(pr, key, issues.get(key))
-    print(f"Verified {key} ({state}) and Discussions decision.")
+    for other in open_pulls() if pulls is None else pulls:
+        if pr and other["number"] == pr["number"]:
+            continue
+        text = visible(other.get("body"))
+        try:
+            same = reference(text) == key
+        except ValueError:
+            # A malformed earlier submission still reserves its stated rationale.
+            reasons = re.findall(r"(?im)^Justification:\s*(.+)$", text)
+            same = not key.startswith("#") and any(
+                " ".join(re.findall(r"\w+", reason.casefold())) == key for reason in reasons
+            )
+        if key.startswith("#") and re.search(
+                r"(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))\s*:?\s*"
+                r"(?:(?:0xLeathery/protium)?#|https://github\.com/0xLeathery/protium/issues/)"
+                + key[1:] + r"\b", text):
+            same = True
+        if key.startswith("#"):
+            for line in text.splitlines():
+                if re.match(r"(?i)^\s*(?:[-*]\s*)?(?:related to|refs?|issue|references?)\b", line):
+                    if re.search(r"(?i)(?:(?<![\w/])#|0xLeathery/protium#|https://github\.com/0xLeathery/protium/issues/)"
+                                 + key[1:] + r"\b", line):
+                        same = True
+        if same:
+            raise ValueError(f"Check duplicate work with PR #{other['number']}")
+        if key.startswith("#"):
+            if not (other.get("head") or {}).get("sha"):
+                raise ValueError("Refresh incomplete duplicate evidence")
+            if int(key[1:]) in closing_targets(other):
+                raise ValueError(f"Check duplicate work with PR #{other['number']}")
+    if pr:
+        check_links(pr)
+
+
+def closing_targets(other):
+    return reference_inventory(other["number"], other["head"]["sha"])
+
+
+@lru_cache(maxsize=None)
+def reference_inventory(number, sha):
+    other = {"number": number, "head": {"sha": sha}}
+    # GitHub accounts for relationships established outside the PR description.
+    query = """query($n:Int!){repository(owner:"0xLeathery",name:"protium"){
+     pullRequest(number:$n){headRefOid commits{totalCount} closingIssuesReferences(first:100){
+        pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}}}}"""
+    result = json.loads(subprocess.check_output(
+        ["gh", "api", "graphql", "-f", "query=" + query, "-F", f"n={other['number']}"], timeout=60))
+    pr = result["data"]["repository"]["pullRequest"]
+    links = pr["closingIssuesReferences"]
+    if result.get("errors") or pr["headRefOid"] != other["head"]["sha"] or links["pageInfo"]["hasNextPage"]:
+        raise ValueError("Refresh incomplete duplicate evidence")
+    numbers = {i["number"] for i in links["nodes"] if i["repository"]["nameWithOwner"] == REPO}
+    result = subprocess.check_output(["gh","api","--paginate","--slurp",
+        f"repos/{REPO}/pulls/{other['number']}/commits?per_page=100"],timeout=120)
+    commits = [c for page in json.loads(result) for c in page]
+    if not commits or len(commits) != pr["commits"]["totalCount"] or commits[-1]["sha"] != other["head"]["sha"]:
+        raise ValueError("Incomplete duplicate commit evidence")
+    for c in commits:
+        text = c["commit"]["message"]
+        numbers.update(int(n) for n in re.findall(
+            r"(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))\s*:?\s*"
+            r"(?:(?:0xLeathery/protium)?#|https://github\.com/0xLeathery/protium/issues/)(\d+)", text))
+    return numbers
+
+
+def check_links(pr):
+    # Check GitHub's own closing links as well as commit messages.
+    query = """query($n:Int!){repository(owner:"0xLeathery",name:"protium"){
+     pullRequest(number:$n){headRefOid closingIssuesReferences(first:1){totalCount}}}}"""
+    data = json.loads(subprocess.check_output(
+        ["gh", "api", "graphql", "-f", "query=" + query, "-F", f"n={pr['number']}"], timeout=60))
+    row = data["data"]["repository"]["pullRequest"]
+    if data.get("errors") or row["headRefOid"] != pr["head"]["sha"] or row["closingIssuesReferences"]["totalCount"]:
+        raise ValueError("PR changed or has automatic closing links")
+    result = subprocess.check_output(["gh", "api", "--paginate", "--slurp",
+        f"repos/{REPO}/pulls/{pr['number']}/commits?per_page=100"], timeout=120)
+    commits = [c for page in json.loads(result) for c in page]
+    if (len(commits) != pr["commits"] or not commits or commits[-1]["sha"] != pr["head"]["sha"]
+            or any(DIRECTIVE.search(c["commit"]["message"]) for c in commits)):
+        raise ValueError("Incomplete commit evidence or closing directive")
 
 
 def open_pulls():
@@ -128,69 +237,7 @@ def open_pulls():
         yield from page
 
 
-def delivery(pr, key, issue_url, pulls=None):
-    body = visible(pr["body"])
-    if pr["state"] != "open" or pr["draft"] or field(body, "Status") != "Testing":
-        raise ValueError("Keep incomplete work on the project card. Submit a non-draft PR in Testing.")
-    closing = re.findall(r"(?im)^Closes #([1-9][0-9]*)[ \t]*\r?$", body)
-    directives = re.findall(r"(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))"
-                            r":?\s+(?:#|[\w.-]+/[\w.-]+#|https://github.com/)", body)
-    if issue_url and issue_url.startswith("https://github.com/users/"):
-        if field(body, "Task") != issue_url or directives:
-            raise ValueError("Use the live Task URL without closing repository issues")
-    else:
-        # Only existing issue-backed deliveries may finish during the cutover.
-        if (len(closing) != 1 or str(LEGACY.get(key)) != closing[0]
-                or issue_url != f"https://github.com/{REPO}/issues/{closing[0]}"
-                or re.search(r"(?m)^Task:", body)):
-            raise ValueError("Expected a project card or matching legacy open issue")
-        if len(directives) != 1:
-            raise ValueError("Only close the primary issue")
-    if re.search(r"(?im)^\s*(?:hold (?:merge|for verification)|keep this PR open pending)\b", body):
-        raise ValueError("Resolve outstanding verification before review")
-    evidence = field(body, "Verified")
-    if re.match(r"(?i)(?:pending|todo|tbd|not verified|awaiting|unverified)\b", evidence):
-        raise ValueError("Summarise the verified acceptance results")
-    for other in open_pulls() if pulls is None else pulls:
-        if other["number"] == pr["number"]:
-            continue
-        text = visible(other["body"])
-        if (re.search(rf"(?m)^Project:[ \t]*{key}[ \t]*\r?$", text)
-                or (closing and re.search(rf"(?im)^Closes #{closing[0]}\b", text))
-                or re.search(rf"(?m)^Task:[ \t]*{re.escape(issue_url)}[ \t]*\r?$", text)):
-            raise ValueError(f"Consolidate work with PR #{other['number']} and rerun the check")
-    print(f"Verified delivery metadata for {key} and {issue_url}.")
-
-
-def audit_delivery(rows, issues, pulls):
-    for key, (status, _, _) in rows.items():
-        if status in ACTIVE and key not in issues:
-            yield f"{key} needs a project-only task. Check the existing card."
-    for pr in pulls:
-        try:
-            key = field(visible(pr["body"]), "Project")
-            if key not in rows or rows[key][0] != "Testing":
-                raise ValueError("Project missing or no longer in Testing")
-            delivery(pr, key, issues.get(key), pulls)
-        except ValueError as error:
-            yield f"PR #{pr['number']} needs review: {error}"
-
-
-def review(rows, threads, now):
-    for key, (status, updated, body) in rows.items():
-        age = (now - dt.datetime.fromisoformat(updated.replace("Z", "+00:00"))).days
-        if status not in (*ACTIVE, "Backlog", "Ready", "Done"):
-            yield f"{key} needs a status"
-        if status in (*ACTIVE, "Ready"):
-            if age >= (14 if status in ("Ready", "Awaiting verification") else 7):
-                yield f"{key} has had no update for {age} days"
-            for line in body.splitlines():
-                if line.startswith("Depends on"):
-                    for dep in re.findall(r"\[(" + KEY + r")\]", line):
-                        if dep not in rows or rows[dep][0] != "Done":
-                            yield f"{key} is waiting on {dep}"
-        if status == "Awaiting verification":
-            yield f"{key} needs verification"
+def review(threads):
     for t in threads:
         if t["closed"] or t["isAnswered"]:
             continue
@@ -221,26 +268,15 @@ def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--pr", type=int)
-    mode.add_argument("--task", help="Print the live project-only card URL for a key")
     mode.add_argument("--prepare", type=argparse.FileType("r", encoding="utf-8"),
-                      help="Check a proposed PR body against live tasks before opening it")
+                      help="Check a proposed PR body against open PRs before opening it")
     args = parser.parse_args()
     if os.getenv("GITHUB_ACTIONS") and not os.getenv("GH_TOKEN"):
-        raise ValueError("Missing PROTIUM_PROJECTS_READ")
-    if args.task is not None:
-        if not re.fullmatch(KEY, args.task):
-            raise ValueError("Invalid project key")
-        targets = {}
-        projects(args.task[0], targets)
-        target = targets.get(args.task, "")
-        if not target.startswith("https://github.com/users/"):
-            raise ValueError("No live project-only card for this key")
-        print(target)
-        return
+        raise ValueError("Missing GitHub read access")
     if args.prepare is not None:
         with args.prepare as stream:
             body = stream.read()
-        check(body, dict(number=None, state="open", draft=False, body=body))
+        check(body)
         return
     if args.pr is not None:
         if args.pr < 1:
@@ -258,22 +294,22 @@ def main():
                 raise ValueError("PR changed since the triggering event")
         check(pr["body"], pr)
         return
-    issues = {}
-    rows = projects(issues=issues)
+    pulls = list(open_pulls())
     threads = list(pages(THREADS, ("repository", "discussions")))
-    print(f"Reviewed {len(rows)} items on four boards and {len(threads)} discussions.")
+    print(f"Reviewed {len(pulls)} PRs and {len(threads)} discussions.")
     now = dt.datetime.now(dt.timezone.utc)
-    findings = list(review(rows, threads, now))
-    for key, target in issues.items():
-        if target.startswith(f"https://github.com/{REPO}/issues/"):
-            findings.append(f"{key} is still backed by a repository issue. Migrate its history.")
-    findings.extend(audit_delivery(rows, issues, list(open_pulls())))
+    findings = list(review(threads))
+    for pull in pulls:
+        number = pull["number"]
+        try:
+            pr = read_api(f"pulls/{number}")
+            check(pr["body"], pr, pulls)
+        except (subprocess.SubprocessError, KeyError, TypeError, json.JSONDecodeError):
+            findings.append(f"PR #{number} needs review: GitHub evidence incomplete")
+        except ValueError as error:
+            findings.append(f"PR #{number} needs review: {error}")
     for note in recent_work(now):
         print("- " + note)
-    if os.getenv("TOKEN_EXPIRY"):
-        left = (dt.date.fromisoformat(os.environ["TOKEN_EXPIRY"]) - dt.date.today()).days
-        if left <= 14:
-            findings.append(f"Renew PROTIUM_PROJECTS_READ within {left} days")
     for finding in findings:
         print("- " + finding)
     print("Review recent releases, game reports and implemented Ideas for follow-up.")

@@ -1,86 +1,183 @@
+import io
 import json
 import unittest
 from unittest.mock import patch
 
 import review
+from test_review import BODY
 
-BODY = """Project: G7
-Status: Testing
-Discussions: Roundup
-Closes #72
-Verified: Cold and repeat launches passed."""
-PR = dict(number=94, state="open", draft=False, body=BODY, head=dict(sha="abc"))
-ISSUE = dict(title="[G7] Cache", body="", state="OPEN",
-             url="https://github.com/0xLeathery/protium/issues/72")
+ISSUE = "Issue: #121\n" + BODY.split("\n", 1)[1]
+TARGET = dict(state="open", html_url=f"https://github.com/{review.REPO}/issues/121")
+PR = dict(number=125, state="open", draft=False, body=ISSUE, head=dict(sha="abc"), commits=1)
 
 
 class DeliveryTests(unittest.TestCase):
-    def run_cli(self, pr=PR, issue=ISSUE, others=(), status="Testing"):
-        item = dict(isArchived=False, updatedAt="", status=dict(name=status), content=issue)
-        pages = [[], list(others) + [pr]]
-        with patch("sys.argv", ["review.py", "--pr", "94"]), \
-                patch.dict("os.environ", {"GH_TOKEN": "fixture", "EXPECTED_HEAD": "abc"}), \
-                patch.object(review, "pages", return_value=[item]), \
-                patch("subprocess.check_output", side_effect=[json.dumps(pr), json.dumps(pages)]):
+    def test_empty_outcome_and_competing_links(self):
+        for field, text in (("Verified", "PASS - Zero checks completed"),
+                            ("Verified", "PASS - tests did not finish successfully"),
+                            ("Verified", "PASS - tests were not successful"),
+                            ("Acceptance", "Acceptance criteria are pending")):
+            with self.assertRaises(ValueError):
+                review.required(field + ": " + text, field)
+        self.assertEqual(review.reference(ISSUE + "\nRefs: #121"), "#121")
+        for links in ("Related to #123", "Refs: #121, #123", "References: 0xLeathery/protium#123"):
+            with self.assertRaises(ValueError):
+                review.reference(ISSUE + "\n" + links)
+
+    def test_ready(self):
+        with patch.object(review, "read_api", return_value=TARGET):
+            for body in (ISSUE, ISSUE.replace("#121", TARGET["html_url"]), BODY):
+                review.check(body.replace("\n", "\r\n"), pulls=[])
+
+    def test_preflight(self):
+        with patch("sys.argv", ["review.py", "--prepare", "-"]), patch("sys.stdin", io.StringIO(BODY)), \
+                patch.object(review, "open_pulls", return_value=[]):
             review.main()
 
-    def test_single_delivery(self):
-        self.run_cli(others=[dict(number=4, body="Project: G70\nCloses #720"),
-                             dict(number=5, body="<!-- Project: G7\nCloses #72 -->")])
-        self.run_cli(dict(PR, body=BODY.replace("\n", "\r\n")))
+    def test_duplicate_on_later_page(self):
+        for text in (ISSUE, ISSUE.replace("#121", TARGET["html_url"]), "Related to #121."):
+            with patch.object(review, "read_api", return_value=TARGET), \
+                    patch("subprocess.check_output", return_value=json.dumps([[],[dict(PR,number=5,body=text)]])), \
+                    self.assertRaisesRegex(ValueError, "PR #5"):
+                review.check(ISSUE)
+        with self.assertRaisesRegex(ValueError, "PR #5"):
+            review.check(BODY, pulls=[dict(number=5,body=BODY.lower().replace("justification:", "Justification:"))])
 
-    def test_same_task_or_issue_on_later_page(self):
-        for body in ("Project: G7", "Closes #72"):
-            with self.subTest(body=body), self.assertRaisesRegex(ValueError, "PR #5"):
-                self.run_cli(others=[dict(number=5, body=body)])
+    def test_existing_closing_reference(self):
+        for text in ("Refs " + TARGET["html_url"], "Refs: #121", "Related to #110, #121", "Fixes #121", "Resolves 0xLeathery/protium#121", "Closes: " + TARGET["html_url"]):
+            with patch.object(review, "read_api", return_value=TARGET), self.assertRaisesRegex(ValueError, "duplicate"):
+                review.check(ISSUE, pulls=[dict(PR, number=5, body=text)])
 
-    def test_only_live_open_issue(self):
-        for issue in (dict(ISSUE, state="CLOSED"), dict(ISSUE, url=ISSUE["url"]+"1"),
-                      dict(title=ISSUE["title"], body="")):
-            with self.subTest(issue=issue), self.assertRaisesRegex(ValueError, "open issue"):
-                self.run_cli(issue=issue)
+    def test_rationale_punctuation(self):
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            review.check(BODY, pulls=[dict(PR, number=5, body=BODY.replace("workflow", "workflow."))])
 
-    def test_held_or_unverified(self):
-        for pr in (dict(PR, draft=True), dict(PR, state="closed"),
-                   dict(PR, body=BODY.replace("Verified:", "Notes:")),
-                   dict(PR, body=BODY.replace("Verified:", "Verified: Pending ")),
-                   dict(PR, body=BODY+"\nHold merge for testing"),
-                   dict(PR, body=BODY+"\nFixes #77"), dict(PR, body=BODY+"\nCloses #77"),
-                   dict(PR, body=BODY.replace("Closes #72", "<!-- Closes #72 -->"))):
-            with self.subTest(pr=pr), self.assertRaises(ValueError):
-                self.run_cli(pr)
-        for status in ("In Progress", "Awaiting verification"):
-            with self.subTest(status=status), self.assertRaisesRegex(ValueError, "non-draft"):
-                self.run_cli(dict(PR, body=BODY.replace("Testing", status)), status=status)
+    def test_malformed_duplicate_rationale(self):
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            review.check(BODY, pulls=[dict(PR, number=5, body=BODY + "\nIssue: #121")])
 
-    def test_prepare_before_publication(self):
-        import io
-        for pulls in ([], [PR]):
-            with patch("sys.argv", ["review.py", "--prepare", "-"]), \
-                    patch.dict("os.environ", {"GH_TOKEN": "fixture"}), \
-                    patch("sys.stdin", io.StringIO(BODY)), \
-                    patch.object(review, "pages", return_value=[
-                        dict(isArchived=False, updatedAt="", status=dict(name="Testing"), content=ISSUE)]), \
-                    patch.object(review, "open_pulls", return_value=pulls):
-                if pulls:
-                    with self.assertRaisesRegex(ValueError, "PR #94"):
-                        review.main()
+    def test_related_evidence_missing(self):
+        with patch.object(review, "read_api", return_value=TARGET), self.assertRaisesRegex(ValueError, "incomplete"):
+            review.check(ISSUE, pulls=[dict(number=99,body="Maintenance")])
+
+    def test_missing_commits_even_when_head_matches(self):
+        links = dict(nodes=[], pageInfo=dict(hasNextPage=False))
+        pr = dict(headRefOid="abc", commits=dict(totalCount=2), closingIssuesReferences=links)
+        result = dict(data=dict(repository=dict(pullRequest=pr)))
+        with patch("subprocess.check_output",side_effect=[json.dumps(result),json.dumps([[dict(sha="abc")]])]), \
+                self.assertRaisesRegex(ValueError,"Incomplete duplicate"):
+            review.reference_inventory(999, "abc")
+
+    def test_existing_relationship(self):
+        with patch.object(review, "read_api", return_value=TARGET), \
+                patch.object(review, "closing_targets", return_value={121}), self.assertRaisesRegex(ValueError, "duplicate"):
+            review.check(ISSUE, pulls=[dict(PR, number=5, body="Other work")])
+
+    def test_external_reference_is_not_closure(self):
+        self.assertIsNone(review.DIRECTIVE.search("Fixes https://github.com/owner/project/wiki/topic"))
+        self.assertIsNotNone(review.DIRECTIVE.search("Fixes https://github.com/owner/project/issues/1"))
+
+    def test_empty_contract(self):
+        for field, detail in (("Acceptance","Criteria are undefined"), ("Justification","Engineering rationale is undefined"), ("Acceptance","Criteria are unmet"), ("Justification","No rationale exists")):
+            with self.assertRaises(ValueError):
+                review.required(field + ": " + detail, field)
+
+    def test_incomplete_evidence(self):
+        for text in (
+            'Tests timed out',
+            'Tests not executed',
+            '12 tests run with only 11 passing',
+            'Tests run: 0',
+            '10 tests with only 9 passed',
+            'Login test fails',
+            'The tests were never run',
+            'The suite was never run',
+            'All tests crashed',
+            'Only half passed',
+            'Tests did not finish',
+            'Run returned exit code 1',
+            'Tests were not completed',
+            'Tests did not succeed',
+            'Tests were not started',
+            'Tests were never executed',
+            'Two test errors',
+            'Zero of twelve tests passed',
+            '10/12 checks passed',
+            '9 / 10 tests passed',
+            '9 tests passed out of 10',
+            'Passed 2 of 3 tests',
+            'Tests passed but validation was not successful',
+            'Confirmed regression still persists',
+            'No tests ran',
+            'Tests did not pass',
+            'one test passed and another failed',
+            'Tests failed',
+            'Testing pending',
+            'CI is failing',
+            'Build: failed',
+            '2 failures',
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                review.required("Verified: PASS - " + text, "Verified")
+        review.required("Verified: PASS - Response returned HTTP 200", "Verified")
+        review.required("Verified: PASS - Setup succeeded, no tests failed", "Verified")
+        review.required("Verified: PASS - The preference persists after restarting", "Verified")
+        review.required("Verified: PASS - Run returned exit code 0", "Verified")
+        review.required("Verified: PASS - Login succeeded with zero errors", "Verified")
+        review.required("Verified: PASS - 10/10 passed - Steam setup reached the main menu", "Verified")
+        review.required("Verified: PASS - 36/36 passed - Steam AppInfo V42 validation on macOS 15.5", "Verified")
+        with self.assertRaises(ValueError):
+            review.reference("Justification: " + TARGET["html_url"])
+        with self.assertRaises(ValueError):
+            review.reference("Justification: Improve startup (#121)")
+        with self.assertRaises(ValueError):
+            review.reference(BODY + "\nRelated to #121")
+
+    def test_audit_continues_after_failure(self):
+        with patch("sys.argv", ["review.py"]), patch.object(review, "open_pulls", return_value=[PR,dict(PR,number=126)]), \
+                patch.object(review,"read_api",side_effect=[review.subprocess.TimeoutExpired("gh",1),dict(PR,body="")]), \
+                patch.object(review,"pages",return_value=[]), patch.object(review,"recent_work",return_value=[]), \
+                patch("sys.stdout",new_callable=io.StringIO) as output, self.assertRaises(SystemExit):
+            review.main()
+        self.assertIn("PR #125",output.getvalue())
+        self.assertIn("PR #126",output.getvalue())
+
+    def test_wrong_target(self):
+        for row in (dict(TARGET,state="closed"),dict(TARGET,pull_request={}),dict(TARGET,html_url="other")):
+            with patch.object(review,"read_api",return_value=row), self.assertRaises(ValueError):
+                review.check(ISSUE,pulls=[])
+
+    def test_no_closing_or_unverified(self):
+        for text in ("Fixes #12", "Closes: 0xLeathery/protium#123", "Resolves "+TARGET["html_url"],
+                     "Hold merge", "Issue: #123", "Verified: Tested twice"):
+            with self.assertRaises(ValueError):
+                review.check(BODY+"\n"+text,pulls=[])
+        for key in ("Problem","Solution","Acceptance","Verified","Justification"):
+            with self.assertRaises(ValueError):
+                review.check(BODY.replace(key+":",key+": Pending "),pulls=[])
+        for pr in (dict(PR,draft=True),dict(PR,state="closed")):
+            with self.assertRaises(ValueError):
+                review.check(BODY,pr,[])
+
+    def test_closing_links_and_commits(self):
+        for n,sha,msg in ((0,"abc","Normal"),(1,"abc","Normal"),(0,"bad","Normal"),(0,"abc","Closed #4")):
+            data=dict(data=dict(repository=dict(pullRequest=dict(headRefOid=sha,
+                      closingIssuesReferences=dict(totalCount=n)))))
+            with patch("subprocess.check_output",side_effect=[json.dumps(data),
+                    json.dumps([[dict(sha="abc",commit=dict(message=msg))]])]):
+                if not n and sha=="abc" and msg=="Normal":
+                    review.check_links(PR)
                 else:
-                    review.main()
+                    with self.assertRaises(ValueError):
+                        review.check_links(PR)
 
-    def test_weekly_rechecks_task_and_pr_drift(self):
-        rows = {"G7": ("Testing", "", "")}
-        issues = {"G7": ISSUE["url"]}
-        self.assertEqual(list(review.audit_delivery(rows, issues, [PR])), [])
-        self.assertEqual(len(list(review.audit_delivery(rows, {}, [PR]))), 2)
-        self.assertEqual(len(list(review.audit_delivery(rows, issues, [PR, dict(PR, number=95)]))), 2)
-        rows["G7"] = ("In Progress", "", "")
-        self.assertIn("no longer", next(review.audit_delivery(rows, issues, [PR])))
+    def test_stale_head(self):
+        with patch("sys.argv",["review.py","--pr","125"]), patch.dict("os.environ",{"GH_TOKEN":"fixture","EXPECTED_HEAD":"old"}), \
+                patch("subprocess.check_output",return_value=json.dumps(PR)),self.assertRaisesRegex(ValueError,"head changed"):
+            review.main()
 
-    def test_hosted_review_requires_credentials_before_api_calls(self):
-        with patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}, clear=True), \
-                patch("sys.argv", ["review.py", "--pr", "94"]), \
-                patch("subprocess.check_output") as api:
-            with self.assertRaisesRegex(ValueError, "Missing PROTIUM_PROJECTS_READ"):
-                review.main()
-            api.assert_not_called()
+    def test_weekly_reports_bad_body(self):
+        with patch("sys.argv",["review.py"]),patch.object(review,"open_pulls",return_value=[PR]), \
+                patch.object(review,"read_api",return_value=dict(PR,body="")),patch.object(review,"pages",return_value=[]), \
+                patch.object(review,"recent_work",return_value=[]),self.assertRaises(SystemExit):
+            review.main()

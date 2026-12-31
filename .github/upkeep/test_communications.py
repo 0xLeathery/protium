@@ -125,5 +125,6 @@ class CommunicationTests(unittest.TestCase):
             publish.assert_called_once_with(PLAN, [])
 
     def test_roundup_choice_passes_project_review(self):
-        with patch.object(review, "projects", return_value={"R7": ("Testing", "", "")}):
-            review.check("Project: R7\nStatus: Testing\nDiscussions: Roundup")
+        from test_review import BODY
+        with patch.object(review, "open_pulls", return_value=[]):
+            review.check(BODY.split("Discussions:")[0] + "Discussions: Roundup")
