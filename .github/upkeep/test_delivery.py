@@ -8,7 +8,7 @@ from test_review import BODY
 
 ISSUE = "Issue: #121\n" + BODY.split("\n", 1)[1]
 TARGET = dict(state="open", html_url=f"https://github.com/{review.REPO}/issues/121")
-PR = dict(number=125, state="open", draft=False, body=ISSUE, head=dict(sha="abc"), commits=1)
+PR = dict(number=125, state="open", draft=False, title="Improve setup", body=ISSUE, head=dict(sha="abc"), commits=1)
 
 
 class DeliveryTests(unittest.TestCase):
@@ -68,12 +68,40 @@ class DeliveryTests(unittest.TestCase):
         with patch.object(review, "read_api", return_value=TARGET), self.assertRaisesRegex(ValueError, "incomplete"):
             review.check(ISSUE, pulls=[dict(number=99,body="Maintenance")])
 
-    def test_missing_commits_even_when_head_matches(self):
-        links = dict(nodes=[], pageInfo=dict(hasNextPage=False))
-        pr = dict(headRefOid="abc", commits=dict(totalCount=2), closingIssuesReferences=links)
-        result = dict(data=dict(repository=dict(pullRequest=pr)))
-        with patch("subprocess.check_output",side_effect=[json.dumps(result),json.dumps([[dict(sha="abc")]])]), \
-                self.assertRaisesRegex(ValueError,"Incomplete duplicate"):
+    def test_title_and_related_references(self):
+        with patch.object(review, "check_links") as links, self.assertRaisesRegex(ValueError, "closing"):
+            review.check(BODY, dict(PR, title="Fixes #121"), [])
+        links.assert_not_called()
+        for row in (dict(title="Closes #121", body="Details"), dict(body="Related: #121")):
+            with patch.object(review, "read_api", return_value=TARGET), self.assertRaisesRegex(ValueError, "duplicate"):
+                review.check(ISSUE, pulls=[dict(PR, number=5, **row)])
+
+    @staticmethod
+    def page(oids, total, cursor=None, head="abc", links=(), message="Normal"):
+        commits = dict(totalCount=total, nodes=[dict(commit=dict(oid=o, message=message)) for o in oids],
+                       pageInfo=dict(hasNextPage=cursor is not None, endCursor=cursor))
+        references = dict(totalCount=len(links), pageInfo=dict(hasNextPage=False),
+                          nodes=[dict(number=n, repository=dict(nameWithOwner=review.REPO)) for n in links])
+        row = dict(headRefOid=head, commits=commits, closingIssuesReferences=references)
+        return json.dumps(dict(data=dict(repository=dict(pullRequest=row))))
+
+    def test_large_pr_reads_every_page(self):
+        pages = [self.page(list(range(100)), 251, "a"),
+                 self.page(list(range(100, 200)), 251, "b", message="Fixes #987"),
+                 self.page(list(range(200, 250)) + ["abc"], 251)]
+        with patch("subprocess.check_output", side_effect=pages) as read:
+            self.assertEqual(review.reference_inventory(998, "abc"), {987})
+            self.assertIn("cursor=a", read.call_args_list[1].args[0])
+            self.assertIn("cursor=b", read.call_args_list[2].args[0])
+
+    def test_partial_or_inconsistent_commit_pages(self):
+        first = self.page(["one"], 2, "next")
+        for last in (self.page(["abc"], 2, head="changed"), self.page(["abc"], 3),
+                     self.page(["abc"], 2, "next"), self.page(["one"], 2),
+                     self.page([], 2), self.page(["abc"], 2, links=[9])):
+            with patch("subprocess.check_output", side_effect=[first, last]), self.assertRaises(ValueError):
+                review.reference_inventory(997, "abc")
+        with patch("subprocess.check_output", return_value=self.page(["abc"], 2)), self.assertRaises(ValueError):
             review.reference_inventory(999, "abc")
 
     def test_existing_relationship(self):
@@ -92,6 +120,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_incomplete_evidence(self):
         for text in (
+            'The test suite never passed',
             'Tests timed out',
             'Tests not executed',
             '12 tests run with only 11 passing',
@@ -127,6 +156,7 @@ class DeliveryTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 review.required("Verified: PASS - " + text, "Verified")
+        review.required("Verified: PASS - All tests passed without errors", "Verified")
         review.required("Verified: PASS - Response returned HTTP 200", "Verified")
         review.required("Verified: PASS - Setup succeeded, no tests failed", "Verified")
         review.required("Verified: PASS - The preference persists after restarting", "Verified")
@@ -151,6 +181,17 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("PR #125",output.getvalue())
         self.assertIn("PR #126",output.getvalue())
 
+    @patch.dict("os.environ", {}, clear=True)
+    def test_audit_reports_pr_findings_before_followup_timeout(self):
+        with patch("sys.argv", ["review.py"]), patch.object(review, "open_pulls", return_value=[PR]), \
+                patch.object(review, "read_api", return_value=dict(PR, body="")), \
+                patch.object(review, "pages", return_value=[]), \
+                patch.object(review, "recent_work", side_effect=review.subprocess.TimeoutExpired("gh", 1)), \
+                patch("sys.stdout", new_callable=io.StringIO) as output, \
+                self.assertRaises(review.subprocess.TimeoutExpired):
+            review.main()
+        self.assertIn("PR #125 needs review", output.getvalue())
+
     def test_wrong_target(self):
         for row in (dict(TARGET,state="closed"),dict(TARGET,pull_request={}),dict(TARGET,html_url="other")):
             with patch.object(review,"read_api",return_value=row), self.assertRaises(ValueError):
@@ -169,16 +210,12 @@ class DeliveryTests(unittest.TestCase):
                 review.check(BODY,pr,[])
 
     def test_closing_links_and_commits(self):
-        for n,sha,msg in ((0,"abc","Normal"),(1,"abc","Normal"),(0,"bad","Normal"),(0,"abc","Closed #4")):
-            data=dict(data=dict(repository=dict(pullRequest=dict(headRefOid=sha,
-                      closingIssuesReferences=dict(totalCount=n)))))
-            with patch("subprocess.check_output",side_effect=[json.dumps(data),
-                    json.dumps([[dict(sha="abc",commit=dict(message=msg))]])]):
-                if not n and sha=="abc" and msg=="Normal":
-                    review.check_links(PR)
-                else:
-                    with self.assertRaises(ValueError):
-                        review.check_links(PR)
+        for response in (self.page(["abc"], 1, links=[4]), self.page(["bad"], 1),
+                         self.page(["abc"], 1, message="Closed #4"), self.page(["one", "abc"], 2)):
+            with patch("subprocess.check_output", return_value=response), self.assertRaises(ValueError):
+                review.check_links(PR)
+        with patch("subprocess.check_output", return_value=self.page(["abc"], 1)):
+            review.check_links(PR)
 
     def test_stale_head(self):
         with patch("sys.argv",["review.py","--pr","125"]), patch.dict("os.environ",{"GH_TOKEN":"fixture","EXPECTED_HEAD":"old"}), \

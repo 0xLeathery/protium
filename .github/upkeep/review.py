@@ -79,7 +79,7 @@ def required(body, name):
             if counts[1] != counts[2]:
                 raise ValueError("Report the complete successful run")
             evidence = evidence[counts.end():]
-        evidence = re.sub(r"(?i)\b(?:zero|no|0)\s+(?:(?:tests?|checks?)\s+)?(?:errors?|failures?|failed|skipped)\b", "clean", evidence)
+        evidence = re.sub(r"(?i)\b(?:zero|no|0|without)\s+(?:(?:tests?|checks?)\s+)?(?:errors?|failures?|failed|skipped)\b", "clean", evidence)
         if re.search(r"(?i)\bexit code\s+(?!0\b)", evidence):
             raise ValueError("Verification must finish successfully")
         summary = re.sub(r"(?i)\b(?:HTTP(?: status)?|macOS|exit code|port)\s+\d+\b", "value", evidence)
@@ -89,12 +89,24 @@ def required(body, name):
         if re.search(r"(?i)\b(?:(?:tests?|suite|runner|checks?|verification) (?:all )?(?:crash(?:es|ed)?|broke|hangs?|hung|stalled|terminated|died)|"
                      r"(?:only|just|less than|fewer than|all but) (?:a )?(?:half|some|part|one|two|three|a few|most|several)|"
                      r"partial(?:ly)?|not all|not (?:completed|finished|started|run|executed|performed|tested|verified|successful|pass(?:ed)?)|"
-                     r"(?:did not|didn.t|could not|couldn.t) (?:pass|run|succeed|complete|execute|start|finish)|never (?:finished|completed|ran|executed|performed|started|run|tested)|(?:no|zero) (?:tests?|checks?|assertions?|cases?|suites?)|zero of|none of|timed out|timeouts?|"
+                     r"(?:did not|didn.t|could not|couldn.t) (?:pass|run|succeed|complete|execute|start|finish)|never (?:passed|succeeded|finished|completed|ran|executed|performed|started|run|tested)|(?:no|zero) (?:tests?|checks?|assertions?|cases?|suites?)|zero of|none of|timed out|timeouts?|"
                      r"(?:regression|problem|defect|failure|bug|crash) (?:still )?(?:persists?|present)|still broken|regressed|aborted|cancell?ed|"
                      r"errors?|fail(?:s|ed|ing|ures?)?|untested|skipped|unsuccessful|unverified|"
                      r"pending|incomplete|inconclusive)\b", evidence):
             raise ValueError("Resolve failed or pending verification")
     return value
+
+
+REFERENCE_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:related(?: to)?|refs?|issues?|references?)\b", re.I)
+LOCAL_ISSUE = r"(?:(?<![\w/])#|0xLeathery/protium#|https://github\.com/0xLeathery/protium/issues/)(\d+)\b"
+CLOSE_LOCAL = re.compile(
+    r"\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))\s*:?\s*"
+    r"(?:(?:0xLeathery/protium)?#|https://github\.com/0xLeathery/protium/issues/)(\d+)\b", re.I)
+
+
+def mentioned_issues(text):
+    return {int(n) for line in text.splitlines() if REFERENCE_LINE.match(line)
+            for n in re.findall(LOCAL_ISSUE, line, re.I)}
 
 
 def reference(body):
@@ -110,11 +122,8 @@ def reference(body):
     match = re.fullmatch(r"(?:#|https://github\.com/0xLeathery/protium/issues/)([1-9]\d*)", link)
     if not match:
         raise ValueError("Reference a Protium issue using #NUMBER or its URL")
-    for line in body.splitlines():
-        if re.match(r"(?i)^\s*(?:[-*]\s*)?(?:related to|refs?|issues?|references?)\b", line):
-            links = re.findall(r"(?i)(?:(?<![\w/])#|0xLeathery/protium#|https://github\.com/0xLeathery/protium/issues/)(\d+)", line)
-            if set(links) - {match[1]}:
-                raise ValueError("Specify a single issue for this change")
+    if mentioned_issues(body) - {int(match[1])}:
+        raise ValueError("Specify a single issue for this change")
     return "#" + match[1]
 
 
@@ -127,7 +136,7 @@ def check(body, pr=None, pulls=None):
     body = visible(body)
     if pr and (pr["state"] != "open" or pr["draft"]):
         raise ValueError("Submit a verified, open non-draft PR")
-    if DIRECTIVE.search(body) or re.search(
+    if DIRECTIVE.search(body) or (pr and DIRECTIVE.search(pr["title"])) or re.search(
             r"(?im)^\s*(?:hold (?:merge|for verification)|keep this PR open pending)\b", body):
         raise ValueError("Remove closing directives and resolve outstanding holds")
     if field(body, "Status") != "Testing":
@@ -159,17 +168,10 @@ def check(body, pr=None, pulls=None):
             same = not key.startswith("#") and any(
                 " ".join(re.findall(r"\w+", reason.casefold())) == key for reason in reasons
             )
-        if key.startswith("#") and re.search(
-                r"(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))\s*:?\s*"
-                r"(?:(?:0xLeathery/protium)?#|https://github\.com/0xLeathery/protium/issues/)"
-                + key[1:] + r"\b", text):
-            same = True
         if key.startswith("#"):
-            for line in text.splitlines():
-                if re.match(r"(?i)^\s*(?:[-*]\s*)?(?:related to|refs?|issue|references?)\b", line):
-                    if re.search(r"(?i)(?:(?<![\w/])#|0xLeathery/protium#|https://github\.com/0xLeathery/protium/issues/)"
-                                 + key[1:] + r"\b", line):
-                        same = True
+            all_text = (other.get("title") or "") + "\n" + text
+            if int(key[1:]) in mentioned_issues(all_text) or key[1:] in CLOSE_LOCAL.findall(all_text):
+                same = True
         if same:
             raise ValueError(f"Check duplicate work with PR #{other['number']}")
         if key.startswith("#"):
@@ -185,48 +187,65 @@ def closing_targets(other):
     return reference_inventory(other["number"], other["head"]["sha"])
 
 
+def commit_evidence(number, sha):
+    # The PR commits REST endpoint stops at 250. Bind every page to the same head.
+    query = """query($n:Int!, $cursor:String){repository(owner:"0xLeathery", name:"protium"){
+      pullRequest(number:$n){
+        headRefOid
+        commits(first:100,after:$cursor){
+          totalCount pageInfo{hasNextPage endCursor} nodes{commit{oid message}}
+        }
+        closingIssuesReferences(first:100){
+          totalCount pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}
+        }
+      }
+    }}"""
+    cursor, expected = None, None
+    seen, commits = set(), {}
+    while True:
+        args = ["gh", "api", "graphql", "-f", "query=" + query, "-F", f"n={number}"]
+        if cursor:
+            args.extend(["-f", "cursor=" + cursor])
+        result = json.loads(subprocess.check_output(args, timeout=60))
+        row = result["data"]["repository"]["pullRequest"]
+        if result.get("errors") or row["headRefOid"] != sha:
+            raise ValueError("PR changed or incomplete commit evidence")
+        links, page = row["closingIssuesReferences"], row["commits"]
+        if links["pageInfo"]["hasNextPage"] or len(links["nodes"]) != links["totalCount"]:
+            raise ValueError("Incomplete closing references")
+        snapshot = (page["totalCount"], links)
+        if expected is not None and snapshot != expected:
+            raise ValueError("PR evidence changed during pagination")
+        expected = snapshot
+        for node in page["nodes"]:
+            commit = node["commit"]
+            if commit["oid"] in commits:
+                raise ValueError("Repeated commit during pagination")
+            commits[commit["oid"]] = commit["message"]
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        cursor = page["pageInfo"]["endCursor"]
+        if not cursor or cursor in seen or not page["nodes"] or len(commits) >= page["totalCount"]:
+            raise ValueError("Incomplete commit pagination")
+        seen.add(cursor)
+    if not commits or len(commits) != page["totalCount"] or next(reversed(commits)) != sha:
+        raise ValueError("Incomplete commit evidence")
+    return links["nodes"], tuple(commits.values())
+
+
 @lru_cache(maxsize=None)
 def reference_inventory(number, sha):
-    other = {"number": number, "head": {"sha": sha}}
-    # GitHub accounts for relationships established outside the PR description.
-    query = """query($n:Int!){repository(owner:"0xLeathery",name:"protium"){
-     pullRequest(number:$n){headRefOid commits{totalCount} closingIssuesReferences(first:100){
-        pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}}}}"""
-    result = json.loads(subprocess.check_output(
-        ["gh", "api", "graphql", "-f", "query=" + query, "-F", f"n={other['number']}"], timeout=60))
-    pr = result["data"]["repository"]["pullRequest"]
-    links = pr["closingIssuesReferences"]
-    if result.get("errors") or pr["headRefOid"] != other["head"]["sha"] or links["pageInfo"]["hasNextPage"]:
-        raise ValueError("Refresh incomplete duplicate evidence")
-    numbers = {i["number"] for i in links["nodes"] if i["repository"]["nameWithOwner"] == REPO}
-    result = subprocess.check_output(["gh","api","--paginate","--slurp",
-        f"repos/{REPO}/pulls/{other['number']}/commits?per_page=100"],timeout=120)
-    commits = [c for page in json.loads(result) for c in page]
-    if not commits or len(commits) != pr["commits"]["totalCount"] or commits[-1]["sha"] != other["head"]["sha"]:
-        raise ValueError("Incomplete duplicate commit evidence")
-    for c in commits:
-        text = c["commit"]["message"]
-        numbers.update(int(n) for n in re.findall(
-            r"(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?))\s*:?\s*"
-            r"(?:(?:0xLeathery/protium)?#|https://github\.com/0xLeathery/protium/issues/)(\d+)", text))
+    links, messages = commit_evidence(number, sha)
+    numbers = {i["number"] for i in links if i["repository"]["nameWithOwner"] == REPO}
+    for message in messages:
+        numbers.update(int(n) for n in CLOSE_LOCAL.findall(message))
     return numbers
 
 
 def check_links(pr):
-    # Check GitHub's own closing links as well as commit messages.
-    query = """query($n:Int!){repository(owner:"0xLeathery",name:"protium"){
-     pullRequest(number:$n){headRefOid closingIssuesReferences(first:1){totalCount}}}}"""
-    data = json.loads(subprocess.check_output(
-        ["gh", "api", "graphql", "-f", "query=" + query, "-F", f"n={pr['number']}"], timeout=60))
-    row = data["data"]["repository"]["pullRequest"]
-    if data.get("errors") or row["headRefOid"] != pr["head"]["sha"] or row["closingIssuesReferences"]["totalCount"]:
-        raise ValueError("PR changed or has automatic closing links")
-    result = subprocess.check_output(["gh", "api", "--paginate", "--slurp",
-        f"repos/{REPO}/pulls/{pr['number']}/commits?per_page=100"], timeout=120)
-    commits = [c for page in json.loads(result) for c in page]
-    if (len(commits) != pr["commits"] or not commits or commits[-1]["sha"] != pr["head"]["sha"]
-            or any(DIRECTIVE.search(c["commit"]["message"]) for c in commits)):
-        raise ValueError("Incomplete commit evidence or closing directive")
+    links, messages = commit_evidence(pr["number"], pr["head"]["sha"])
+    if links or len(messages) != pr["commits"] or any(DIRECTIVE.search(m) for m in messages):
+        raise ValueError("Automatic closing link, incomplete commit evidence or closing directive")
 
 
 def open_pulls():
@@ -288,7 +307,7 @@ def main():
         if os.getenv("VERIFY_PR_EVENT") == "1":
             with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
                 event = json.load(stream)["pull_request"]
-            if (event["number"] != args.pr or event["body"] != pr["body"]
+            if (event["number"] != args.pr or event["title"] != pr["title"] or event["body"] != pr["body"]
                     or event["head"]["sha"] != pr["head"]["sha"]
                     or event["base"]["sha"] != pr["base"]["sha"]):
                 raise ValueError("PR changed since the triggering event")
@@ -308,10 +327,10 @@ def main():
             findings.append(f"PR #{number} needs review: GitHub evidence incomplete")
         except ValueError as error:
             findings.append(f"PR #{number} needs review: {error}")
-    for note in recent_work(now):
-        print("- " + note)
     for finding in findings:
         print("- " + finding)
+    for note in recent_work(now):
+        print("- " + note)
     print("Review recent releases, game reports and implemented Ideas for follow-up.")
     if findings:
         print("Follow-up required. See the items above.")

@@ -16,7 +16,7 @@ CHECK = dict(id=123, app=dict(id=15368, slug="github-actions"), name="project-re
              head_sha=HEAD, external_id="project-review:42:90:2", status="in_progress", conclusion=None,
              details_url="https://github.com/0xLeathery/protium/actions/runs/90/attempts/2")
 BASE = dict(ref="macos-port", sha="b" * 40, repo=dict(full_name=pc.REPO))
-PR = dict(number=42, state="open", draft=False, body="trusted review input", head=dict(sha=HEAD), base=BASE)
+PR = dict(number=42, state="open", draft=False, title="Review evidence", body="trusted review input", head=dict(sha=HEAD), base=BASE)
 STATUS = dict(context="project-review", state="success", target_url=CHECK["details_url"])
 DONE = dict(CHECK, status="completed", conclusion="success")
 
@@ -109,7 +109,7 @@ class ProjectCheck(unittest.TestCase):
     def test_no_success_on_stale_or_closed_pr(self):
         for change in [dict(head=dict(sha="b"*40)), dict(state="closed"), dict(draft=True),
                        dict(base=dict(BASE, ref="elsewhere")), dict(base=dict(BASE, sha="c"*40)),
-                       dict(body="edited"), dict(number=43), dict(base=dict(BASE, repo=dict(full_name="fork/protium")))]:
+                       dict(body="edited"), dict(title="Fixes #121"), dict(number=43), dict(base=dict(BASE, repo=dict(full_name="fork/protium")))]:
             with patch.object(pc, "api", side_effect=[CHECK, dict(PR, **change)]) as gh, \
                     patch("builtins.open", mock_open(read_data=json.dumps(dict(pull_request=PR)))), \
                     self.assertRaises(ValueError):
@@ -143,7 +143,7 @@ class ProjectCheck(unittest.TestCase):
                 patch.dict("os.environ", dict(ENV, VERIFY_PR_EVENT="1", EXPECTED_HEAD=HEAD, GH_TOKEN="fixture")), \
                 patch("builtins.open", mock_open(read_data=json.dumps(dict(pull_request=PR)))), \
                 patch.object(review, "check") as check, patch("subprocess.check_output") as read:
-            for change in [dict(body="edited"), dict(base=dict(BASE, sha="c"*40))]:
+            for change in [dict(body="edited"), dict(title="Fixes #121"), dict(base=dict(BASE, sha="c"*40))]:
                 read.return_value = json.dumps(dict(PR, **change))
                 with self.assertRaisesRegex(ValueError, "PR changed"):
                     review.main()

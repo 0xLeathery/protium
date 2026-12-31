@@ -27,7 +27,8 @@ def verify_pr(env, live):
                 or pr["head"]["sha"] != env["HEAD_SHA"] or pr["base"]["ref"] != "macos-port"
                 or pr["base"]["repo"]["full_name"] != REPO):
             raise ValueError("Unexpected PR identity")
-    if event["body"] != live["body"] or event["base"]["sha"] != live["base"]["sha"]:
+    if (event["title"] != live["title"] or event["body"] != live["body"]
+            or event["base"]["sha"] != live["base"]["sha"]):
         raise ValueError("PR changed since the triggering event")
 
 
