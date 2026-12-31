@@ -45,6 +45,23 @@ class DeliveryTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 review.required("Verified: PASS - " + text, "Verified")
 
+    def test_observed_outcomes_and_test_prefix(self):
+        for text in ("Plan to exercise the launcher", "Test completed with 2 crashes",
+                     "12 tests passed, 2 crashes", "Tests passed, crashes: 2",
+                     "12/12 passed - 120 assertions passed, only 9 tests passed"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                review.required("Verified: PASS - " + text, "Verified")
+        for text in ("12/12 passed - 120 assertions passed",
+                     "12/12 passed - 120 assertions passed with 12 tests",
+                     "12/12 passed - 12 tests passed with 120 assertions",
+                     "2 crash recovery tests passed", "12 tests passed, 0 crashes"):
+            review.required("Verified: PASS - " + text, "Verified")
+
+    def test_free_form_observations_receive_advice(self):
+        for prefix in ("PASS - ", "PASS - 12/12 passed - "):
+            body = BODY.replace("PASS - Invalid attempt tests passed", prefix + "The menu button opens Settings")
+            self.assertIn("Confirm the observed behaviour against the reported test", review.check(body, pulls=[]))
+
     def test_ready(self):
         with patch.object(review, "read_api", return_value=TARGET):
             for body in (ISSUE, ISSUE.replace("#121", TARGET["html_url"]), BODY):

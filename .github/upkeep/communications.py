@@ -145,11 +145,16 @@ def audit(prs, threads, now):
             # direct commitments for the separate read-only follow-up audit.
             promises = {s for s in decisions(pr) if re.fullmatch(r"Planned - \S.*", s)
                         or re.fullmatch(re.escape(ROOT) + r"/discussions/[1-9]\d*(?:#discussioncomment-\d+)?", s)}
-            for promise in sorted(promises):
+            missing = False
+            for index, promise in enumerate(sorted(promises), 1):
                 explicit = dict(pr, body="Discussions: " + promise)
                 if any(audit([explicit], threads, now)):
-                    yield pr
-                    break
+                    # Identify each missing commitment without echoing PR text.
+                    target = "planned follow-up" if promise.startswith("Planned - ") else promise
+                    print(f"PR #{pr['number']} missing commitment {index} of {len(promises)} ({target})")
+                    missing = True
+            if missing:
+                yield pr
             continue
         if auto and merged(pr).date() >= week(now)[1]:
             print(f"PR #{pr['number']} queued for Monday")

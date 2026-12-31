@@ -84,6 +84,11 @@ def required(body, name):
                      r"(?:(?:is|are|was|were|has been|have been) )?(?:scheduled|planned|deferred|postponed|awaiting|tomorrow|due|to (?:come|follow))|"
                      r"(?:scheduled|planned|deferred|postponed|awaiting) (?:testing|verification|validation|tests?|checks?))\b", evidence):
             raise ValueError("Report an observed result, not a future test")
+        if re.search(r"(?i)\b(?:plan(?:ning)?|intend(?:ing)?|expect(?:ing)?|going) to\b", evidence):
+            raise ValueError("Report the observed outcome")
+        if re.search(r"(?i)\b(?:[1-9]\d*|one|two|three|several|multiple)\s+(?:\w+ ){0,2}crash(?:es)?\b"
+                     r"(?![ -](?:recovery|test|handling|simulation|scenario))|\bcrash(?:es)?\s*[:=]\s*[1-9]\d*\b", evidence):
+            raise ValueError("Resolve reported crashes")
         counts = re.match(r"([1-9]\d*)/([1-9]\d*) passed - ", evidence)
         if counts:
             if counts[1] != counts[2]:
@@ -119,7 +124,8 @@ def required(body, name):
         amounts = {}
         primary = None
         if counts:
-            amounts[None] = {int(counts[1])}
+            amounts["test"] = {int(counts[1])}
+            primary = "test"
         independent = not counts
         for match in re.finditer(r"\b\d+\b", summary):
             before, after = summary[:match.start()], summary[match.end():]
@@ -227,6 +233,11 @@ def check(body, pr=None, pulls=None, *, title="", report=True):
     advice = []
     if re.findall(r"(?m)^Status: (.*)$", body.replace("\r\n", "\n")) != ["Testing"]:
         advice.append("Update the testing status")
+    # Free-form observations need human assessment. Unfamiliar wording
+    # cannot block a declaration that otherwise satisfies the contract.
+    observation = re.sub(r"^(?:PASS - )?(?:\d+/\d+ passed - )?", "", field(body, "Verified"))
+    if not re.search(rf"(?i)\b{SUCCESS}\b", observation):
+        advice.append("Confirm the observed behaviour against the reported test")
     if not field(body, "Verified").startswith("PASS - "):
         advice.append("Prefer the standard PASS prefix")
     try:

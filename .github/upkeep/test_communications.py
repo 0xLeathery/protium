@@ -58,6 +58,16 @@ class CommunicationTests(unittest.TestCase):
         with patch.object(c, "pages", return_value=[dict(THREAD, body=c.ROOT + "/pull/65")]):
             self.assertFalse(list(c.audit([pr], [thread], NOW)))
 
+    def test_each_missing_promise_is_reported_once_per_pr(self):
+        other = c.ROOT + "/discussions/55"
+        pr = choice(LINK + "\nDiscussions: " + other + "\nDiscussions: " + LINK)
+        with patch("builtins.print") as log:
+            self.assertEqual(list(c.audit([pr], [], NOW)), [pr])
+        missing = [str(call) for call in log.call_args_list if "missing commitment" in str(call)]
+        self.assertEqual(len(missing), 2)
+        self.assertIn(LINK, missing[0])
+        self.assertIn(other, missing[1])
+
     def test_roundup_cannot_replace_a_promised_reply(self):
         for value in ("Planned - Reply", LINK):
             ambiguous = choice("Roundup\nDiscussions: " + value)
