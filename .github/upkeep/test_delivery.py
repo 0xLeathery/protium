@@ -62,6 +62,23 @@ class DeliveryTests(unittest.TestCase):
             body = BODY.replace("PASS - Invalid attempt tests passed", prefix + "The menu button opens Settings")
             self.assertIn("Confirm the observed behaviour against the reported test", review.check(body, pulls=[]))
 
+    def test_unqualified_outcomes_apply_to_tests_in_either_order(self):
+        for counts in ("120 assertions across 12 tests", "12 tests with 120 assertions"):
+            for suffix in (" with 12 passing", ", 12 passed"):
+                review.required("Verified: " + counts + suffix, "Verified")
+            for n in (9, 120):
+                with self.assertRaises(ValueError):
+                    review.required(f"Verified: {counts} with {n} passing", "Verified")
+
+    def test_application_crash_overrides_success(self):
+        for observation in ("12 tests passed but the application crashed",
+                            "Tests passed, the app still crashes", "Game crashed after tests passed"):
+            with self.assertRaises(ValueError):
+                review.required("Verified: " + observation, "Verified")
+        for result in ("Crash recovery test passed and the app reopened",
+                       "The app crash recovery tests passed", "Tests passed, the app did not crash"):
+            review.required("Verified: " + result, "Verified")
+
     def test_ready(self):
         with patch.object(review, "read_api", return_value=TARGET):
             for body in (ISSUE, ISSUE.replace("#121", TARGET["html_url"]), BODY):

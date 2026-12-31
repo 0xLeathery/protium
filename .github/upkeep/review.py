@@ -89,6 +89,11 @@ def required(body, name):
         if re.search(r"(?i)\b(?:[1-9]\d*|one|two|three|several|multiple)\s+(?:\w+ ){0,2}crash(?:es)?\b"
                      r"(?![ -](?:recovery|test|handling|simulation|scenario))|\bcrash(?:es)?\s*[:=]\s*[1-9]\d*\b", evidence):
             raise ValueError("Resolve reported crashes")
+        # A passing test harness cannot override an observed product crash.
+        # Scenario names such as "app crash recovery" are not outcomes.
+        if re.search(r"(?i)\b(?:app(?:lication)?|game|launcher|Protium)\s+"
+                     r"(?:(?:also|still|then|has|had|itself)\s+)*(?:crashed|crashes)\b", evidence):
+            raise ValueError("Resolve the observed application crash")
         counts = re.match(r"([1-9]\d*)/([1-9]\d*) passed - ", evidence)
         if counts:
             if counts[1] != counts[2]:
@@ -122,10 +127,8 @@ def required(body, name):
         # A test can contain several assertions. Compare labels within
         # their unit and associate an unqualified result with the run.
         amounts = {}
-        primary = None
         if counts:
             amounts["test"] = {int(counts[1])}
-            primary = "test"
         independent = not counts
         for match in re.finditer(r"\b\d+\b", summary):
             before, after = summary[:match.start()], summary[match.end():]
@@ -145,12 +148,13 @@ def required(body, name):
             kind = named[1].lower().removesuffix("s") if named else None
             if kind in ("test", "case", "spec", "check"):
                 kind = "test"
-            if kind and not primary:
-                primary = kind
             amounts.setdefault(kind, set()).add(int(match[0]))
             # Distinct totals need distinct, explicitly successful suites,
             # e.g. "12 tests passed and 9 checks succeeded".
             independent &= bool(not label and re.match(rf"(?i)\s+{unit}\s+{SUCCESS}\b", after))
+        # A bare outcome describes the test run even when the assertion
+        # count was listed first. Without tests use the sole named unit.
+        primary = "test" if "test" in amounts else next((k for k in amounts if k), None)
         if primary and None in amounts:
             amounts[primary].update(amounts.pop(None))
         if any(0 in values or (len(values) > 1 and not independent) for values in amounts.values()):

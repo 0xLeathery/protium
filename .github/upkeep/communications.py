@@ -129,7 +129,7 @@ def references(post, pr):
             and re.search(rf"(?:{re.escape(ROOT)}/pull/|(?<![\w/])#){n}(?![0-9])", post["body"]))
 
 
-def audit(prs, threads, now):
+def audit(prs, threads, now, *, used=None):
     comments = {}
     for pr in prs:
         if pr["mergedAt"] <= START:
@@ -146,9 +146,13 @@ def audit(prs, threads, now):
             promises = {s for s in decisions(pr) if re.fullmatch(r"Planned - \S.*", s)
                         or re.fullmatch(re.escape(ROOT) + r"/discussions/[1-9]\d*(?:#discussioncomment-\d+)?", s)}
             missing = False
-            for index, promise in enumerate(sorted(promises), 1):
+            # Match specific thread obligations before general promises.
+            # One reply cannot establish two distinct deliveries.
+            claimed = set()
+            ordered = sorted(promises, key=lambda s: (s.startswith("Planned - "), s))
+            for index, promise in enumerate(ordered, 1):
                 explicit = dict(pr, body="Discussions: " + promise)
-                if any(audit([explicit], threads, now)):
+                if any(audit([explicit], threads, now, used=claimed)):
                     # Identify each missing commitment without echoing PR text.
                     target = "planned follow-up" if promise.startswith("Planned - ") else promise
                     print(f"PR #{pr['number']} missing commitment {index} of {len(promises)} ({target})")
@@ -173,10 +177,13 @@ def audit(prs, threads, now):
                 comments[n] = list(pages(COMMENT_FIELDS % n, "discussion", "comments"))
             proof = next((post["url"] for post in [thread] + comments.get(n, [])
                           if (post is not thread or not bot_post(thread))
+                          and (used is None or post["url"] not in used)
                           and post["authorAssociation"] in TRUSTED and references(post, pr)), None)
             if proof:
                 break
         if proof:
+            if used is not None:
+                used.add(proof)
             print(f"PR #{pr['number']} verified at {proof}")
         else:
             yield pr

@@ -68,6 +68,14 @@ class CommunicationTests(unittest.TestCase):
         self.assertIn(LINK, missing[0])
         self.assertIn(other, missing[1])
 
+    def test_each_distinct_promise_needs_distinct_evidence(self):
+        other = dict(THREAD, url=c.ROOT + "/discussions/55", number=55)
+        for first in ("Planned - Explain setup", LINK):
+            pr = choice(first + "\nDiscussions: Planned - Describe migration")
+            self.assertEqual(list(c.audit([pr], [THREAD], NOW)), [pr])
+            self.assertEqual(list(c.audit([pr], [THREAD, THREAD], NOW)), [pr])
+            self.assertFalse(list(c.audit([pr], [THREAD, other], NOW)))
+
     def test_roundup_cannot_replace_a_promised_reply(self):
         for value in ("Planned - Reply", LINK):
             ambiguous = choice("Roundup\nDiscussions: " + value)

@@ -185,12 +185,14 @@ Discussions: None - Internal validation changes only
 Status, Discussions follow-up and formatting are advisory. Keep any promised replies.
 Use the same issue in the title and body. Check the title and final merge message
 for closing keywords. A standalone change must not claim an issue in the title.
-For an issue-backed change, the Issue field, title and explicit reference lines
-declare ownership. A comparison to another bug in explanatory prose is contextual.
+For an issue-backed change, the Issue field and explicit reference lines
+declare ownership. An unsupported title reference must be fixed on that PR.
+It only raises advice on another PR that correctly claims the issue. A comparison to another bug in explanatory prose is contextual.
 For a standalone change, keep local issue references out of the rationale, title and explicit reference lines. External repositories have
 their own numbering. The reviewer checks the meaning of all references.
 
-Choose one Discussions decision.
+Choose one Discussions decision. The audit counts each qualifying reply only once
+when checking distinct promises on a PR. Verify their content by hand.
 
 - `Discussions: Roundup` includes the title and PR link in the weekly General post.
 - A full Protium Discussion URL also requires a new maintainer reply in that thread.
