@@ -65,10 +65,18 @@ def merged(pr):
     return dt.datetime.fromisoformat(pr["mergedAt"].replace("Z", "+00:00")).astimezone(BRISBANE)
 
 
-def decision(pr):
+def decisions(pr):
     body = re.sub(r"<!--.*?(?:-->|$)", "", pr["body"], flags=re.S)
-    values = re.findall(r"^Discussions:([^\n]*)", body, re.M)
-    return values[0].strip() if len(values) == 1 else ""
+    return [s.strip() for s in re.findall(r"^Discussions:([^\n]*)", body, re.M)]
+
+
+def decision(pr):
+    values = decisions(pr)
+    value = values[0].strip() if len(values) == 1 else ""
+    if (value == "Roundup" or re.fullmatch(r"(?:None - \S.{8,}\S|Planned - \S.*)", value)
+            or re.fullmatch(re.escape(ROOT) + r"/discussions/[1-9]\d*(?:#discussioncomment-\d+)?", value)):
+        return value
+    return ""
 
 
 def roundup(prs, now):
@@ -121,7 +129,7 @@ def references(post, pr):
             and re.search(rf"(?:{re.escape(ROOT)}/pull/|(?<![\w/])#){n}(?![0-9])", post["body"]))
 
 
-def audit(prs, threads, now):
+def audit(prs, threads, now, *, used=None):
     comments = {}
     for pr in prs:
         if pr["mergedAt"] <= START:
@@ -132,7 +140,26 @@ def audit(prs, threads, now):
         link = re.fullmatch(re.escape(ROOT) + r"/discussions/(\d+)(?:#discussioncomment-\d+)?", choice)
         auto = choice == "Roundup"
         if not (auto or link or choice.startswith("Planned - ")):
-            raise ValueError(f"Missing communication decision on PR #{pr['number']}")
+            print(f"Advice for PR #{pr['number']} — clarify the Discussions follow-up")
+            # Ambiguity never authorises publication. Preserve any identifiable
+            # direct commitments for the separate read-only follow-up audit.
+            promises = {s for s in decisions(pr) if re.fullmatch(r"Planned - \S.*", s)
+                        or re.fullmatch(re.escape(ROOT) + r"/discussions/[1-9]\d*(?:#discussioncomment-\d+)?", s)}
+            missing = False
+            # Match specific thread obligations before general promises.
+            # One reply cannot establish two distinct deliveries.
+            claimed = set()
+            ordered = sorted(promises, key=lambda s: (s.startswith("Planned - "), s))
+            for index, promise in enumerate(ordered, 1):
+                explicit = dict(pr, body="Discussions: " + promise)
+                if any(audit([explicit], threads, now, used=claimed)):
+                    # Identify each missing commitment without echoing PR text.
+                    target = "planned follow-up" if promise.startswith("Planned - ") else promise
+                    print(f"PR #{pr['number']} missing commitment {index} of {len(promises)} ({target})")
+                    missing = True
+            if missing:
+                yield pr
+            continue
         if auto and merged(pr).date() >= week(now)[1]:
             print(f"PR #{pr['number']} queued for Monday")
             continue
@@ -150,10 +177,13 @@ def audit(prs, threads, now):
                 comments[n] = list(pages(COMMENT_FIELDS % n, "discussion", "comments"))
             proof = next((post["url"] for post in [thread] + comments.get(n, [])
                           if (post is not thread or not bot_post(thread))
+                          and (used is None or post["url"] not in used)
                           and post["authorAssociation"] in TRUSTED and references(post, pr)), None)
             if proof:
                 break
         if proof:
+            if used is not None:
+                used.add(proof)
             print(f"PR #{pr['number']} verified at {proof}")
         else:
             yield pr

@@ -26,8 +26,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      issues: read
+      discussions: read
       statuses: write
       checks: write
+    outputs:
+      proof: ${{ steps.delivery.outputs.receipt }}
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       PR: ${{ github.event.pull_request.number }}
@@ -38,7 +42,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f context=project-review \
-            -f state=pending -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+            -f state=pending -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --silent
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -53,13 +57,13 @@ jobs:
         run: python3 -IB .github/upkeep/project_check.py start
       - name: Test review rules
         run: python3 -B -m unittest discover -s .github/upkeep
-      - name: Check delivery evidence, project card, duplicate PRs and Discussions
+      - name: Check delivery evidence, issue or justification, duplicate PRs and Discussions
         id: delivery
         env:
-          GH_TOKEN: ${{ secrets.PROTIUM_PROJECTS_READ }}
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_HEAD: ${{ env.HEAD_SHA }}
           VERIFY_PR_EVENT: '1'
-          TOKEN_EXPIRY: '2027-03-19'
+          PROTIUM_PROOF: review
         run: |
           set -eo pipefail
           python3 -IB .github/upkeep/review.py --pr "$PR" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -76,9 +80,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f context=project-review \
-            -f state=failure -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+            -f state=failure -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --silent
+
+  review-proof:
+    needs: review
+    name: Protium ${{ needs.review.outputs.proof }}
+    if: needs.review.result == 'success'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: test -n "$RECEIPT"
+        env:
+          RECEIPT: ${{ needs.review.outputs.proof }}
 
   audit:
+    outputs:
+      proof: ${{ steps.scan.outputs.receipt }}
     if: >-
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       github.repository == '0xLeathery/protium' && github.ref == 'refs/heads/macos-port'
@@ -86,6 +103,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      pull-requests: read
+      issues: read
+      discussions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,16 +116,28 @@ jobs:
             .github/workflows
       - name: Test review rules
         run: python3 -B -m unittest discover -s .github/upkeep
-      - name: Review projects and Discussions without publishing checks
+      - name: Review PRs and Discussions without publishing checks
+        id: scan
         env:
-          GH_TOKEN: ${{ secrets.PROTIUM_PROJECTS_READ }}
+          PROTIUM_PROOF: audit
+          GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
-          TOKEN_EXPIRY: '2027-03-19'
         run: |
           set -eo pipefail
           args=()
           if [[ -n "$PR" ]]; then args=(--pr "$PR"); fi
           python3 -IB .github/upkeep/review.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  audit-proof:
+    needs: audit
+    name: Protium ${{ needs.audit.outputs.proof }}
+    if: needs.audit.result == 'success' && !inputs.pr
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: test -n "$RECEIPT"
+        env:
+          RECEIPT: ${{ needs.audit.outputs.proof }}
 
   communication-check:
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.pr)

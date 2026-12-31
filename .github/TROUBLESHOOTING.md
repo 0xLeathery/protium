@@ -103,7 +103,7 @@ Back up local saves before removing folders.
 
 If you need help, ask in [Q&A](https://github.com/0xLeathery/protium/discussions/categories/q-a).
 If a fix worked, share the steps in [Games That Work](https://github.com/0xLeathery/protium/discussions/categories/games-that-work).
-Check [Compatibility & Testing](https://github.com/users/0xLeathery/projects/7) for work in progress.
+Check [open reports](https://github.com/0xLeathery/protium/issues) for work in progress.
 
 For a bug, use the [manual report](https://github.com/0xLeathery/protium/issues/new?template=game-report.md)
 on any version. Starting with the 0.7.3 betas, **Report a problem** also lets you choose
