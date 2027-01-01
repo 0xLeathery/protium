@@ -65,7 +65,7 @@ rm -rf "$C/Resources/steamplay" "$C/_CodeSignature"
 rm -f "$C/MacOS/Protium"
 mkdir "$C/Resources/steamplay"
 build_window
-copy_steamplay "$RUNNER_TEMP/msgothic.ttc"
+copy_steamplay "$RUNNER_TEMP/protium-fonts"
 loader=$C/SharedSupport/runtime/lib/wine/aarch64-unix/wine.app
 [ -s "$loader/Contents/embedded.provisionprofile" ] || die "missing loader profile"
 codesign -d --entitlements :- "$loader" >"$work/entitlements.plist" 2>/dev/null

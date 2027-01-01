@@ -73,8 +73,8 @@ For a Windows game, the script finds the library containing the app and opens
 
 The script applies per-game settings and initializes new prefixes with `wineboot`. It
 uses the selected Wine installation's Mono package when available, links fonts and
-prepares the client DLLs. The app bundles [Japanese Gothic fonts](make-fonts.py) built
-from Proton's Ume sources. Existing fonts in the prefix take precedence.
+prepares the client DLLs. The app bundles [Japanese, Simplified Chinese and Korean fonts](make-fonts.py)
+from Proton's Ume and Source Han sources. Existing fonts in the prefix take precedence.
 
 The launcher runs the game's install scripts and retries failed steps once on the next
 launch. It starts Proton's `steam.exe` through Wine. That helper accepts a Windows

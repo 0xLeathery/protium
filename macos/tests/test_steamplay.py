@@ -4089,6 +4089,28 @@ exec /usr/bin/stat -c "$format" "$@"
         self.font_launch()
         self.assertTrue(linked.samefile(runtime))
 
+    def test_chinese_and_korean_fonts_in_new_and_existing_prefixes(self):
+        font, linked = self.install_font_fixture()
+        names = ("simsun.ttc", "msyh.ttf", "malgun.ttf")
+        for name in names:
+            font.with_name(name).write_bytes(b"bundled")
+        self.font_launch()
+        for name in names:
+            self.assertTrue(linked.with_name(name).samefile(font.with_name(name)))
+        Path(self.compat, "pfx/system.reg").touch()
+        installed, private, selected = [linked.with_name(name) for name in names]
+        installed.unlink()
+        installed.write_bytes(b"player")
+        private.unlink()
+        private.symlink_to("my-font.ttf")
+        runtime = Path(self.dir, "wine/share/fonts/malgun.ttf")
+        runtime.parent.mkdir(parents=True)
+        runtime.write_bytes(b"runtime")
+        self.font_launch()
+        self.assertEqual(installed.read_bytes(), b"player")
+        self.assertEqual(os.readlink(private), "my-font.ttf")
+        self.assertTrue(selected.samefile(runtime))
+
     def test_font_links_preserve_installed_files_and_private_links(self):
         _, linked = self.install_font_fixture()
         linked.parent.mkdir(parents=True)

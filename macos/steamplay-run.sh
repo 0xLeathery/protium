@@ -428,8 +428,8 @@ fi
 # and nothing else: with the folder empty it had no Tahoma, and the browser of the Rockstar Games
 # Launcher asked for one in circles until its stack was gone. Wine's own fonts go in as Proton
 # puts them; where Proton has fonts of its own making under Microsoft's names, the Mac's own
-# copies of Microsoft's fonts stand in. Proton's Ume collection supplies the three Japanese
-# Gothic families unless the selected Wine installation already supplies them.
+# copies of Microsoft's fonts stand in. Ume and Source Han supply Japanese, Simplified Chinese
+# and Korean families unless the selected Wine installation already supplies them.
 fonts_dir="$prefix/drive_c/windows/Fonts"
 mkdir -p "$fonts_dir"
 link_font() {
@@ -440,7 +440,7 @@ link_font() {
         [ "$old" != "$source" ] || return 0
         # Refresh launcher links after moving the app or switching Wine installations.
         case "$old" in
-            */Contents/Resources/steamplay/fonts/msgothic.ttc|*/share/wine/fonts/"$2"|*/share/fonts/msgothic.ttc) ;;
+            */Contents/Resources/steamplay/fonts/"$2"|*/share/wine/fonts/"$2"|*/share/fonts/"$2") ;;
             /System/Library/Fonts/Supplemental/*) ;;
             *) return 0 ;;
         esac
@@ -452,13 +452,14 @@ link_font() {
 for font in "$WINE_INSTALL"/share/wine/fonts/*.tt[fc]; do
     link_font "$font" "${font##*/}"
 done
-if [ ! -f "$WINE_INSTALL/share/wine/fonts/msgothic.ttc" ]; then
-    if [ -f "$WINE_INSTALL/share/fonts/msgothic.ttc" ]; then
-        link_font "$WINE_INSTALL/share/fonts/msgothic.ttc" msgothic.ttc
+for font in msgothic.ttc simsun.ttc msyh.ttf malgun.ttf; do
+    [ ! -f "$WINE_INSTALL/share/wine/fonts/$font" ] || continue
+    if [ -f "$WINE_INSTALL/share/fonts/$font" ]; then
+        link_font "$WINE_INSTALL/share/fonts/$font" "$font"
     else
-        link_font "$SCRIPT_DIR/fonts/msgothic.ttc" msgothic.ttc
+        link_font "$SCRIPT_DIR/fonts/$font" "$font"
     fi
-fi
+done
 while IFS='|' read -r font mac_font; do
     link_font "/System/Library/Fonts/Supplemental/$mac_font" "$font"
 done <<'FONTS'

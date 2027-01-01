@@ -62,10 +62,10 @@ Repository and organization rules must allow that job to create release tags.
 ## What the workflow builds
 
 This job compiles the Swift app, packages the launcher and compatibility data, and embeds
-a dated copy of the Unreleased notes. Before the signing step it builds `msgothic.ttc` from
-the repository's Ume fonts and Proton name patches. The build downloads a checksum-pinned
-FontTools wheel into a temporary directory. For offline packaging, set `FONTTOOLS_WHEEL`
-to the same pure Python wheel listed in [make-fonts.py](make-fonts.py). The app needs
+a dated copy of the Unreleased notes. Before the signing step it builds the Japanese, Simplified Chinese
+and Korean fonts from the repository's Ume and Source Han sources. For offline builds set
+`FONTTOOLS_WHEEL` and `AFDKO_WHEEL` to local copies of the checksum-pinned FontTools and
+macOS universal AFDKO wheels listed in [make-fonts.py](make-fonts.py). The app needs
 no additional Python packages at runtime.
 
 The workflow takes Wine, the provisioned loader, Python and
