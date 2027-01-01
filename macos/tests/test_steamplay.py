@@ -4118,6 +4118,17 @@ exec /usr/bin/stat -c "$format" "$@"
         self.assertTrue(private.samefile(player))
         self.assertTrue(selected.samefile(runtime))
 
+    def test_player_font_links_to_macos_survive_cjk_installation(self):
+        font, linked = self.install_font_fixture()
+        linked.parent.mkdir(parents=True)
+        overrides = {"simsun.ttc": "Songti.ttc", "msyh.ttf": "Arial Unicode.ttf", "malgun.ttf": "AppleGothic.ttf"}
+        for name, family in overrides.items():
+            font.with_name(name).write_bytes(b"bundled")
+            linked.with_name(name).symlink_to("/System/Library/Fonts/Supplemental/" + family)
+        self.font_launch()
+        for name, family in overrides.items():
+            self.assertEqual(os.readlink(linked.with_name(name)), "/System/Library/Fonts/Supplemental/" + family)
+
     def test_font_links_preserve_installed_files_and_private_links(self):
         _, linked = self.install_font_fixture()
         linked.parent.mkdir(parents=True)

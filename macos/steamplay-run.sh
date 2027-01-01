@@ -454,7 +454,11 @@ link_font() {
                             [ -x "${old%/share/fonts/*}/bin/wine" ] || return 0
                         fi ;;
                 esac ;;
-            /System/Library/Fonts/Supplemental/*) ;;
+            /System/Library/Fonts/Supplemental/*)
+                # The launcher never maps these families to macOS fonts.
+                case "$2" in
+                    simsun.ttc|msyh.ttf|malgun.ttf) return 0 ;;
+                esac ;;
             *) return 0 ;;
         esac
     elif [ -e "$target" ]; then
