@@ -4088,6 +4088,10 @@ exec /usr/bin/stat -c "$format" "$@"
         runtime.write_bytes(b"runtime")
         self.font_launch()
         self.assertTrue(linked.samefile(runtime))
+        Path(self.dir, "wine").rename(Path(self.dir, "old-wine"))
+        shutil.copytree(Path(self.dir, "old-wine/bin"), Path(self.dir, "wine/bin"))
+        self.font_launch()
+        self.assertTrue(linked.samefile(resources / "fonts/msgothic.ttc"))
 
     def test_chinese_and_korean_fonts_in_new_and_existing_prefixes(self):
         font, linked = self.install_font_fixture()

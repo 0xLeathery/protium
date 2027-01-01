@@ -448,7 +448,11 @@ link_font() {
                 esac
                 # A player's private font directory can also end in share/fonts.
                 case "$old" in
-                    */share/fonts/*) [ -x "${old%/share/fonts/*}/bin/wine" ] || return 0 ;;
+                    */share/fonts/*)
+                        # Keep repairing legacy Japanese links after a Wine install moves.
+                        if [ "$2" != msgothic.ttc ] || [ -e "$target" ]; then
+                            [ -x "${old%/share/fonts/*}/bin/wine" ] || return 0
+                        fi ;;
                 esac ;;
             /System/Library/Fonts/Supplemental/*) ;;
             *) return 0 ;;
