@@ -2004,6 +2004,19 @@ class GuardMapping(unittest.TestCase):
             self.assertFalse(sp.window_state()["set_up"])
             self.assertIn("incomplete", sp.window_state()["guard_warning"])
 
+    def test_status_game_counts_exclude_the_default_mapping(self):
+        with self.repair_fixture():
+            sp.main(["setup"])
+            for default in (sp.PROTON, "custom", None):
+                with self.subTest(default=default):
+                    sp.cmd_map({0: default}, quiet=True)
+                    with mock.patch("builtins.print") as output:
+                        self.assertEqual(sp.cmd_status(), int(default is None))
+                    output.assert_any_call("Games assigned to Protium's tools: 1 (0 still to update)")
+                    for call in output.call_args_list:
+                        self.assertNotIn("game(s) haven't been assigned", str(call))
+                        self.assertNotIn("existing tool selection(s)", str(call))
+
     def test_custom_mapping_appearing_after_preflight_is_preserved(self):
         mapper = sp.cmd_map
         changed = self.original.replace('"42"', '"3259780" { "name" "racing-tool" "config" "private" } "42"')
