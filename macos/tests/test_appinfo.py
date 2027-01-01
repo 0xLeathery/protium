@@ -117,6 +117,57 @@ class AppInfo(unittest.TestCase):
                 with self.assertRaises(self.sp.CachePending):
                     self.sp.app_cache()
 
+    def check_cache_message(self, expected):
+        sp = self.sp
+        original = self.config.read_bytes()
+        message = sp.window_state()["cache_wait"]
+        self.assertIn(expected, message)
+        self.assertNotIn(str(self.root), message)
+        for action in (["setup", "--check"], ["setup", "--dry-run"], ["status"]):
+            with self.subTest(action=action), self.assertRaises(SystemExit) as result:
+                sp.run(action)
+            self.assertEqual(result.exception.code, message)
+        self.assertFalse(Path(sp.ERROR_LOG).exists())
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse(Path(sp.CHOICES).exists())
+
+    def test_cache_guidance_for_both_layouts_and_recovery(self):
+        self.old.write_bytes(legacy())
+        self.check_cache_message("two Steam library caches")
+        self.old.unlink()
+        self.part.write_bytes(b"broken")
+        self.check_cache_message("verify Steam")
+        self.part.parent.rename(self.root / "saved")
+        self.old.write_bytes(b"broken")
+        self.check_cache_message("verify Steam")
+        self.old.write_bytes(legacy())
+        self.sp.run(["setup", "--check"])
+        self.assertNotIn("cache_wait", self.sp.window_state())
+
+    def test_cache_access_error_does_not_disclose_paths(self):
+        with mock.patch.object(self.sp, "cache_stamp", side_effect=PermissionError(str(self.root))):
+            self.check_cache_message("access")
+
+    def test_access_denied_before_cache_discovery(self):
+        real_stat = os.stat
+        markers = {str(self.old), str(self.part.parent)}
+
+        def restricted(path, *args, **kwargs):
+            if path in markers:
+                raise PermissionError(path)
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(os, "stat", restricted):
+            self.assertEqual(self.sp.steam_readiness(), (self.sp.CACHE_ACCESS, []))
+            self.check_cache_message("read access")
+
+    def test_unexpected_setup_fault_still_records_traceback(self):
+        sp = self.sp
+        with mock.patch.object(sp, "app_cache", side_effect=RuntimeError("unexpected failure")):
+            with self.assertRaisesRegex(SystemExit, "Something went wrong"):
+                sp.run(["setup", "--check"])
+        self.assertIn("Traceback", Path(sp.ERROR_LOG).read_text())
+
     def test_bad_shard_never_returns_a_partial_library(self):
         data = self.part.read_bytes()
         for broken in (data[:20], data[:-1], shard(43, GAME), shard(42, GAME, offset=1),

@@ -236,11 +236,11 @@ else
     fail icon "alive: $(kill -0 $app 2>/dev/null && echo yes || echo no), its word: $(head -1 "$E/menu.log" 2>/dev/null), windows: $(others $app)"
 fi
 
-if menu_has "Waiting for Steam to update"; then
+if menu_has "Waiting for Steam to finish updating"; then
     cp "$STEAM_ROOT/config/config.vdf" "$E/before"
     mv "$STEAM_ROOT/missing" "$STEAM_ROOT/appcache/appinfo/appinfo_2a.vdf"
-    n=0; while menu_has "Waiting for Steam to update" && [ $n -lt 100 ]; do n=$((n + 1)); nap 0.1; done
-    if ! menu_has "Waiting for Steam to update" && menu_has "Open Protium to set it up" \
+    n=0; while menu_has "Waiting for Steam to finish updating" && [ $n -lt 100 ]; do n=$((n + 1)); nap 0.1; done
+    if ! menu_has "Waiting for Steam to finish updating" && menu_has "Open Protium to set it up" \
         && cmp -s "$E/before" "$STEAM_ROOT/config/config.vdf" && [ ! -e "$E/home/choices.json" ]; then
         pass cache-retry "the message cleared automatically without running setup or choosing a build"
     else

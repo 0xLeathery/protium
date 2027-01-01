@@ -66,7 +66,7 @@ for u in "$REAL_STEAM"/userdata/*/; do
 done
 export STEAM_ROOT=$C
 
-# 2. a Steam that can: setup, and a fault nobody foresaw told in one line
+# 2. a Steam that can: setup, then expected errors for unreadable caches
 out=$(steamplay setup 2>&1); status=$?
 [ $status = 0 ] && echo "$out" | grep -q "^Steam is set up" && grep -q "^@sSteamCmdForcePlatformType linux" "$C/steam_dev.cfg" \
     && pass copy/setup "$(echo "$out" | head -1 | cut -c1-80)" || fail copy/setup "status $status: $(echo "$out" | tail -1)"
@@ -74,15 +74,15 @@ mkdir -p "$E/broken" && cp -R "$C/." "$E/broken/" || exit 2
 if [ -d "$C/appcache/appinfo" ]; then
     head -c 20 "$C/appcache/appinfo/appinfo_00.vdf" >"$E/broken/appcache/appinfo/appinfo_00.vdf"
     out=$(STEAM_ROOT=$E/broken steamplay setup --dry-run 2>&1); status=$?
-    [ $status = 1 ] && echo "$out" | grep -q "^Waiting for Steam" && pass broken-shard "waiting for a complete cache" || fail broken-shard "$out"
+    [ $status = 1 ] && echo "$out" | grep -q "verify Steam.*Diagnostics" && pass broken-shard "cache validation guidance" || fail broken-shard "$out"
     mv "$E/broken/appcache/appinfo" "$E/broken/shards"
     head -c 20 "$C/appcache/appinfo/appinfo_00.vdf" >"$E/broken/appcache/appinfo.vdf"
 else
     head -c 5000 "$C/appcache/appinfo.vdf" >"$E/broken/appcache/appinfo.vdf"
 fi
 out=$(STEAM_ROOT=$E/broken steamplay setup --dry-run 2>&1); status=$?
-[ $status = 1 ] && [ "$(echo "$out" | wc -l)" -eq 2 ] && echo "$out" | grep -q "^Something went wrong" && grep -q Traceback "$E/logs/steamplay-error.log" \
-    && pass broken-cache "one line, and the traceback in steamplay-error.log" || fail broken-cache "status $status: $(echo "$out" | tail -2 | tr '\n' ' ' | cut -c1-200)"
+[ $status = 1 ] && echo "$out" | grep -q "verify Steam.*Diagnostics" && [ ! -e "$E/logs/steamplay-error.log" ] \
+    && pass broken-cache "expected cache error without a traceback" || fail broken-cache "$out"
 
 # 3. An unowned rejection warns once and requires an offline repair.
 # The number is only an observation. There is no process to signal.

@@ -28,6 +28,11 @@ If the failure is hard to reproduce, [save the log](#capture-a-useful-log) befor
 4. Click **Status**. If setup succeeded, reopen Steam and check the game's library page.
    If setup still fails, **Diagnostics** lists the Steam files Protium couldn't find.
 
+If Protium reports two library caches or cannot verify the library, leave the cache
+files in place. Let Steam finish updating, quit it normally, then check **Status**.
+If the message persists, save **Diagnostics** and review the report before sharing.
+For a read access error, check whether your account can read Steam's library files.
+
 If Protium cannot verify Steam's tools, Windows installations may be at risk.
 Quit Steam normally. Check **Status** and your build choices before **Repair**.
 The updated helper warns and leaves Steam alone. An older helper can still close and
