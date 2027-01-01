@@ -28,3 +28,24 @@ for descriptor in descriptors {
     print("\(name) passed glyph and spacing checks")
 }
 precondition(families == ["MS Gothic", "MS PGothic", "MS UI Gothic"] && kanaWidths.count == 3)
+
+// Read the remaining packaged families from the same app, without using system fallback.
+for (filename, expected, text) in [
+    ("simsun.ttc", ["SimSun", "NSimSun"], "简体中文游戏设置"),
+    ("msyh.ttf", ["Microsoft YaHei"], "简体中文游戏设置"),
+    ("malgun.ttf", ["Malgun Gothic"], "한국어게임설정")
+] {
+    let url = file.deletingLastPathComponent().appendingPathComponent(filename)
+    guard let faces = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+          faces.count == expected.count else { fatalError("Missing faces in \(filename)") }
+    var found = Set<String>()
+    for face in faces {
+        let font = CTFontCreateWithFontDescriptor(face, 16, nil)
+        found.insert(CTFontCopyFamilyName(font) as String)
+        let characters = Array(text.utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+        precondition(CTFontGetGlyphsForCharacters(font, characters, &glyphs, characters.count))
+        precondition(!glyphs.contains(0))
+    }
+    precondition(found == Set(expected))
+}

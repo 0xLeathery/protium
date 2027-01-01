@@ -12,6 +12,9 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Added
 
+- Games that request SimSun, NSimSun, Microsoft YaHei or Malgun Gothic now get
+  Simplified Chinese and Korean fonts from Source Han Sans. Existing font files stay in place.
+
 - From a source checkout, compare the last two recorded Steam sessions with
   `macos/steamplay benchmark <app id>`. See long stalls alongside typical frame
   times and check for missing measurements without starting the game again.

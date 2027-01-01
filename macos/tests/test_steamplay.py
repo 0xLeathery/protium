@@ -4088,6 +4088,46 @@ exec /usr/bin/stat -c "$format" "$@"
         runtime.write_bytes(b"runtime")
         self.font_launch()
         self.assertTrue(linked.samefile(runtime))
+        Path(self.dir, "wine").rename(Path(self.dir, "old-wine"))
+        shutil.copytree(Path(self.dir, "old-wine/bin"), Path(self.dir, "wine/bin"))
+        self.font_launch()
+        self.assertTrue(linked.samefile(resources / "fonts/msgothic.ttc"))
+
+    def test_chinese_and_korean_fonts_in_new_and_existing_prefixes(self):
+        font, linked = self.install_font_fixture()
+        names = ("simsun.ttc", "msyh.ttf", "malgun.ttf")
+        for name in names:
+            font.with_name(name).write_bytes(b"bundled")
+        self.font_launch()
+        for name in names:
+            self.assertTrue(linked.with_name(name).samefile(font.with_name(name)))
+        Path(self.compat, "pfx/system.reg").touch()
+        installed, private, selected = [linked.with_name(name) for name in names]
+        installed.unlink()
+        installed.write_bytes(b"player")
+        private.unlink()
+        player = Path(self.dir, ".local/share/fonts/msyh.ttf")
+        player.parent.mkdir(parents=True)
+        player.write_bytes(b"player")
+        private.symlink_to(player)
+        runtime = Path(self.dir, "wine/share/fonts/malgun.ttf")
+        runtime.parent.mkdir(parents=True)
+        runtime.write_bytes(b"runtime")
+        self.font_launch()
+        self.assertEqual(installed.read_bytes(), b"player")
+        self.assertTrue(private.samefile(player))
+        self.assertTrue(selected.samefile(runtime))
+
+    def test_player_font_links_to_macos_survive_cjk_installation(self):
+        font, linked = self.install_font_fixture()
+        linked.parent.mkdir(parents=True)
+        overrides = {"simsun.ttc": "Songti.ttc", "msyh.ttf": "Arial Unicode.ttf", "malgun.ttf": "AppleGothic.ttf"}
+        for name, family in overrides.items():
+            font.with_name(name).write_bytes(b"bundled")
+            linked.with_name(name).symlink_to("/System/Library/Fonts/Supplemental/" + family)
+        self.font_launch()
+        for name, family in overrides.items():
+            self.assertEqual(os.readlink(linked.with_name(name)), "/System/Library/Fonts/Supplemental/" + family)
 
     def test_font_links_preserve_installed_files_and_private_links(self):
         _, linked = self.install_font_fixture()
