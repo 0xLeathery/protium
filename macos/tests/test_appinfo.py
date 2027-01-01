@@ -126,6 +126,19 @@ class AppInfo(unittest.TestCase):
         with mock.patch.object(self.sp, "cache_stamp", side_effect=PermissionError(str(self.root))):
             self.check_cache_message("access")
 
+    def test_access_denied_before_cache_discovery(self):
+        real_stat = os.stat
+        markers = {str(self.old), str(self.part.parent)}
+
+        def restricted(path, *args, **kwargs):
+            if path in markers:
+                raise PermissionError(path)
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(os, "stat", restricted):
+            self.assertEqual(self.sp.steam_readiness(), (self.sp.CACHE_ACCESS, []))
+            self.check_cache_message("read access")
+
     def test_unexpected_setup_fault_still_records_traceback(self):
         sp = self.sp
         with mock.patch.object(sp, "app_cache", side_effect=RuntimeError("unexpected failure")):

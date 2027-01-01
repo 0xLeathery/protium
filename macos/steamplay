@@ -362,7 +362,18 @@ def steam_missing():
     paths under Steam's folder, for Diagnostics (issue 1: a Steam that runs games was reported as
     not finished with its first start, and which file was missing could not be told)."""
     legacy, folder = cache_paths()
-    missing = [] if os.path.isfile(legacy) or os.path.isdir(folder) else [os.path.join("appcache", "appinfo.vdf")]
+    missing = []
+    # isfile/isdir hide permission failures, which would tell the player to wait forever.
+    for marker, kind in ((legacy, stat.S_ISREG), (folder, stat.S_ISDIR)):
+        try:
+            if kind(os.stat(marker).st_mode):
+                break
+        except PermissionError as e:
+            raise CachePending(CACHE_ACCESS) from e
+        except OSError:
+            continue
+    else:
+        missing.append(os.path.join("appcache", "appinfo.vdf"))
     missing.extend(f for f in (os.path.join("config", "config.vdf"), os.path.join("steamapps", "libraryfolders.vdf"))
                    if not os.path.isfile(os.path.join(STEAM_ROOT, f)))
     if not signed_in_user_config():
@@ -370,20 +381,25 @@ def steam_missing():
     return missing
 
 
-def steam_ready():
-    """None when this Steam has what setup reads, else a sentence for the player that says what to
-    do. Steam writes its app cache, its settings and its library list on its first start, and a
-    user's folder when somebody signs in; a Steam that was installed and never opened has none."""
+def steam_readiness():
+    """Return player guidance and the confirmed missing files for Diagnostics."""
     if not os.path.isdir(STEAM_ROOT):
         return ("Steam isn't installed, or hasn't been opened yet. Install Steam, open it and sign in, "
-                "then press Set up Steam again.")
-    missing = steam_missing()
+                "then press Set up Steam again."), []
+    try:
+        missing = steam_missing()
+    except CachePending as e:
+        return str(e), []
     if missing == [os.path.join("appcache", "appinfo.vdf")]:
-        return CACHE_WAIT
+        return CACHE_WAIT, missing
     if missing:
         return ("Steam hasn't finished its first start. Open Steam, sign in, wait for your library to appear, "
-                "quit Steam, then press Set up Steam again.")
-    return None
+                "quit Steam, then press Set up Steam again."), missing
+    return None, []
+
+
+def steam_ready():
+    return steam_readiness()[0]
 
 
 # ---------------------------------------------------------------- commands
@@ -4502,7 +4518,7 @@ def window_state():
              "update": {"version": newer["version"], "page": newer.get("page", ""), "download": bool(newer.get("download"))} if newer else None}
     names = {}
     ready = steam_ready()
-    if ready == CACHE_WAIT:
+    if ready in (CACHE_WAIT, CACHE_ACCESS):
         state["cache_wait"] = ready
     if ready is None:
         try:
@@ -6838,8 +6854,7 @@ def cmd_diagnose():
         present = [t for t in TOOLS if os.access(os.path.join(TOOLS_DIR, t, "run"), os.X_OK)]
         loaded = subprocess.run(["/bin/launchctl", "print", "gui/%d/%s" % (os.getuid(), GUARD_LABEL)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-        missing = steam_missing() if os.path.isdir(STEAM_ROOT) else []
-        ready = steam_ready()
+        ready, missing = steam_readiness()
         if ready is None:
             try:
                 app_cache()
