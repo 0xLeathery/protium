@@ -440,7 +440,16 @@ link_font() {
         [ "$old" != "$source" ] || return 0
         # Refresh launcher links after moving the app or switching Wine installations.
         case "$old" in
-            */Contents/Resources/steamplay/fonts/"$2"|*/share/wine/fonts/"$2"|*/share/fonts/"$2") ;;
+            */share/wine/fonts/"$2") ;;
+            */Contents/Resources/steamplay/fonts/"$2"|*/share/fonts/"$2")
+                case "$2" in
+                    msgothic.ttc|simsun.ttc|msyh.ttf|malgun.ttf) ;;
+                    *) return 0 ;;
+                esac
+                # A player's private font directory can also end in share/fonts.
+                case "$old" in
+                    */share/fonts/*) [ -x "${old%/share/fonts/*}/bin/wine" ] || return 0 ;;
+                esac ;;
             /System/Library/Fonts/Supplemental/*) ;;
             *) return 0 ;;
         esac

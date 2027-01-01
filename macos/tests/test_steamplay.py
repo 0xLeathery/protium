@@ -4102,13 +4102,16 @@ exec /usr/bin/stat -c "$format" "$@"
         installed.unlink()
         installed.write_bytes(b"player")
         private.unlink()
-        private.symlink_to("my-font.ttf")
+        player = Path(self.dir, ".local/share/fonts/msyh.ttf")
+        player.parent.mkdir(parents=True)
+        player.write_bytes(b"player")
+        private.symlink_to(player)
         runtime = Path(self.dir, "wine/share/fonts/malgun.ttf")
         runtime.parent.mkdir(parents=True)
         runtime.write_bytes(b"runtime")
         self.font_launch()
         self.assertEqual(installed.read_bytes(), b"player")
-        self.assertEqual(os.readlink(private), "my-font.ttf")
+        self.assertTrue(private.samefile(player))
         self.assertTrue(selected.samefile(runtime))
 
     def test_font_links_preserve_installed_files_and_private_links(self):
