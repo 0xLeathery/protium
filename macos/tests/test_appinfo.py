@@ -95,6 +95,28 @@ class AppInfo(unittest.TestCase):
             with self.assertRaises(sp.CachePending):
                 sp.app_cache()
 
+    def test_variable_summaries_keep_following_records_aligned(self):
+        index = payload = b""
+        for appid, summary in ((42, bytes(63) + b"JP\0"), (43, bytes(46) + words(1, 42) + bytes(14)),
+                               (44, bytes(64))):
+            game = GAME.replace(words(1, 42), words(1, appid))
+            raw = hashlib.sha1(game).digest() + game
+            index += words(appid, len(payload), len(raw), len(summary)) + summary
+            payload += raw
+        self.part.write_bytes(pack_shard(42, 3, index, KEYS, payload))
+        self.sp.main(["setup", "--check"])
+        self.assertEqual({k: v["name"] for k, v in self.sp.app_cache().items()},
+                         {42: "Test Game", 43: "Test Game", 44: "Test Game"})
+
+    def test_invalid_index_boundaries_with_valid_checksums(self):
+        raw = hashlib.sha1(GAME).digest() + GAME
+        for count, declared, actual in ((1, 63, 63), (1, 65, 64), (1, 64, 65), (2, 64, 64)):
+            with self.subTest(count=count, declared=declared, actual=actual):
+                index = words(42, 0, len(raw), declared) + bytes(actual)
+                self.part.write_bytes(pack_shard(42, count, index, KEYS, raw))
+                with self.assertRaises(self.sp.CachePending):
+                    self.sp.app_cache()
+
     def check_cache_message(self, expected):
         sp = self.sp
         original = self.config.read_bytes()
@@ -145,28 +167,6 @@ class AppInfo(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "Something went wrong"):
                 sp.run(["setup", "--check"])
         self.assertIn("Traceback", Path(sp.ERROR_LOG).read_text())
-
-    def test_variable_summaries_keep_following_records_aligned(self):
-        index = payload = b""
-        for appid, summary in ((42, bytes(63) + b"JP\0"), (43, bytes(46) + words(1, 42) + bytes(14)),
-                               (44, bytes(64))):
-            game = GAME.replace(words(1, 42), words(1, appid))
-            raw = hashlib.sha1(game).digest() + game
-            index += words(appid, len(payload), len(raw), len(summary)) + summary
-            payload += raw
-        self.part.write_bytes(pack_shard(42, 3, index, KEYS, payload))
-        self.sp.main(["setup", "--check"])
-        self.assertEqual({k: v["name"] for k, v in self.sp.app_cache().items()},
-                         {42: "Test Game", 43: "Test Game", 44: "Test Game"})
-
-    def test_invalid_index_boundaries_with_valid_checksums(self):
-        raw = hashlib.sha1(GAME).digest() + GAME
-        for count, declared, actual in ((1, 63, 63), (1, 65, 64), (1, 64, 65), (2, 64, 64)):
-            with self.subTest(count=count, declared=declared, actual=actual):
-                index = words(42, 0, len(raw), declared) + bytes(actual)
-                self.part.write_bytes(pack_shard(42, count, index, KEYS, raw))
-                with self.assertRaises(self.sp.CachePending):
-                    self.sp.app_cache()
 
     def test_bad_shard_never_returns_a_partial_library(self):
         data = self.part.read_bytes()
