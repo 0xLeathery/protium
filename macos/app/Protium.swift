@@ -231,7 +231,7 @@ func menuEntries(_ s: Shown) -> [Entry] {
         out.append(Entry(title: "Check Steam before reopening it", act: .open))
     }
     if !s.cacheWait.isEmpty {
-        out.append(Entry(title: "Waiting for Steam to update its game library", act: .open))
+        out.append(Entry(title: s.cacheWait, act: .open))
     } else if !s.setUp {
         out.append(Entry(title: s.steamRunning ? "Steam is running without Protium" : "Steam isn't set up for Windows games yet"))
         out.append(Entry(title: s.steamRunning ? "Open Protium to repair it" : "Open Protium to set it up", act: .open))

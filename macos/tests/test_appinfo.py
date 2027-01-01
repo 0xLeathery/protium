@@ -95,6 +95,44 @@ class AppInfo(unittest.TestCase):
             with self.assertRaises(sp.CachePending):
                 sp.app_cache()
 
+    def check_cache_message(self, expected):
+        sp = self.sp
+        original = self.config.read_bytes()
+        message = sp.window_state()["cache_wait"]
+        self.assertIn(expected, message)
+        self.assertNotIn(str(self.root), message)
+        for action in (["setup", "--check"], ["setup", "--dry-run"], ["status"]):
+            with self.subTest(action=action), self.assertRaises(SystemExit) as result:
+                sp.run(action)
+            self.assertEqual(result.exception.code, message)
+        self.assertFalse(Path(sp.ERROR_LOG).exists())
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse(Path(sp.CHOICES).exists())
+
+    def test_cache_guidance_for_both_layouts_and_recovery(self):
+        self.old.write_bytes(legacy())
+        self.check_cache_message("two Steam library caches")
+        self.old.unlink()
+        self.part.write_bytes(b"broken")
+        self.check_cache_message("verify Steam")
+        self.part.parent.rename(self.root / "saved")
+        self.old.write_bytes(b"broken")
+        self.check_cache_message("verify Steam")
+        self.old.write_bytes(legacy())
+        self.sp.run(["setup", "--check"])
+        self.assertNotIn("cache_wait", self.sp.window_state())
+
+    def test_cache_access_error_does_not_disclose_paths(self):
+        with mock.patch.object(self.sp, "cache_stamp", side_effect=PermissionError(str(self.root))):
+            self.check_cache_message("access")
+
+    def test_unexpected_setup_fault_still_records_traceback(self):
+        sp = self.sp
+        with mock.patch.object(sp, "app_cache", side_effect=RuntimeError("unexpected failure")):
+            with self.assertRaisesRegex(SystemExit, "Something went wrong"):
+                sp.run(["setup", "--check"])
+        self.assertIn("Traceback", Path(sp.ERROR_LOG).read_text())
+
     def test_variable_summaries_keep_following_records_aligned(self):
         index = payload = b""
         for appid, summary in ((42, bytes(63) + b"JP\0"), (43, bytes(46) + words(1, 42) + bytes(14)),

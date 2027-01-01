@@ -476,6 +476,9 @@ PROTON, NATIVE = "proton-macos", "macos-native"
 
 
 CACHE_WAIT = "Waiting for Steam to finish updating its game library. Retry your change when it is ready."
+CACHE_ACCESS = "Protium needs read access to Steam’s library cache. Check permissions, then retry."
+CACHE_INVALID = "Protium couldn’t verify Steam’s library cache. Retry after Steam syncs or open Diagnostics."
+CACHE_OVERLAP = "Found two Steam library caches. If this persists, open Diagnostics. Keep both caches."
 
 
 class CachePending(ValueError):
@@ -616,6 +619,8 @@ def app_cache():
     try:
         before = cache_stamp()
         single, directory, shards = before
+        if single and directory:
+            raise CachePending(CACHE_OVERLAP)
         if single and not directory and stat.S_ISREG(single[0]):
             with open(legacy, "rb") as f:
                 legacy_cache(f.read(), apps)
@@ -626,11 +631,17 @@ def app_cache():
                 with open(os.path.join(folder, name), "rb") as f:
                     cache_shard(f.read(), number, apps)
         else:
-            raise ValueError("missing, incomplete or overlapping AppInfo layouts")
+            raise CachePending(CACHE_WAIT) from ValueError("missing or incomplete AppInfo layout")
         if not apps or cache_stamp() != before:
-            raise ValueError("AppInfo is empty or changed while reading")
-    except (OSError, ValueError, IndexError, KeyError, struct.error, AttributeError, TypeError, RecursionError) as e:
+            raise CachePending(CACHE_WAIT) from ValueError("AppInfo is empty or changed while reading")
+    except CachePending:
+        raise
+    except PermissionError as e:
+        raise CachePending(CACHE_ACCESS) from e
+    except OSError as e:
         raise CachePending(CACHE_WAIT) from e
+    except (ValueError, IndexError, KeyError, struct.error, AttributeError, TypeError, RecursionError) as e:
+        raise CachePending(CACHE_INVALID) from e
     return apps
 
 
@@ -1269,10 +1280,13 @@ def wanted_mapping(cache=None, choices=None):
 
 def mapping_cache():
     # Keep the same snapshot in the transaction through publication and rollback.
-    before = cache_stamp()
-    cache = app_cache()
-    if cache_stamp() != before:
-        raise OSError("Steam changed its app cache")
+    try:
+        before = cache_stamp()
+        cache = app_cache()
+        if cache_stamp() != before:
+            raise OSError("Steam changed its app cache")
+    except PermissionError as e:
+        raise CachePending(CACHE_ACCESS) from e
     return cache, [(None, before, None)]
 
 
@@ -4493,9 +4507,9 @@ def window_state():
     if ready is None:
         try:
             cache, mapping = app_cache(), current_mapping()
-        except CachePending:
+        except CachePending as e:
             cache, mapping = {}, {}
-            state["cache_wait"] = CACHE_WAIT
+            state["cache_wait"] = str(e)
         except (OSError, ValueError, SystemExit) as e:
             cache, mapping = {}, {}
             state["error"] = str(e)
@@ -6830,7 +6844,7 @@ def cmd_diagnose():
             try:
                 app_cache()
             except CachePending as e:
-                ready = "%s (%s)" % (e, e.__cause__)
+                ready = "%s (%s)" % (e, e.__cause__) if e.__cause__ else str(e)
         return ("ready for setup: %s%s\nSteam is %s\nswitch: %s (next to Steam's executables), %s (Steam's folder)\n"
                 "tools in %s: %s\nguard: %s%s\n"
                 % (ready or "yes", " (not there: %s)" % ", ".join(missing) if missing else "", "running" if steam_running() else "not running", bundle or "none", root or "none",
@@ -6933,7 +6947,7 @@ def run(argv):
         if argv[:1] == ["benchmark"]:
             # Even unexpected failures must not persist private arguments or history.
             raise SystemExit("Could not compare local run history.") from None
-        if isinstance(e, CachePending) and os.path.lexists(cache_paths()[1]):
+        if isinstance(e, CachePending):
             sys.exit(str(e))
         if argv[:1] == ["fingerprint"]:
             # Keep the selected path out of diagnostics even on unexpected failures.
