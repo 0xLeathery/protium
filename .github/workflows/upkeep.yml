@@ -161,7 +161,7 @@ jobs:
         run: python3 -IB .github/upkeep/communications.py | tee -a "$GITHUB_STEP_SUMMARY"
 
   weekly-general:
-    if: github.event_name == 'schedule' && github.repository == '0xLeathery/protium' && github.ref == 'refs/heads/macos-port'
+    if: vars.PROTIUM_WEEKLY_GENERAL == 'enabled' && github.event_name == 'schedule' && github.repository == '0xLeathery/protium' && github.ref == 'refs/heads/macos-port'
     concurrency: protium-weekly-general
     runs-on: ubuntu-latest
     timeout-minutes: 10
