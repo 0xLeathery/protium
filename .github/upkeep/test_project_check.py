@@ -25,7 +25,7 @@ class ProjectCheck(unittest.TestCase):
     def test_full_lifecycle_with_cli(self):
         output = mock_open(read_data=json.dumps(dict(pull_request=PR)))
         with patch.object(pc.subprocess, "check_output", side_effect=[
-                json.dumps(data).encode() for data in (CHECK, CHECK, PR, STATUS, DONE, DONE)]) as gh, \
+                json.dumps(data).encode() for data in (CHECK, CHECK, PR, STATUS, DONE)]) as gh, \
                 patch("builtins.open", output):
             pc.publish("start", ENV)
             # A real step reads the numeric ID from GITHUB_OUTPUT.
@@ -34,7 +34,7 @@ class ProjectCheck(unittest.TestCase):
         self.assertEqual([(call.args[0][5], call.args[0][6]) for call in calls], [
             (verb, "repos/0xLeathery/protium/" + path) for verb, path in [
                 ("POST", "check-runs"), ("GET", "check-runs/123"), ("GET", "pulls/42"),
-                ("POST", "statuses/" + HEAD), ("PATCH", "check-runs/123"), ("GET", "check-runs/123")]])
+                ("POST", "statuses/" + HEAD), ("PATCH", "check-runs/123")]])
         self.assertEqual(json.loads(calls[0].kwargs["input"])["head_sha"], HEAD)
         self.assertEqual(json.loads(calls[3].kwargs["input"]), STATUS)
         self.assertEqual(json.loads(calls[4].kwargs["input"]), dict(status="completed", conclusion="success"))
@@ -43,13 +43,13 @@ class ProjectCheck(unittest.TestCase):
         url = "https://github.com/0xLeathery/protium/runs/123"
         native = dict(CHECK, details_url=url, html_url=url)
         done = dict(native, status="completed", conclusion="success")
-        with patch.object(pc, "api", side_effect=[native, native, PR, STATUS, done, done]) as gh, \
+        with patch.object(pc, "api", side_effect=[native, native, PR, STATUS, done]) as gh, \
                 patch("builtins.open", mock_open(read_data=json.dumps(dict(pull_request=PR)))):
             pc.publish("start", ENV)
             pc.publish("finish", ENV)
         self.assertEqual(gh.call_args_list[0].kwargs["details_url"], CHECK["details_url"])
         self.assertEqual(gh.call_args_list[3].kwargs, STATUS)
-        self.assertEqual(gh.call_count, 6)
+        self.assertEqual(gh.call_count, 5)
 
     def test_native_url_does_not_replace_identity_checks(self):
         url = "https://github.com/0xLeathery/protium/runs/123"
@@ -68,14 +68,14 @@ class ProjectCheck(unittest.TestCase):
                 self.assertEqual(gh.call_count, 1)
                 output.assert_not_called()
 
-    def test_native_failure_and_final_readback(self):
+    def test_native_failure_receipt(self):
         url = "https://github.com/0xLeathery/protium/runs/123"
         native = dict(CHECK, details_url=url, html_url=url)
         failed = dict(native, status="completed", conclusion="failure")
-        with patch.object(pc, "api", side_effect=[native, failed, failed]) as gh:
+        with patch.object(pc, "api", side_effect=[native, failed]) as gh:
             pc.publish("finish", dict(ENV, RESULT="failure"))
-        self.assertEqual([call.args[0] for call in gh.call_args_list], ["GET", "PATCH", "GET"])
-        with patch.object(pc, "api", side_effect=[native, failed, dict(failed, html_url=url + "4")]), \
+        self.assertEqual([call.args[0] for call in gh.call_args_list], ["GET", "PATCH"])
+        with patch.object(pc, "api", side_effect=[native, dict(failed, html_url=url + "4")]), \
                 self.assertRaises(ValueError):
             pc.publish("finish", dict(ENV, RESULT="failure"))
 
@@ -126,16 +126,16 @@ class ProjectCheck(unittest.TestCase):
             self.assertEqual(gh.call_count, 3)
 
     @patch("builtins.open", mock_open(read_data=json.dumps(dict(pull_request=PR))))
-    def test_verify_final_receipt_and_readback(self):
-        for results in ([CHECK], [DONE, dict(DONE, id=222)], [DONE, dict(DONE, conclusion="failure")]):
-            with patch.object(pc, "api", side_effect=[CHECK, PR, STATUS, *results]), self.assertRaises(ValueError):
+    def test_verify_final_receipt(self):
+        for receipt in (CHECK, dict(DONE, id=222), dict(DONE, conclusion="failure")):
+            with patch.object(pc, "api", side_effect=[CHECK, PR, STATUS, receipt]), self.assertRaises(ValueError):
                 pc.publish("finish", ENV)
 
     def test_failed_delivery_never_posts_success(self):
         failed = dict(DONE, conclusion="failure")
-        with patch.object(pc, "api", side_effect=[CHECK, failed, failed]) as gh:
+        with patch.object(pc, "api", side_effect=[CHECK, failed]) as gh:
             pc.publish("finish", dict(ENV, RESULT="failure"))
-        self.assertEqual([call.args[0] for call in gh.call_args_list], ["GET", "PATCH", "GET"])
+        self.assertEqual([call.args[0] for call in gh.call_args_list], ["GET", "PATCH"])
         self.assertEqual(gh.call_args_list[1].kwargs["conclusion"], "failure")
 
     def test_bind_actual_review_input_to_the_trigger(self):
