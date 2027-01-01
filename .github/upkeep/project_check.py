@@ -78,7 +78,6 @@ def publish(action, env):
         raise ValueError("Invalid project review result")
 
     verify(api("PATCH", path, status="completed", conclusion=result), number, result)
-    verify(api("GET", path), number, result)
 
 
 if __name__ == "__main__":
