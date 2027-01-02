@@ -4058,6 +4058,29 @@ exec /usr/bin/stat -c "$format" "$@"
         self.assertRegex(log.splitlines()[0], r"^:: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: Protium .*, app 123, on .*, macOS ")
         self.assertIn("steamplay-run.sh: error: no Wine in", log)
 
+    def test_library_and_manifest_line_endings(self):
+        folders = Path(self.dir, "steam/steamapps/libraryfolders.vdf")
+        manifest = Path(self.dir, "lib/steamapps/appmanifest_123.acf")
+        original_folders, original_manifest = folders.read_bytes(), manifest.read_bytes()
+        for library_eol, manifest_eol in ((b"\r\n", b"\n"), (b"\n", b"\r\n"), (b" \t\r\n", b" \t\r\n")):
+            with self.subTest(library_eol=library_eol, manifest_eol=manifest_eol):
+                folders.write_bytes(original_folders.replace(b"\n", library_eol))
+                manifest.write_bytes(original_manifest.replace(b"\n", manifest_eol))
+                self.font_launch()
+
+    def test_absolute_game_executable_still_requires_an_install_folder(self):
+        manifest = Path(self.dir, "lib/steamapps/appmanifest_123.acf")
+        exe = Path(self.dir, "lib/steamapps/common/Game/game.exe")
+        for entry in ('"appid" "123"', '"installdir" ""'):
+            with self.subTest(entry=entry):
+                manifest.write_text(entry + "\n")
+                status, log = self.start(GAME_EXE=str(exe))
+                self.assertEqual(status, 1)
+                self.assertIn("preflight failed (Steam)", log)
+                self.assertIn("no install folder named in appmanifest_123.acf", log)
+                self.assertNotIn(str(manifest), log)
+                self.assertFalse(Path(self.compat, "pfx").exists())
+
     def test_classify_early_launcher_failures(self):
         classify = sp.compatibility_module()["classify"]
         for fault, expected in (("steam", "Steam"), ("wine", "Wine"), ("boot", "Wine"), ("dll", "Dependencies")):
