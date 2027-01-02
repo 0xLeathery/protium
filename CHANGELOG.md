@@ -25,8 +25,6 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Fixed
 
-- Windows games now launch from Steam libraries whose library or game manifest uses Windows line endings.
-
 - Steam setup now tells you when it finds two library caches, cannot read the cache
   because of permissions or cannot verify the data.
 
@@ -34,6 +32,7 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   for some libraries even after Steam had finished updating.
 - Fixed a hang that could leave a 32-bit Windows program running after you closed it.
 - Fixed flashing trees and rocks in Red Dead Redemption 2’s snowy opening chapter on macOS 27.
+- Windows games now launch from Steam libraries whose library or game manifest uses Windows line endings.
 
 ## [0.7.3] - 2026-12-19
 
