@@ -25,6 +25,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Fixed
 
+- Windows games now launch from Steam libraries whose library or game manifest uses Windows line endings.
+
 - Steam setup now tells you when it finds two library caches, cannot read the cache
   because of permissions or cannot verify the data.
 

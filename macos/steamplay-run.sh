@@ -218,10 +218,11 @@ fi
 library=
 while IFS= read -r path; do
     [ -f "$path/steamapps/appmanifest_$appid.acf" ] && { library=$path; break; }
-done < <(sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' "$STEAM_ROOT/steamapps/libraryfolders.vdf")
+done < <(sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$STEAM_ROOT/steamapps/libraryfolders.vdf")
 [ -n "$library" ] || preflight_stop Steam "app $appid is not installed in any Steam library"
 manifest="$library/steamapps/appmanifest_$appid.acf"
-installdir=$(sed -n 's/^[[:space:]]*"installdir"[[:space:]]*"\(.*\)"$/\1/p' "$manifest")
+installdir=$(sed -n 's/^[[:space:]]*"installdir"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$manifest")
+[ -n "$installdir" ] || preflight_stop Steam "no install folder named in $manifest"
 game_dir="$library/steamapps/common/$installdir"
 [ -d "$game_dir" ] || preflight_stop Steam "no install folder $game_dir"
 
