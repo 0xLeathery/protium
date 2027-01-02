@@ -77,6 +77,7 @@ source_file=$C/SharedSupport/licenses/SOURCE.txt
 cp "$source_file" "$work/runtime-source"
 {
     echo "Protium $VERSION app and Steam Play scripts: https://github.com/0xLeathery/protium/commit/$(git rev-parse HEAD)"
+    echo "Indic font: Nirmala UI from fonts/noto in the same commit (license in noto/)"
     echo "Japanese fonts: UmeFont 670 from fonts/ume in the same commit (license in ume/)"
     echo "Bundled runtime and dependencies from Protium v0.7.2:"
     cat "$work/runtime-source"

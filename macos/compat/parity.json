@@ -278,8 +278,8 @@
      "feature": "Proton's fonts (Arial, Times, Courier stand-ins, CJK)",
      "linux": "bundled",
      "status": "partial",
-     "here": "The app includes Ume for MS Gothic, MS PGothic and MS UI Gothic and Source Han Sans for SimSun, NSimSun, Microsoft YaHei and Malgun Gothic. The launcher links Wine's fonts and Mac substitutes such as Arial, Courier New and Times New Roman into the prefix. It keeps existing font files.",
-     "takes": "Verify Japanese, Simplified Chinese and Korean text in games and add the missing Indic fonts."
+     "here": "The app includes Ume for MS Gothic, MS PGothic and MS UI Gothic, Source Han Sans for SimSun, NSimSun, Microsoft YaHei and Malgun Gothic, and Noto for Nirmala UI. The launcher links Wine's fonts and Mac substitutes such as Arial, Courier New and Times New Roman into the prefix. It keeps existing font files.",
+     "takes": "Verify Japanese, Simplified Chinese, Korean and Indic text in games."
     },
     {
      "feature": "Valve's launcher, compatibility fixes and prefix upgrades",
