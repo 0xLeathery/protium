@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import struct
 import tempfile
+import time
 import unittest
 from unittest import mock
 import zlib
@@ -59,6 +60,266 @@ def layout(root):
     for i in range(256):
         (folder / ("appinfo_%02x.vdf" % i)).write_bytes(shard(i, GAME if i == 42 else None))
     return folder / "appinfo_2a.vdf"
+
+
+def log_line(second, message):
+    return time.strftime("[%Y-%m-%d %H:%M:%S] ", time.localtime(second)) + message + "\r\n"
+
+
+def fresh_cache(root, records=((42, 35), (253, 392))):
+    """A new split-only library. IDs in these fixtures hash to the named slots."""
+    folder = layout(root).parent
+    (root / "appcache/packageinfo.vdf").touch()
+    for part in folder.iterdir():
+        part.unlink()
+    for number, appid in records:
+        game = GAME.replace(words(1, 42), words(1, appid))
+        (folder / ("appinfo_%02x.vdf" % number)).write_bytes(shard(number, game, appid=appid))
+    second = int(folder.stat().st_mtime)
+    for part in folder.iterdir():
+        os.utime(part, (second, second))
+    log = root / "logs/appinfo_log.txt"
+    log.parent.mkdir(exist_ok=True)
+    log.write_bytes((log_line(second - 7, "Client version: 1797451042")
+                     + log_line(second - 7, "ThreadedReadShards: read 0 shards, 0 apps")
+                     + log_line(second - 7, "CAppInfoCacheReadFromDiskThread took 0 milliseconds to initialize")
+                     + log_line(second, "App cache succeeded writing %d shards (%d apps) in 3 ms"
+                                % (len(records), len(records)))).encode())
+    return folder, log
+
+
+def reopened_cache(root):
+    """The non-contiguous names shown in #103, plus a simulated relaunch and a one-shard update."""
+    folder, log = fresh_cache(root, ((0, 286), (4, 11), (5, 160), (253, 392), (255, 206)))
+    now = int(folder.stat().st_mtime)
+    for part in folder.iterdir():
+        when = now if part.name == "appinfo_04.vdf" else now - 90
+        os.utime(part, (when, when))
+    log.write_bytes("".join(log_line(now + offset, message) for offset, message in (
+        (-97, "Client version: 1797451042"),
+        (-97, "ThreadedReadShards: read 0 shards, 0 apps"),
+        (-97, "CAppInfoCacheReadFromDiskThread took 0 milliseconds to initialize"),
+        (-90, "App cache succeeded writing 4 shards (4 apps) in 3 ms"),
+        (-7, "Client version: 1797451042"),
+        (-7, "CPackageInfoCacheReadFromDiskThread loaded 3 packages in 1 milliseconds"),
+        (-7, "ThreadedReadShards: read 4 shards, 4 apps"),
+        (-7, "CAppInfoCacheReadFromDiskThread took 4 milliseconds to initialize"),
+        (0, "App cache succeeded writing 1 shards (1 apps) in 3 ms"),
+    )).encode())
+    return folder, log
+
+
+class SplitChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.folder, self.log = self.fixture(self.root)
+        self.config = self.root / "config/config.vdf"
+        env = mock.patch.dict(os.environ, STEAM_ROOT=str(self.root), STEAMPLAY_HOME=str(self.root / "state"),
+                              STEAMPLAY_FAKE_STEAM="1", STEAMPLAY_NO_SYSTEM_LOG="1", PROTIUM_NO_UPDATE_CHECK="1",
+                              STEAMPLAY_BACKUPS=str(self.root / "backups"), STEAMPLAY_GUARD_LOG=str(self.root / "guard.log"),
+                              STEAMPLAY_TOOLS_DIR=str(self.root / "tools"))
+        env.start()
+        self.addCleanup(env.stop)
+        self.sp = load(Path(__file__).resolve().parents[1] / "steamplay")
+
+    def blocked(self):
+        sp = self.sp
+        before = self.config.read_bytes()
+        for args in (["setup", "--check"], ["setup"], ["prefer", "35", "proton"]):
+            with self.assertRaises(sp.CachePending) as error:
+                sp.main(args)
+            self.assertNotIn("private", str(error.exception.__cause__))
+            self.assertEqual(self.config.read_bytes(), before)
+            self.assertFalse(any(os.path.exists(p) for p in sp.SWITCH_FILES))
+            self.assertFalse(Path(sp.TOOLS_DIR).exists())
+
+
+class SplitSetup(SplitChecks):
+    fixture = staticmethod(fresh_cache)
+
+    def test_102_new_directory_needs_no_legacy_cache(self):
+        sp = self.sp
+        self.assertIsNone(sp.steam_ready())
+        sp.main(["setup", "--check"])
+        self.assertEqual(set(sp.app_cache()), {35, 392})
+        self.assertNotIn("cache_wait", sp.window_state())
+        self.assertFalse((self.root / "appcache/appinfo.vdf").exists())
+        lines = self.log.read_bytes().splitlines(keepends=True)
+        self.log.write_bytes(lines[0] + b"".join(lines[2:]))
+        if hasattr(self.folder.stat(), "st_birthtime"):
+            sp.main(["setup", "--check"])
+        else:
+            self.blocked()
+
+    def test_sparse_history_read_denied(self):
+        real_open = os.open
+
+        def restricted(path, *args, **kwargs):
+            if path == str(self.log):
+                raise PermissionError(path)
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch.object(os, "open", restricted):
+            with self.assertRaises(self.sp.CachePending) as error:
+                self.sp.main(["setup", "--check"])
+        self.assertEqual(str(error.exception), self.sp.CACHE_ACCESS)
+
+    def test_102_unconfirmed_batches_cannot_authorise_setup(self):
+        data = self.log.read_bytes()
+        for bad in (b"", data[:-3], data.replace(b"2 shards", b"3 shards"), data.replace(b"2 apps", b"3 apps"),
+                    data.replace(b"succeeded", b"failed"), data.replace(b"initialize", b"private"),
+                    data + data.splitlines(keepends=True)[0], data + data.splitlines(keepends=True)[-1]):
+            with self.subTest(data=bad):
+                self.log.write_bytes(bad)
+                self.blocked()
+        saved = self.log.rename(self.root / "private")
+        self.blocked()
+        self.log.symlink_to(saved)
+        self.blocked()
+        self.log.unlink()
+        saved.rename(self.log)
+        part = self.folder / "appinfo_2a.vdf"
+        os.utime(part, (1, 1))
+        self.blocked()
+        part.unlink()
+        self.blocked()
+
+    def test_102_unsupported_contents_keep_waiting(self):
+        part = self.folder / "appinfo_2a.vdf"
+        saved = part.read_bytes()
+        when = part.stat().st_mtime
+        for bad in (shard(42), shard(42, GAME), shard(41, GAME), saved[:-1], saved[:-1] + b"x"):
+            part.write_bytes(bad)
+            os.utime(part, (when, when))
+            self.blocked()
+        part.write_bytes(saved)
+        os.utime(part, (when, when))
+        (self.root / "appcache/appinfo.vdf").write_bytes(legacy())
+        self.blocked()
+
+    def test_102_log_is_a_transaction_input(self):
+        sp = self.sp
+        _, inputs = sp.mapping_cache()
+        self.assertFalse(sp.mapping_inputs_changed(inputs))
+        original = self.config.read_bytes()
+        exchange = sp.exchange_files
+
+        def interrupt(stage, path):
+            exchange(stage, path)
+            if Path(path) == self.config and self.log.exists():
+                self.log.rename(self.root / "rotated")
+
+        with mock.patch.object(sp, "exchange_files", interrupt), self.assertRaisesRegex(OSError, "inputs changed"):
+            sp.main(["prefer", "35", "proton"])
+        self.assertTrue(sp.mapping_inputs_changed(inputs))
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse(Path(sp.CHOICES).exists())
+
+    def test_102_all_installed_and_selected_games_must_be_present(self):
+        choices = Path(self.sp.CHOICES)
+        choices.parent.mkdir(exist_ok=True)
+        choices.write_text('{"999":"native"}')
+        self.blocked()
+        self.assertEqual(choices.read_text(), '{"999":"native"}')
+        choices.unlink()
+        (self.root / "steamapps/libraryfolders.vdf").write_text('"path" "%s"' % self.root)
+        (self.root / "steamapps/appmanifest_999.acf").write_text('"AppState" {}')
+        self.blocked()
+
+    def test_102_recheck_primary_library_and_preferences_during_setup(self):
+        sp = self.sp
+        _, inputs = sp.mapping_cache()
+        choices = Path(sp.CHOICES)
+        choices.parent.mkdir(exist_ok=True)
+        choices.write_text('{"999":"native"}')
+        self.assertTrue(sp.mapping_inputs_changed(inputs))
+        choices.unlink()
+        self.assertFalse(sp.mapping_inputs_changed(inputs))
+        manifest = self.root / "steamapps/appmanifest_999.acf"
+        before = self.config.read_bytes()
+        with mock.patch.object(sp, "cmd_tools", side_effect=manifest.touch), \
+                mock.patch.object(sp, "write_switch") as switch, self.assertRaises(SystemExit):
+            sp.main(["setup"])
+        switch.assert_not_called()
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertTrue(sp.mapping_inputs_changed(inputs))
+        self.blocked()
+        manifest.unlink()
+        sp.main(["prefer", "35", "proton"])
+        self.assertEqual(sp.current_mapping()[35], sp.PROTON)
+        self.assertEqual(sp.read_choices(), {35: "proton"})
+
+
+class ReopenedSetup(SplitChecks):
+    fixture = staticmethod(reopened_cache)
+
+    def test_103_non_contiguous_hex_slots_survive_steam_restart(self):
+        self.sp.main(["setup", "--check"])
+        self.assertEqual(set(self.sp.app_cache()), {286, 11, 160, 392, 206})
+        config = self.config.read_bytes()
+        lines = self.log.read_bytes().splitlines(keepends=True)
+        self.log.write_bytes(b"".join(lines[:-1]))
+        self.assertEqual(self.sp.window_state()["cache_wait"], self.sp.CACHE_WAIT)
+        self.log.write_bytes(b"".join(lines))
+        self.assertNotIn("cache_wait", self.sp.window_state())
+        self.assertEqual(self.config.read_bytes(), config)
+
+    def test_missing_initial_tally_requires_creation_by_first_write(self):
+        lines = self.log.read_bytes().splitlines(keepends=True)
+        self.log.write_bytes(b"".join(lines[:1] + lines[2:]))
+        first_write = int(self.folder.stat().st_mtime) - 90
+        for offset in (-7, -2, 0.75):
+            with self.subTest(offset=offset), mock.patch.object(
+                    self.sp, "cache_birthtime", return_value=first_write + offset):
+                self.sp.main(["setup", "--check"])
+        for born in (None, first_write - 8, first_write + 1, first_write + 89):
+            with self.subTest(born=born), mock.patch.object(self.sp, "cache_birthtime", return_value=born):
+                self.blocked()
+
+    def test_103_requires_corroborated_latest_completed_read_and_matching_deltas(self):
+        data = self.log.read_bytes()
+        lines = data.splitlines(keepends=True)
+        for bad in (b"".join(lines[4:]), b"".join(lines[:7]), data[:-4],
+                    data.replace(b"4 shards,", b"5 shards,"), data.replace(b", 4 apps", b", 5 apps"),
+                    data.replace(b"writing 4", b"writing 5"), data.replace(b"(4 apps)", b"(5 apps)"),
+                    data.replace(b"writing 1", b"writing 2"), data.replace(b"(1 apps)", b"(2 apps)"),
+                    data + lines[-1], data + lines[4], data + lines[6], data.replace(b"writing 1", b"failed 1")):
+            with self.subTest(data=bad):
+                self.log.write_bytes(bad)
+                self.blocked()
+
+    def test_103_unchanged_restart_and_ambiguous_rewrite(self):
+        data = self.log.read_bytes()
+        last = int(self.folder.stat().st_mtime)
+        restart = (log_line(last + 1, "Client version: 1797451042")
+                   + log_line(last + 1, "ThreadedReadShards: read 5 shards, 5 apps")
+                   + log_line(last + 1, "CAppInfoCacheReadFromDiskThread took 2 milliseconds to initialize")).encode()
+        self.log.write_bytes(data + restart)
+        self.sp.main(["setup", "--check"])
+        self.log.write_bytes(restart)
+        self.blocked()
+        # A successful write may also replace a populated slot, not add a new one.
+        # A pre-existing file gone missing in that same second would look identical.
+        self.log.write_bytes(data.replace(b"4 shards", b"5 shards").replace(b"4 apps", b"5 apps"))
+        self.blocked()
+
+    def test_103_missing_game_and_same_count_replacements_remain_blocked(self):
+        part = self.folder / "appinfo_05.vdf"
+        stamp = part.stat().st_mtime
+        when = self.folder.stat().st_mtime
+        part.unlink()
+        self.blocked()
+        self.log.write_bytes(self.log.read_bytes().replace(b"read 4 shards, 4 apps", b"read 3 shards, 3 apps"))
+        self.blocked()
+        self.log.write_bytes(self.log.read_bytes().replace(b"read 3 shards, 3 apps", b"read 4 shards, 4 apps"))
+        for bad in (shard(5), shard(5, GAME), shard(4, GAME)):
+            part.write_bytes(bad)
+            os.utime(part, (stamp, stamp))
+            os.utime(self.folder, (when, when))
+            os.utime(self.log)
+            self.blocked()
 
 
 class AppInfo(unittest.TestCase):

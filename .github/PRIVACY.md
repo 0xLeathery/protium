@@ -85,6 +85,10 @@ and tokens. Games and launchers can print arbitrary text. Remove anything privat
 copies you share. The [reporting guide](CONTRIBUTING.md#reporting-a-game) explains where
 to find the files.
 
+When Steam stores its library in fewer than 256 files, Protium reads up to the last
+4 MiB of Steam’s local `logs/appinfo_log.txt`. It compares startup and update events,
+counts and timestamps with the files on disk. The log stays on your Mac.
+
 ## Other network requests
 
 | When | What Protium requests |
