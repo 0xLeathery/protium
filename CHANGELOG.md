@@ -31,7 +31,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
   because of permissions or cannot verify the data.
 
 - Fixed Steam setup getting stuck on “Waiting for Steam to finish updating its game library”
-  for some libraries even after Steam had finished updating.
+  even after Steam had finished updating, including when a game has a non-UTF-8
+  field name in Steam’s library cache.
 - Fixed a hang that could leave a 32-bit Windows program running after you closed it.
 - The Windows launcher now finds installed games when Steam’s library list or game manifest uses Windows line endings.
 - Fixed flashing trees and rocks in Red Dead Redemption 2’s snowy opening chapter on macOS 27.

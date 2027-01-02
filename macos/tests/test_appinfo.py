@@ -29,22 +29,21 @@ GAME = (b"\0" + words(0) + b"\2" + words(1, 42) + b"\0" + words(2)
         + b"\1" + words(5) + b"windows,macos\0" + b"\1" + words(6) + b"macos64\0\10\10\10")
 
 
-def legacy(game=GAME):
+def legacy(game=GAME, keys=KEYS):
     record = words(42, 60 + len(game)) + bytes(40) + hashlib.sha1(game).digest() + game + words(0)
-    return words(0x07564429, 1, 16 + len(record), 0) + record + words(7) + KEYS
+    return words(0x07564429, 1, 16 + len(record), 0) + record + words(keys.count(b"\0")) + keys
 
 
-def shard(number, game=None, offset=0, appid=42):
-    keys = index = payload = b""
-    if game:
-        keys = KEYS
-        payload = hashlib.sha1(game).digest() + game
-        index = words(appid, offset, len(payload), 64) + bytes(64)
-    return pack_shard(number, int(bool(game)), index, keys, payload)
+def shard(number, game=None, offset=0, appid=42, keys=KEYS):
+    if not game:
+        return pack_shard(number, 0, b"", b"", b"")
+    payload = hashlib.sha1(game).digest() + game
+    index = words(appid, offset, len(payload), 64) + bytes(64)
+    return pack_shard(number, 1, index, keys, payload)
 
 
 def pack_shard(number, count, index, keys, payload):
-    header = words(0x0756442a, 1, number, 256, count, len(index), 7 if keys else 0,
+    header = words(0x0756442a, 1, number, 256, count, len(index), keys.count(b"\0"),
                    len(keys), len(payload), zlib.crc32(index + keys))
     return header + words(zlib.crc32(header)) + index + keys + payload
 
@@ -355,6 +354,30 @@ class AppInfo(unittest.TestCase):
             self.old.write_bytes(broken)
             with self.assertRaises(sp.CachePending):
                 sp.app_cache()
+
+    def test_non_utf8_extra_key_does_not_block_setup(self):
+        expected = self.sp.app_cache()
+        keys = KEYS + bytes([0xa0]) * 6 + b"\0"
+        # Reference the extra key inside common, before the game name.
+        name = b"\1" + words(3)
+        game = GAME.replace(name, b"\1" + words(7) + b"ignored\0" + name)
+        self.part.write_bytes(shard(42, game, keys=keys))
+        self.sp.main(["setup", "--check"])
+        self.assertEqual(self.sp.app_cache(), expected)
+        self.part.parent.rename(self.root / "saved")
+        self.old.write_bytes(legacy(game, keys))
+        self.sp.main(["setup", "--check"])
+        self.assertEqual(self.sp.app_cache(), expected)
+
+    def test_key_table_preserves_distinct_bytes_and_requires_valid_framing(self):
+        table = b"name\0\xa0\0\xff\0\xef\xbf\xbd\0"
+        keys = self.sp.cache_strings(table, 4)
+        self.assertEqual(len(set(keys)), 4)
+        self.assertEqual(keys[-1], "\ufffd")
+        self.assertEqual(b"".join(k.encode("utf-8", "surrogateescape") + b"\0" for k in keys), table)
+        for data, count in ((table[:-1], 4), (table, 3)):
+            with self.assertRaisesRegex(ValueError, "invalid AppInfo key table"):
+                self.sp.cache_strings(data, count)
 
     def test_variable_summaries_keep_following_records_aligned(self):
         index = payload = b""
