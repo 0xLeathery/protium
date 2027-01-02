@@ -4077,6 +4077,8 @@ exec /usr/bin/stat -c "$format" "$@"
                 status, log = self.start(GAME_EXE=str(exe))
                 self.assertEqual(status, 1)
                 self.assertIn("preflight failed (Steam)", log)
+                self.assertIn("no install folder named in appmanifest_123.acf", log)
+                self.assertNotIn(str(manifest), log)
                 self.assertFalse(Path(self.compat, "pfx").exists())
 
     def test_classify_early_launcher_failures(self):

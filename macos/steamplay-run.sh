@@ -222,7 +222,7 @@ done < <(sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$
 [ -n "$library" ] || preflight_stop Steam "app $appid is not installed in any Steam library"
 manifest="$library/steamapps/appmanifest_$appid.acf"
 installdir=$(sed -n 's/^[[:space:]]*"installdir"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$manifest")
-[ -n "$installdir" ] || preflight_stop Steam "no install folder named in $manifest"
+[ -n "$installdir" ] || preflight_stop Steam "no install folder named in ${manifest##*/}"
 game_dir="$library/steamapps/common/$installdir"
 [ -d "$game_dir" ] || preflight_stop Steam "no install folder $game_dir"
 
