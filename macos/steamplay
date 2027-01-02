@@ -1537,13 +1537,14 @@ def cmd_status():
     # background helper writes its entry the next time Steam is closed
     editable, _ = mapping_edits(read_config(os.path.join(STEAM_ROOT, "config", "config.vdf")),
                                 {a: t for a, (t, _) in wanted.items()}, explicit)
-    missing = [a for a in editable if have.get(a) != wanted[a][0]]
-    kept = [a for a, (t, _) in wanted.items() if have.get(a) != t and a not in editable]
+    missing = [a for a in editable if a != 0 and have.get(a) != wanted[a][0]]
+    kept = [a for a, (t, _) in wanted.items() if a != 0 and have.get(a) != t and a not in editable]
     if kept:
         print("Keeping %d existing tool selection(s) or custom options. Review them individually." % len(kept))
     stale = sum(1 for a in missing if (have.get(a) or have.get(0)) != wanted[a][0])
+    assigned = sum(1 for appid, tool in have.items() if appid != 0 and tool in TOOLS)
     print("Games assigned to Protium's tools: %d (%d still to update%s)"
-          % (sum(1 for t in have.values() if t in TOOLS), stale,
+          % (assigned, stale,
              "; %d more use the default until Steam is next closed" % (len(missing) - stale) if len(missing) > stale else ""))
     if stale:
         problems.append("%d game(s) haven't been assigned a tool yet. They may be new." % stale)
