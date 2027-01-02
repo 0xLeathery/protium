@@ -429,8 +429,8 @@ fi
 # and nothing else: with the folder empty it had no Tahoma, and the browser of the Rockstar Games
 # Launcher asked for one in circles until its stack was gone. Wine's own fonts go in as Proton
 # puts them; where Proton has fonts of its own making under Microsoft's names, the Mac's own
-# copies of Microsoft's fonts stand in. Ume and Source Han supply Japanese, Simplified Chinese
-# and Korean families unless the selected Wine installation already supplies them.
+# copies of Microsoft's fonts stand in. Ume, Source Han and Noto supply Japanese, Simplified Chinese,
+# Korean and Indic families unless the selected Wine installation already supplies them.
 fonts_dir="$prefix/drive_c/windows/Fonts"
 mkdir -p "$fonts_dir"
 link_font() {
@@ -444,7 +444,7 @@ link_font() {
             */share/wine/fonts/"$2") ;;
             */Contents/Resources/steamplay/fonts/"$2"|*/share/fonts/"$2")
                 case "$2" in
-                    msgothic.ttc|simsun.ttc|msyh.ttf|malgun.ttf) ;;
+                    msgothic.ttc|simsun.ttc|msyh.ttf|malgun.ttf|nirmala.ttf) ;;
                     *) return 0 ;;
                 esac
                 # A player's private font directory can also end in share/fonts.
@@ -458,7 +458,7 @@ link_font() {
             /System/Library/Fonts/Supplemental/*)
                 # The launcher never maps these families to macOS fonts.
                 case "$2" in
-                    simsun.ttc|msyh.ttf|malgun.ttf) return 0 ;;
+                    simsun.ttc|msyh.ttf|malgun.ttf|nirmala.ttf) return 0 ;;
                 esac ;;
             *) return 0 ;;
         esac
@@ -470,7 +470,7 @@ link_font() {
 for font in "$WINE_INSTALL"/share/wine/fonts/*.tt[fc]; do
     link_font "$font" "${font##*/}"
 done
-for font in msgothic.ttc simsun.ttc msyh.ttf malgun.ttf; do
+for font in msgothic.ttc simsun.ttc msyh.ttf malgun.ttf nirmala.ttf; do
     [ ! -f "$WINE_INSTALL/share/wine/fonts/$font" ] || continue
     if [ -f "$WINE_INSTALL/share/fonts/$font" ]; then
         link_font "$WINE_INSTALL/share/fonts/$font" "$font"

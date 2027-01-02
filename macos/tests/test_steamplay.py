@@ -4129,16 +4129,18 @@ exec /usr/bin/stat -c "$format" "$@"
         self.font_launch()
         self.assertTrue(linked.samefile(resources / "fonts/msgothic.ttc"))
 
-    def test_chinese_and_korean_fonts_in_new_and_existing_prefixes(self):
+    def test_bundled_fonts_in_new_and_existing_prefixes(self):
         font, linked = self.install_font_fixture()
-        names = ("simsun.ttc", "msyh.ttf", "malgun.ttf")
+        names = ("simsun.ttc", "msyh.ttf", "malgun.ttf", "nirmala.ttf")
         for name in names:
             font.with_name(name).write_bytes(b"bundled")
         self.font_launch()
         for name in names:
             self.assertTrue(linked.with_name(name).samefile(font.with_name(name)))
         Path(self.compat, "pfx/system.reg").touch()
-        installed, private, selected = [linked.with_name(name) for name in names]
+        installed, private, selected, indic = [linked.with_name(name) for name in names]
+        indic.unlink()
+        indic.write_bytes(b"installed Nirmala UI")
         installed.unlink()
         installed.write_bytes(b"player")
         private.unlink()
@@ -4153,6 +4155,7 @@ exec /usr/bin/stat -c "$format" "$@"
         self.assertEqual(installed.read_bytes(), b"player")
         self.assertTrue(private.samefile(player))
         self.assertTrue(selected.samefile(runtime))
+        self.assertEqual(indic.read_bytes(), b"installed Nirmala UI")
 
     def test_player_font_links_to_macos_survive_cjk_installation(self):
         font, linked = self.install_font_fixture()

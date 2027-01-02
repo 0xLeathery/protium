@@ -33,7 +33,8 @@ precondition(families == ["MS Gothic", "MS PGothic", "MS UI Gothic"] && kanaWidt
 for (filename, expected, text) in [
     ("simsun.ttc", ["SimSun", "NSimSun"], "简体中文游戏设置"),
     ("msyh.ttf", ["Microsoft YaHei"], "简体中文游戏设置"),
-    ("malgun.ttf", ["Malgun Gothic"], "한국어게임설정")
+    ("malgun.ttf", ["Malgun Gothic"], "한국어게임설정"),
+    ("nirmala.ttf", ["Nirmala UI"], "हिन्दी বাংলা தமிழ் తెలుగు")
 ] {
     let url = file.deletingLastPathComponent().appendingPathComponent(filename)
     guard let faces = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],

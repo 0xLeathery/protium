@@ -62,8 +62,8 @@ Repository and organization rules must allow that job to create release tags.
 ## What the workflow builds
 
 This job compiles the Swift app, packages the launcher and compatibility data, and embeds
-a dated copy of the Unreleased notes. Before the signing step it builds the Japanese, Simplified Chinese
-and Korean fonts from the repository's Ume and Source Han sources. For offline builds set
+a dated copy of the Unreleased notes. Before the signing step it builds the Japanese, Simplified Chinese,
+Korean and Indic fonts from the repository's Ume, Source Han and Noto sources. For offline builds set
 `FONTTOOLS_WHEEL` and `AFDKO_WHEEL` to local copies of the checksum-pinned FontTools and
 macOS universal AFDKO wheels listed in [make-fonts.py](make-fonts.py). The app needs
 no additional Python packages at runtime.

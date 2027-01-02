@@ -23,12 +23,14 @@ copy_steamplay() {
     local fonts=$C/Resources/steamplay/fonts licenses=$C/SharedSupport/licenses/ume
     mkdir -p "$fonts" "$licenses"
     if [ "$#" = 1 ]; then
-        cp "$1"/{msgothic.ttc,simsun.ttc,msyh.ttf,malgun.ttf} "$fonts/"
+        cp "$1"/{msgothic.ttc,simsun.ttc,msyh.ttf,malgun.ttf,nirmala.ttf} "$fonts/"
     else
         python3 -I -B "$SCRIPT_DIR/make-fonts.py" "$fonts"
     fi
     mkdir -p "$C/SharedSupport/licenses/source-han-sans"
     cp "$SCRIPT_DIR/../fonts/source-han-sans/LICENSE.txt" "$C/SharedSupport/licenses/source-han-sans/"
+    mkdir -p "$C/SharedSupport/licenses/noto"
+    cp "$SCRIPT_DIR/../fonts/noto/LICENSE" "$C/SharedSupport/licenses/noto/"
     cp "$SCRIPT_DIR"/../fonts/ume/{license.html,PROTON_NOTE.md} "$licenses/"
 }
 

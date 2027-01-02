@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Japanese, Simplified Chinese and Korean fonts from Proton's Ume and Source Han inputs.
+"""Build Japanese, Simplified Chinese, Korean and Indic fonts from Proton's sources.
 
 Run with python3 -I -B macos/make-fonts.py <font-directory>. Set FONTTOOLS_WHEEL and AFDKO_WHEEL
 to local copies of the pinned wheels for offline builds.
@@ -94,8 +94,23 @@ def build_source_han(work):
             collection.close()
 
 
+def build_nirmala(work, wheel):
+    # Match the Nirmala UI recipe in Makefile.in, including its script coverage and ranges.
+    families = (
+        "Sans", "SansChakma", "SansBengaliUI", "SansDevanagariUI", "SansGujaratiUI",
+        "SansGurmukhiUI", "SansKannadaUI", "SansMalayalamUI", "SansMeeteiMayek", "SansOlChiki",
+        "SansOriyaUI", "SansSinhalaUI", "SansSoraSompeng", "SansTamilUI", "SansTeluguUI",
+        "SerifTibetan", "SansMath", "SansSymbols2",
+    )
+    inputs = [FONTS / "noto" / f"Noto{family}-Regular.ttf" for family in families]
+    # The existing merger is a CLI. Give it the same verified wheel and private temp directory.
+    subprocess.run([sys.executable, "-B", "-S", FONTS / "scripts/merge.py", *inputs, "NirmalaUI",
+                    "Nirmala UI", "Regular", FONTS / "ranges/nirmala", work / "nirmala.ttf"],
+                   env={**os.environ, "PYTHONPATH": str(wheel), "TMPDIR": str(work)}, check=True)
+
+
 def build(work, dest):
-    load_wheel(work, "FONTTOOLS_WHEEL", WHEEL_URL, WHEEL_SHA256)
+    wheel = load_wheel(work, "FONTTOOLS_WHEEL", WHEEL_URL, WHEEL_SHA256)
     from fontTools.ttLib import TTCollection, TTFont
 
     collection = TTCollection()
@@ -129,11 +144,13 @@ def build(work, dest):
                 for tag in ("cmap", "glyf", "hmtx"):
                     if face.getTableData(tag) != source.getTableData(tag):
                         sys.exit(f"Changed {tag} in {filename}")
+    build_nirmala(work, wheel)
     build_source_han(work)
     for filename, families, sample in (
         ("simsun.ttc", ["SimSun", "NSimSun"], "简体中文设置"),
         ("msyh.ttf", ["Microsoft YaHei"], "简体中文设置"),
         ("malgun.ttf", ["Malgun Gothic"], "한국어설정"),
+        ("nirmala.ttf", ["Nirmala UI"], "हिन्दी বাংলা தமிழ் తెలుగు"),
     ):
         for index, family in enumerate(families):
             with TTFont(work / filename, fontNumber=index) as face:
@@ -142,7 +159,7 @@ def build(work, dest):
                         not face.getGlyphID(cmap[ord(c)]) for c in sample):
                     sys.exit(f"Missing family or glyphs in {family}")
     dest.mkdir(parents=True, exist_ok=True)
-    for filename in ("msgothic.ttc", "simsun.ttc", "msyh.ttf", "malgun.ttf"):
+    for filename in ("msgothic.ttc", "simsun.ttc", "msyh.ttf", "malgun.ttf", "nirmala.ttf"):
         (dest / filename).write_bytes((work / filename).read_bytes())
 
 
