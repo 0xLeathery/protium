@@ -324,6 +324,17 @@ class Replay(fixtures.SplitChecks):
         self.assertEqual(self.log.read_bytes(), raw)
         self.assertFalse(Path(self.sp.TOOLS_DIR).exists())
 
+        (self.root / "Steam.AppBundle/Steam/Contents/MacOS").mkdir(parents=True)
+        Path(self.sp.TOOLS_DIR).mkdir()
+        with mock.patch("builtins.print"):
+            self.sp.main(["setup"])
+            self.assertTrue(self.sp.tools_installed())
+            configured = self.config.read_bytes()
+            self.sp.main(["setup"])
+        self.assertTrue(self.sp.tools_installed())
+        self.assertEqual(self.config.read_bytes(), configured)
+        self.assertEqual(self.log.read_bytes(), raw)
+
     def test_103_lost_or_changed_files_and_absent_games(self):
         self.snapshot()
         self.sp.main(["setup", "--check"])

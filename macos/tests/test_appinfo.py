@@ -153,6 +153,41 @@ class SplitSetup(SplitChecks):
         else:
             self.blocked()
 
+    def test_restart_cannot_hide_a_write_in_the_oldest_shard_second(self):
+        second = int(self.folder.stat().st_mtime)
+        header = log_line(second, "Client version: 1797451042")
+        init = log_line(second, "CAppInfoCacheReadFromDiskThread took 0 milliseconds to initialize")
+        write = log_line(second, "App cache succeeded writing 2 shards (2 apps) in 3 ms")
+        prior = log_line(second - 7, "Client version: 1797451042")
+        zero = log_line(second, "ThreadedReadShards: read 0 shards, 0 apps")
+        for tally in (zero, ""):
+            with self.subTest(tally=tally), mock.patch.object(self.sp, "cache_birthtime", return_value=second):
+                restarted = header + tally + init + write
+                self.log.write_bytes((prior + restarted).encode())
+                self.sp.main(["setup", "--check"])
+                conflict = log_line(second, "App cache succeeded writing 3 shards (3 apps) in 3 ms")
+                self.log.write_bytes((prior + zero + init + conflict + restarted).encode())
+                self.blocked()
+
+    def test_same_second_restart_at_the_log_read_boundary(self):
+        second = int(self.folder.stat().st_mtime)
+        restart = log_line(second, "Client version: 1797451042")
+        tally = log_line(second, "ThreadedReadShards: read 0 shards, 0 apps")
+        init = log_line(second, "CAppInfoCacheReadFromDiskThread took 0 milliseconds to initialize")
+        write = log_line(second, "App cache succeeded writing 2 shards (2 apps) in 3 ms")
+        after = (restart + tally + init + write).encode()
+        conflict = log_line(second, "App cache succeeded writing 3 shards (3 apps) in 3 ms").encode()
+        # Place the beginning of the bounded read within the conflicting write.
+        limit = len(after) + len(conflict) // 2
+        with mock.patch.object(self.sp, "CACHE_HISTORY_LIMIT", limit):
+            self.log.write_bytes(conflict + after)
+            self.blocked()
+        earlier = log_line(second - 1, "Client version: 1").encode()
+        # Leave a full earlier line within the tail for the control.
+        with mock.patch.object(self.sp, "CACHE_HISTORY_LIMIT", len(after) + len(earlier) + 4):
+            self.log.write_bytes(b"older content\n" + earlier + after)
+            self.sp.main(["setup", "--check"])
+
     def test_sparse_history_read_denied(self):
         real_open = os.open
 
