@@ -10,7 +10,7 @@ PROTON_DIR=${PROTON_DIR:-$HOME/projects/Proton/macos}
 LOG=${STEAMPLAY_TOOL_LOG:-$HOME/projects/proton-macos-build/evidence/steamplay/probe.log}
 # what Steam asked for, for diagnosis (not the account's name, which Steam also passes)
 { echo "=== $(date '+%F %T') macos-native argv: $*"; echo "cwd: $(pwd)"
-  env | grep -E '^(STEAM_COMPAT|STEAM_DYLD|SteamAppId|SteamGameId)' | sort; } >> "$LOG" 2>/dev/null
+  env | grep -E '^(STEAM_COMPAT|STEAM_DYLD|SteamAppId|SteamGameId)' | sort; } 2>/dev/null >> "$LOG"
 verb=${1:-}; shift || true
 case $verb in
     waitforexitandrun|run)
@@ -19,7 +19,14 @@ case $verb in
         # ones that are missing (macos/steamplay links)
         STEAMPLAY=${STEAMPLAY:-$HOME/Library/Application Support/SteamPlay/steamplay}
         [ -f "$STEAMPLAY" ] || STEAMPLAY="$PROTON_DIR/steamplay"
-        [ -n "${SteamAppId:-}" ] && [ -f "$STEAMPLAY" ] && "${PROTIUM_PYTHON:-/usr/bin/python3}" "$STEAMPLAY" links "$SteamAppId" >> "$LOG" 2>&1
+        if [ -n "${SteamAppId:-}" ] && [ -f "$STEAMPLAY" ]; then
+            # The log directory can disappear after setup. A failed redirect would
+            # skip the repair entirely, leaving the game unable to load its frameworks.
+            (
+                exec >> "$LOG" || exec >/dev/null
+                exec "${PROTIUM_PYTHON:-/usr/bin/python3}" "$STEAMPLAY" links "$SteamAppId" 2>&1
+            ) 2>/dev/null
+        fi
         # a Mac game's launch entry is its app bundle: start the program inside it, so that it
         # keeps the environment Steam gives a game (its app id among it). Steam starts this tool
         # as an Intel program, and a universal game would follow it into Rosetta: ask for the
