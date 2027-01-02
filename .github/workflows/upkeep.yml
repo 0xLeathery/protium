@@ -5,8 +5,6 @@ on:
   pull_request_target:
     branches: [macos-port]
     types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
-  schedule:
-    - cron: '17 23 * * 0'
   workflow_dispatch:
     inputs:
       pr:
