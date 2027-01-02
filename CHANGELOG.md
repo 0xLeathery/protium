@@ -25,6 +25,8 @@ written. "Known problems" is a heading of our own, next to Keep a Changelog's.
 
 ### Fixed
 
+- Steam Setup can now finish when Steam stores its library in fewer than 256 files
+  and its update history confirms the files are complete.
 - Steam setup now tells you when it finds two library caches, cannot read the cache
   because of permissions or cannot verify the data.
 
