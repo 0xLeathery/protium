@@ -254,6 +254,8 @@ class Replay(fixtures.SplitChecks):
         super().setUp()
         # Relative offsets preserve the two calendar days without real dates.
         self.start = int(time.mktime((2020, 1, 20, 15, 50, 15, 0, 0, -1)))
+        # Date the disposable directory to match the historical session it models.
+        os.utime(self.folder, (self.start, self.start))
         if not hasattr(self.folder.stat(), "st_birthtime"):
             # Model only the APFS creation timestamp on other filesystems.
             birth = mock.patch.object(self.sp, "cache_birthtime", return_value=self.start)

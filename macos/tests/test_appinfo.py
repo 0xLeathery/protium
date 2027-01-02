@@ -266,6 +266,18 @@ class ReopenedSetup(SplitChecks):
         self.assertNotIn("cache_wait", self.sp.window_state())
         self.assertEqual(self.config.read_bytes(), config)
 
+    def test_missing_initial_tally_requires_creation_by_first_write(self):
+        lines = self.log.read_bytes().splitlines(keepends=True)
+        self.log.write_bytes(b"".join(lines[:1] + lines[2:]))
+        first_write = int(self.folder.stat().st_mtime) - 90
+        for offset in (-7, -2, 0.75):
+            with self.subTest(offset=offset), mock.patch.object(
+                    self.sp, "cache_birthtime", return_value=first_write + offset):
+                self.sp.main(["setup", "--check"])
+        for born in (None, first_write - 8, first_write + 1, first_write + 89):
+            with self.subTest(born=born), mock.patch.object(self.sp, "cache_birthtime", return_value=born):
+                self.blocked()
+
     def test_103_requires_corroborated_latest_completed_read_and_matching_deltas(self):
         data = self.log.read_bytes()
         lines = data.splitlines(keepends=True)
